@@ -1,0 +1,77 @@
+package dev.fourparty.neobank.error;
+
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+/**
+ * Turns exceptions from controllers into Problem Details (conventions §5). Each handler is explicit, so
+ * the mapping from "what went wrong" to "status and code" is visible in one file.
+ */
+@RestControllerAdvice
+public class ApiExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
+    private final ProblemWriter problems;
+
+    public ApiExceptionHandler(ProblemWriter problems) {
+        this.problems = problems;
+    }
+
+    @ExceptionHandler(ApiException.class)
+    ResponseEntity<Problem> apiException(ApiException e, HttpServletRequest request) {
+        return problems.entity(e.code(), e.detail(), request, e.fieldErrors());
+    }
+
+    /** Bean Validation failures on a request body (@Valid): one entry per invalid field. */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ResponseEntity<Problem> invalidBody(MethodArgumentNotValidException e, HttpServletRequest request) {
+        List<Problem.FieldError> errors = e.getBindingResult().getFieldErrors().stream()
+                .map(error -> new Problem.FieldError(error.getField(), String.valueOf(error.getDefaultMessage())))
+                .sorted((a, b) -> a.field().compareTo(b.field()))
+                .toList();
+        return problems.entity(ErrorCode.VALIDATION_FAILED, "The request has invalid fields.", request, errors);
+    }
+
+    /** Not JSON, wrong JSON types, or an unparseable date. */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<Problem> unreadableBody(HttpMessageNotReadableException e, HttpServletRequest request) {
+        return problems.entity(
+                ErrorCode.MALFORMED_REQUEST,
+                "The request body is missing or is not valid JSON for this operation.",
+                request,
+                List.of());
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    ResponseEntity<Problem> noSuchPath(NoResourceFoundException e, HttpServletRequest request) {
+        return problems.entity(ErrorCode.NOT_FOUND, "No such resource.", request, List.of());
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    ResponseEntity<Problem> wrongMethod(HttpRequestMethodNotSupportedException e, HttpServletRequest request) {
+        return problems.entity(ErrorCode.METHOD_NOT_ALLOWED, e.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    ResponseEntity<Problem> wrongMediaType(HttpMediaTypeNotSupportedException e, HttpServletRequest request) {
+        return problems.entity(ErrorCode.UNSUPPORTED_MEDIA_TYPE, "Send application/json.", request, List.of());
+    }
+
+    /** Anything unexpected is our fault: log it with the request id, tell the client nothing internal. */
+    @ExceptionHandler(Exception.class)
+    ResponseEntity<Problem> unexpected(Exception e, HttpServletRequest request) {
+        log.error("Unhandled error on {} {}", request.getMethod(), request.getRequestURI(), e);
+        return problems.entity(ErrorCode.INTERNAL_ERROR, "Something went wrong on our side.", request, List.of());
+    }
+}

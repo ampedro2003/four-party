@@ -16,6 +16,28 @@ spring:
     # default), lazy loading can silently run queries outside the service's transaction.
     open-in-view: false
 
+  jackson:
+    # Absent optional fields are omitted, not sent as null (conventions §4).
+    default-property-inclusion: non_null
+
+logging:
+  pattern:
+    # Every log line carries the request's Request-Id (see RequestIdFilter).
+    level: "%5p [%X{requestId:-}]"
+
+neobank:
+  auth:
+    # HMAC-SHA256 secret for signing JWTs, at least 32 bytes. Development default only: anywhere
+    # else, set NEOBANK_AUTH_JWT_SECRET.
+    jwt-secret: dev-only-jwt-secret-do-not-use-elsewhere-0123456789
+    token-ttl: PT24H
+  verification:
+    # The mocked identity check decides users who have been PENDING_VERIFICATION this long.
+    delay: PT5S
+    poll-interval: PT2S
+    batch-size: 100
+    scheduler-enabled: true
+
 management:
   endpoints:
     web:

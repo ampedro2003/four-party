@@ -18,7 +18,9 @@ import org.springframework.context.annotation.Import;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "logging.level.org.hibernate.SQL=debug",
-            "logging.level.org.springframework.jdbc.core.JdbcTemplate=debug"
+            "logging.level.org.springframework.jdbc.core.JdbcTemplate=debug",
+            // Tests call VerificationJob directly instead of waiting for the scheduler.
+            "neobank.verification.scheduler-enabled=false"
         })
 @Import(TestcontainersConfiguration.class)
 public @interface IntegrationTest {}
