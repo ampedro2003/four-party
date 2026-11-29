@@ -1,5 +1,6 @@
 package dev.fourparty.neobank.user;
 
+import dev.fourparty.neobank.account.AccountService;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -25,8 +26,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * </ul>
  *
  * <p>Each user is decided in <b>its own transaction</b>, so one failure doesn't undo the others, and so
- * approval can open the user's EUR account in the same transaction (PR 3). The decision is a guarded
- * update: if the user is no longer pending (for example they closed their profile a moment ago), it
+ * approval opens the user's EUR account (with its IBAN) in the same transaction as the status change.
+ * The decision is a guarded update: if the user is no longer pending (for example they closed their profile a moment ago), it
  * updates nothing and the job moves on. Two job instances deciding the same user is therefore harmless.
  */
 @Component
@@ -37,16 +38,19 @@ public class VerificationJob {
     static final int MINIMUM_AGE = 18;
 
     private final UserRepository users;
+    private final AccountService accounts;
     private final TransactionTemplate transaction;
     private final VerificationProperties properties;
     private final Clock clock;
 
     public VerificationJob(
             UserRepository users,
+            AccountService accounts,
             PlatformTransactionManager transactionManager,
             VerificationProperties properties,
             Clock clock) {
         this.users = users;
+        this.accounts = accounts;
         this.transaction = new TransactionTemplate(transactionManager);
         this.properties = properties;
         this.clock = clock;
@@ -84,7 +88,12 @@ public class VerificationJob {
             if (shouldReject(user, LocalDate.ofInstant(now, ZoneOffset.UTC))) {
                 return users.reject(userId, now) == 1 ? Outcome.REJECTED : Outcome.SKIPPED;
             }
-            return users.approve(userId, now) == 1 ? Outcome.APPROVED : Outcome.SKIPPED;
+            if (users.approve(userId, now) == 0) {
+                return Outcome.SKIPPED;
+            }
+            // Same transaction as the approval: ACTIVE with an account, or neither.
+            accounts.openMainAccount(userId, now);
+            return Outcome.APPROVED;
         });
         return outcome == null ? Outcome.SKIPPED : outcome;
     }

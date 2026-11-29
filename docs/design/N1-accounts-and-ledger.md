@@ -113,7 +113,11 @@ Deliberately minimal; if it ever gets in the way, it is one status and one job.
 - **`FROZEN`:** bank-side, stops money in and out (for example during an investigation). No public
   endpoint. The user's own freeze button belongs to cards (N3).
 - **`CLOSED`:** only when `balance_minor = 0`. A zero balance never closes an account by itself; it is
-  a precondition, not a trigger. In N1, accounts close only as part of closing the user.
+  a precondition, not a trigger. In N1, accounts close only as part of closing the user: one guarded
+  update closes every `ACTIVE` account with a zero balance; if any account is still open afterwards,
+  the whole close rolls back (`409 ACCOUNT_NOT_ACTIVE` if one is `FROZEN`, otherwise
+  `422 BALANCE_NOT_ZERO`). The balance condition is inside the `UPDATE`, so a concurrent top-up can't
+  slip in between a check and the close.
 - Status changes are guarded updates, as for users. No deletes.
 
 ### Mocked IBAN
@@ -239,7 +243,7 @@ All endpoints follow [docs/conventions.md](../conventions.md).
 | `POST /v1/sessions` | none | not used (`x-no-idempotency-key`: login creates no server state) | Log in → `200` with the JWT and its expiry |
 | `GET /v1/users/me` | bearer | | My profile and status |
 | `POST /v1/users/me/close` | bearer | required | Close my user and accounts; `422` if any balance is not zero |
-| `GET /v1/accounts` | bearer | | My accounts with balances |
+| `GET /v1/accounts` | bearer | | My accounts with balances, oldest first (the main EUR account first; an exception to the newest-first default of conventions §8), one page |
 | `GET /v1/accounts/{id}` | bearer | | One of my accounts; someone else's → `404` (don't reveal it exists) |
 | `POST /v1/accounts/{id}/top-ups` | bearer | required | Mocked top-up: `FUNDING_EUR −x`, account `+x`. Amount 1 to 1,000,000 minor units (€10,000). User and account must be `ACTIVE` |
 | `GET /v1/accounts/{id}/transactions` | bearer | | History, newest first, cursor pagination: ID, type, description, signed amount for this account, `createdAt` |

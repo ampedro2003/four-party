@@ -17,4 +17,7 @@ class ArchitectureTest {
 
     @ArchTest
     static final ArchRule moneyFieldsAreReadOnlyInEntities = ArchitectureRules.MONEY_FIELDS_ARE_READ_ONLY_IN_ENTITIES;
+
+    @ArchTest
+    static final ArchRule noJpqlWritesToMoneyFields = ArchitectureRules.NO_JPQL_WRITES_TO_MONEY_FIELDS;
 }

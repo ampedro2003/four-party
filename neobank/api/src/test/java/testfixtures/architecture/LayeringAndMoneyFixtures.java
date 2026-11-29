@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import java.util.UUID;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.RestController;
@@ -52,6 +53,18 @@ public final class LayeringAndMoneyFixtures {
     }
 
     public interface ThingRepository extends CrudRepository<ReadOnlyBalanceEntity, UUID> {}
+
+    /** Breaks ADR 0004: a JPQL bulk update writing a balance, bypassing the read-only mapping. */
+    public interface RepositoryWritingABalance {
+        @Query("update ReadOnlyBalanceEntity e set e.balanceMinor = e.balanceMinor + :x where e.id = :id")
+        int credit(UUID id, long x);
+    }
+
+    /** Fine: a guarded update that only reads the balance in its WHERE clause. */
+    public interface RepositoryReadingABalance {
+        @Query("update ReadOnlyBalanceEntity e set e.id = e.id where e.id = :id and e.balanceMinor = 0")
+        int touchIfEmpty(UUID id);
+    }
 
     public static class ThingService {}
 

@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Neobank API
-  version: 1.1.0
+  version: 1.2.0
   description: >-
     The API of the neobank (card issuer) for its customers: users, accounts and their ledger
     history.
@@ -44,6 +44,8 @@ tags:
     description: Signing up, the calling user's profile, closing.
   - name: Sessions
     description: Logging in.
+  - name: Accounts
+    description: The caller's accounts and balances.
 
 paths:
   /v1/users:
@@ -167,7 +169,12 @@ paths:
         characters), `401 UNAUTHORIZED`, `401 USER_BLOCKED`,
         `401 USER_CLOSED` (also returned to a retry after a successful close),
         `409 USER_NOT_ACTIVE` (the status changed while the request ran),
-        `422 IDEMPOTENCY_KEY_REUSED`.
+        `409 ACCOUNT_NOT_ACTIVE` (an account is frozen by the bank),
+        `422 BALANCE_NOT_ZERO` (every account must be empty), `422 IDEMPOTENCY_KEY_REUSED`.
+
+
+        Closing the user closes all their accounts in the same operation; if any account can't be
+        closed, nothing is closed.
       parameters:
         - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
       responses:
@@ -189,6 +196,68 @@ paths:
         '409':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/accounts:
+    get:
+      operationId: listAccounts
+      tags: [Accounts]
+      summary: List my accounts.
+      description: >-
+        The caller's accounts, oldest first: one per currency. The EUR account opens when the identity
+        check approves the user; until then the list is empty. A user has only a few accounts, so the
+        list is a single page (no `nextCursor`).
+
+
+        Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
+      responses:
+        '200':
+          description: The caller's accounts.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Account'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/accounts/{accountId}:
+    get:
+      operationId: getAccount
+      tags: [Accounts]
+      summary: Get one of my accounts.
+      description: >-
+        Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (no such
+        account, or it belongs to someone else: the two are deliberately indistinguishable).
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: acc_01JDQ7ZK3M8X4VYB2N6T9RCWHF
+      responses:
+        '200':
+          description: The account.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
 components:
@@ -286,6 +355,37 @@ components:
           type: string
           format: date-time
           description: When the user was closed. Absent unless status is CLOSED. RFC 3339 in UTC with milliseconds.
+
+    Account:
+      type: object
+      required: [id, currency, balance, status, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^acc_'
+        currency:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
+        balance:
+          description: The account's balance (posted ledger entries).
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        iban:
+          type: string
+          pattern: '^PT[0-9]{23}$'
+          description: >-
+            Only on the EUR account: the address for incoming bank transfers. 25 characters without
+            spaces; show it grouped in fours. Mocked, but passes ISO 13616 mod-97 validation.
+        status:
+          type: string
+          description: ACTIVE, FROZEN (stopped by the bank) or CLOSED. Clients must tolerate new values.
+          enum: [ACTIVE, FROZEN, CLOSED]
+        createdAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+        closedAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+          description: When the account was closed. Absent unless status is CLOSED.
 
     UserStatus:
       type: string
