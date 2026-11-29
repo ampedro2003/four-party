@@ -15,8 +15,8 @@ Status values: `todo`, `in progress`, `done`.
 
 | Stage | What | Status |
 |---|---|---|
-| PL1 | Foundations: repository, `CLAUDE.md` files, ADRs, skills, agents, Compose, CI | in progress |
-| PL2 | Contracts and conventions: money, IDs, errors, idempotency; OpenAPI per product; contract tests | todo |
+| PL1 | Foundations: repository, `CLAUDE.md` files, ADRs, skills, agents, Compose, CI | done |
+| PL2 | Contracts and conventions: money, IDs, errors, idempotency; OpenAPI per product; contract tests | done |
 | PL3 | System simulator: cross-product failures (duplicates, dropped replies, dead services) and global invariants | todo |
 | PL4 | Kubernetes: kind, manifests + Kustomize, probes, graceful shutdown during rolling deploys | todo |
 | PL5 | Observability: Prometheus, Grafana, OpenTelemetry tracing across products | todo |

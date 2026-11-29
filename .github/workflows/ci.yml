@@ -18,3 +18,25 @@ jobs:
 
       - name: Every ADR is in the index
         run: sh tools/check-adr-index.sh
+
+  contract-lint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/contract-lint
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/contract-lint/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Linter rules catch what they should
+        run: npm test
+
+      - name: Every contract follows the conventions
+        run: npm run lint

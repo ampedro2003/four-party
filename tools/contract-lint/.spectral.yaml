@@ -1,0 +1,93 @@
+# Contract linter: the mechanically checkable rules from docs/conventions.md (ADR 0005).
+# Rule names start with "fp-" (four-party). Each rule has a failing case in fixtures/invalid.yaml,
+# and test.mjs proves it fires.
+extends: [[spectral:oas, recommended]]
+
+functionsDir: ./functions
+functions:
+  - requireIdempotencyKey
+  - problemJsonErrors
+
+overrides:
+  # The common file is a library of components: they're used by other specs, not by itself.
+  - files: ["../../contracts/common/**/*.yaml"]
+    rules:
+      oas3-unused-component: off
+
+rules:
+  # Recommended rules that don't fit a mocked, internal project.
+  info-contact: off
+  oas3-api-servers: off
+
+  fp-camel-case-properties:
+    description: Property names are camelCase (conventions §4).
+    message: "Property '{{property}}' must be camelCase."
+    severity: error
+    given: "$..properties.*~"
+    then:
+      function: casing
+      functionOptions:
+        type: camel
+
+  fp-no-floats:
+    description: >-
+      No floating point in APIs. Money is integer minor units; other decimals are strings
+      (conventions §1). Opt out with x-allow-number only with a reason.
+    message: "type: number is not allowed; use integer minor units or a decimal string."
+    severity: error
+    given: "$..[?(@ && @.type === 'number' && !@['x-allow-number'])]"
+    then:
+      function: falsy
+
+  fp-amount-minor-int64:
+    description: amountMinor is an int64 integer (conventions §1).
+    severity: error
+    given: "$..properties.amountMinor"
+    then:
+      - field: type
+        function: pattern
+        functionOptions:
+          match: "^integer$"
+      - field: format
+        function: truthy
+      - field: format
+        function: pattern
+        functionOptions:
+          match: "^int64$"
+
+  fp-timestamps-date-time:
+    description: Properties ending in "At" are RFC 3339 date-times (conventions §3).
+    message: "'{{property}}' ends in 'At', so it must be format: date-time."
+    severity: error
+    given: "$..properties[?(@property.match(/At$/))]"
+    then:
+      - field: format
+        function: truthy
+      - field: format
+        function: pattern
+        functionOptions:
+          match: "^date-time$"
+
+  fp-post-idempotency-key:
+    description: Every POST declares the Idempotency-Key header (conventions §6).
+    severity: error
+    given: "$.paths[*].post"
+    then:
+      function: requireIdempotencyKey
+
+  fp-errors-problem-json:
+    description: Every 4xx/5xx response is application/problem+json (conventions §5).
+    severity: error
+    given: "$.paths[*][get,put,post,patch,delete].responses"
+    then:
+      function: problemJsonErrors
+
+  fp-path-major-version:
+    description: Paths start with the major version, for example /v1/ (conventions §9).
+    message: "Path '{{property}}' must start with /v<major>/."
+    severity: error
+    given: "$.paths.*~"
+    then:
+      function: pattern
+      functionOptions:
+        match: "^/v[0-9]+/"
