@@ -1,0 +1,40 @@
+# Fixture for test.sh: base.yaml with a breaking change to an OpenAPI 3.1-only construct: the type
+# array of `nickname` ([string, null]) becomes integer. Proves oasdiff compares 3.1 semantics, not only
+# that it can parse 3.1 files. oasdiff must reject it.
+openapi: 3.1.0
+info:
+  title: Breaking-change fixture
+  version: 1.1.0
+  description: Test fixture for tools/contract-diff. Not a real API.
+paths:
+  /v1/things/{id}:
+    get:
+      operationId: getThing
+      summary: Get a thing.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The thing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Thing'
+        '404':
+          $ref: '../../../contracts/common/v1/common.yaml#/components/responses/Problem'
+components:
+  schemas:
+    Thing:
+      type: object
+      required: [id, balance]
+      properties:
+        id:
+          type: string
+        balance:
+          $ref: '../../../contracts/common/v1/common.yaml#/components/schemas/Money'
+        nickname:
+          type: integer

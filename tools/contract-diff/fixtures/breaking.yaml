@@ -1,0 +1,37 @@
+# Fixture for test.sh: base.yaml with a breaking change (the required `balance` field is removed from
+# the response, so existing clients that read it break). oasdiff must reject it.
+openapi: 3.1.0
+info:
+  title: Breaking-change fixture
+  version: 1.1.0
+  description: Test fixture for tools/contract-diff. Not a real API.
+paths:
+  /v1/things/{id}:
+    get:
+      operationId: getThing
+      summary: Get a thing.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The thing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Thing'
+        '404':
+          $ref: '../../../contracts/common/v1/common.yaml#/components/responses/Problem'
+components:
+  schemas:
+    Thing:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+        nickname:
+          type: [string, 'null']

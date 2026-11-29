@@ -1,0 +1,40 @@
+# Fixture for test.sh: the "published" version of a spec. Like real product specs, it uses OpenAPI 3.1
+# features and the shared common components, so the fixtures prove oasdiff parses 3.1, resolves the
+# common $refs, and (breaking-type-array.yaml) compares 3.1 type arrays.
+openapi: 3.1.0
+info:
+  title: Breaking-change fixture
+  version: 1.0.0
+  description: Test fixture for tools/contract-diff. Not a real API.
+paths:
+  /v1/things/{id}:
+    get:
+      operationId: getThing
+      summary: Get a thing.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The thing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Thing'
+        '404':
+          $ref: '../../../contracts/common/v1/common.yaml#/components/responses/Problem'
+components:
+  schemas:
+    Thing:
+      type: object
+      required: [id, balance]
+      properties:
+        id:
+          type: string
+        balance:
+          $ref: '../../../contracts/common/v1/common.yaml#/components/schemas/Money'
+        nickname:
+          type: [string, 'null']
