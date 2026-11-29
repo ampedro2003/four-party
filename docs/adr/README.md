@@ -1,0 +1,18 @@
+# Architecture Decision Records
+
+One file per decision that is non-obvious, hard to reverse, or likely to be questioned later
+("why didn't you just...?"). Create new ones with the `new-adr` skill, from
+[0000-template.md](0000-template.md).
+
+- Numbered in order, never reused. File name: `NNNN-short-title.md`.
+- Status: `Proposed` → `Accepted` (the human decides) → optionally `Superseded by NNNN`.
+- An accepted ADR is not edited for substance. To change a decision, write a new ADR that supersedes it.
+
+## Index
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-build-a-four-party-card-ecosystem.md) | Build a four-party card ecosystem | Accepted |
+| [0002](0002-independent-products.md) | Products are independent and integrate only through contracts | Accepted |
+| [0003](0003-monorepo.md) | One monorepo with hard product boundaries | Accepted |
+| [0004](0004-tech-stack.md) | Tech stack (JPA by default, explicit SQL on money paths) | Accepted |

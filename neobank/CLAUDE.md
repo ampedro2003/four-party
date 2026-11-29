@@ -1,0 +1,32 @@
+# neobank (issuer)
+
+The cardholder's bank, like Revolut or Monzo. It holds customers' money, issues cards, and decides
+whether a card payment is approved. Backend in `neobank/api/`, customer app in `neobank/app/`
+(both added in N1).
+
+## Owns
+
+- Customers, accounts and the **cardholder ledger** (double-entry, append-only).
+- Cards: numbers within its own BIN ranges, status (active, frozen), limits, merchant-category blocks.
+- **Authorization decisions** for its cards, and the **holds** they create.
+- Its side of clearing and settlement with a card network.
+
+## Does not know
+
+- Which processor or merchant started a payment, beyond what the network message says.
+- That *our* network and processor exist. It implements the network's issuer interface from
+  `contracts/network/` and nothing else.
+
+## Domain rules
+
+- Two balances per account: **ledger balance** (posted entries) and **available balance**
+  (ledger balance minus active holds). Authorization checks the available balance.
+- A hold is placed on approval, released on reversal or expiry, and converted to a posting on clearing.
+- Once approved, the issuer has promised to pay: a clearing record that arrives after a hold expired
+  must still post, even if it takes the account negative.
+- Response codes follow the ISO 8583 convention (`00` approved, `51` insufficient funds,
+  `05` do not honour, ...).
+
+## Commands
+
+Added in N1.

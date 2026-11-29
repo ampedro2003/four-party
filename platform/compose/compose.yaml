@@ -1,0 +1,55 @@
+# Local development infrastructure. One Postgres per product: products never share a database
+# (ADR 0002). Credentials are for local development only; they are not secrets.
+#
+#   docker compose -f platform/compose/compose.yaml up -d
+#
+# Host ports 5441-5443 avoid clashing with a local Postgres on 5432.
+
+name: four-party
+
+x-postgres: &postgres
+  image: postgres:19-alpine
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+
+services:
+  neobank-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: neobank
+      POSTGRES_USER: neobank
+      POSTGRES_PASSWORD: neobank
+    ports:
+      - "5441:5432"
+    volumes:
+      - neobank-pgdata:/var/lib/postgresql
+
+  network-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: network
+      POSTGRES_USER: network
+      POSTGRES_PASSWORD: network
+    ports:
+      - "5442:5432"
+    volumes:
+      - network-pgdata:/var/lib/postgresql
+
+  processor-db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: processor
+      POSTGRES_USER: processor
+      POSTGRES_PASSWORD: processor
+    ports:
+      - "5443:5432"
+    volumes:
+      - processor-pgdata:/var/lib/postgresql
+
+volumes:
+  neobank-pgdata:
+  network-pgdata:
+  processor-pgdata:

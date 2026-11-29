@@ -1,0 +1,31 @@
+# network (card scheme)
+
+The card network, like Visa or Mastercard. It connects issuers and acquirers that have never heard
+of each other, as long as both follow its spec. Backend only, in `network/api/` (added in C1).
+
+## Owns
+
+- The **network spec** in `contracts/network/`: the issuer interface (what issuers must implement)
+  and the acquirer interface (what acquirers may call). Every message format is defined here.
+- The **member registry**: issuers and acquirers, their endpoints, and each issuer's BIN ranges.
+- **Routing** of authorization messages by BIN, timeouts, and **stand-in** decisions when an issuer
+  is unreachable (using rules the issuer published).
+- **Clearing** (batches from acquirers, split per issuer) and **settlement** (daily net positions,
+  interchange and scheme fees).
+
+## Does not know
+
+- Cardholder balances or merchant details beyond what messages carry.
+- That *our* neobank and processor exist. Members are just entries in the registry.
+
+## Domain rules
+
+- The network never holds customer money; it only computes who owes whom and reports it.
+- Every message carries identifiers that let the issuer and acquirer match authorizations, reversals
+  and clearing records to each other.
+- A forwarded message can be lost in either direction; timeouts and reversals are part of the spec,
+  not error handling bolted on later.
+
+## Commands
+
+Added in C1.

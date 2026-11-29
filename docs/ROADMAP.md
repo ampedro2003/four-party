@@ -1,0 +1,77 @@
+# Roadmap
+
+The plan is a direction, not a checklist. It is organised as **Product → Stage → Task**, plus
+**Milestones** where several products meet in one end-to-end demo.
+
+Rules:
+
+- Every stage ends with something you can **demo on its own**, with other products replaced by stubs.
+- Never start a stage before the current one demos.
+- Mark a stage `done` only when its demo works and its tests pass.
+
+Status values: `todo`, `in progress`, `done`.
+
+## Platform (not a product)
+
+| Stage | What | Status |
+|---|---|---|
+| PL1 | Foundations: repository, `CLAUDE.md` files, ADRs, skills, agents, Compose, CI | in progress |
+| PL2 | Contracts and conventions: money, IDs, errors, idempotency; OpenAPI per product; contract tests | todo |
+| PL3 | System simulator: cross-product failures (duplicates, dropped replies, dead services) and global invariants | todo |
+| PL4 | Kubernetes: kind, manifests + Kustomize, probes, graceful shutdown during rolling deploys | todo |
+| PL5 | Observability: Prometheus, Grafana, OpenTelemetry tracing across products | todo |
+
+## Neobank (issuer)
+
+| Stage | What | Status |
+|---|---|---|
+| N1 | Accounts and ledger: users (mocked login), double-entry ledger, idempotency, mocked top-up; app shell, home, balance, history | todo |
+| N2 | Money in and out: mocked external cards and banks, withdrawals, transfers between users | todo |
+| N3 | Cards: issue virtual cards (BIN, Luhn, CVV), freeze, limits, merchant-category blocks | todo |
+| N4 | Card authorization: issuer side of the network spec, holds, response codes, reversals, live "Pending" in the app | todo |
+| N5 | Clearing and settlement: match clearing to holds, partial captures, hold expiry, pay and reconcile with the network | todo |
+| N6 | Disputes: raise and track a dispute in the app | todo |
+| N7 | Multi-currency and FX | todo |
+| N8 | Investing: crypto, metals, stocks with mocked prices | todo |
+
+## Card network
+
+| Stage | What | Status |
+|---|---|---|
+| C1 | Members and BIN registry | todo |
+| C2 | Authorization routing: ISO 8583-style messages, routing by BIN, timeouts, stand-in | todo |
+| C3 | Clearing: accept batches from acquirers, deliver per issuer | todo |
+| C4 | Settlement and fees: net positions, interchange, scheme fees, reports | todo |
+| C5 | Disputes: chargeback message lifecycle | todo |
+
+## Processor (acquirer)
+
+| Stage | What | Status |
+|---|---|---|
+| PR1 | Merchants and API keys | todo |
+| PR2 | Payments API: authorize, capture, cancel, state machine, idempotency; acquirer side of the network spec | todo |
+| PR3 | Virtual terminal for in-person payments | todo |
+| PR4 | Merchant dashboard | todo |
+| PR5 | Clearing, settlement and payouts; reconcile with the network | todo |
+| PR6 | Webhooks and refunds | todo |
+| PR7 | Disputes | todo |
+| PR8 | Online payments: hosted checkout, mocked 3-D Secure, network tokens | todo |
+
+## Demo merchant
+
+| Stage | What | Status |
+|---|---|---|
+| D1 | Till: basket, total, pay through the processor's virtual terminal | todo |
+
+## Milestones
+
+| # | Milestone | Needs | Status |
+|---|---|---|---|
+| [M1](milestones/M1-tap-to-pay.md) | Tap to pay | PL1, PL2, N1, N3, N4, C1, C2, PR1, PR2, PR3, D1 | todo |
+| M2 | Money actually moves | N5, C3, C4, PR5, PR4 | todo |
+| M3 | Merchant-ready | PR4, PR6 | todo |
+| M4 | Things go wrong | PL3 | todo |
+| M5 | Production-like | PL4, PL5 | todo |
+| M6 | Disputes | N6, C5, PR7 | todo |
+| M7 | Full neobank | N2, N7, N8 | todo |
+| M8 | Online payments | PR8 | todo |
