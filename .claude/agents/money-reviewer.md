@@ -15,7 +15,8 @@ Check, in this order:
    Balance changes must be atomic in SQL (conditional `UPDATE`, row locks taken in a consistent order,
    or `SERIALIZABLE` with retry). Watch for deadlocks from inconsistent lock order. Flag any balance,
    hold or ledger write that goes through a JPA entity and dirty checking instead of explicit SQL
-   (ADR 0004), and any state-machine entity without `@Version`.
+   (ADR 0004), and any status transition written as a blind update instead of a guarded update or
+   `@Version` (ADR 0008).
 3. **Idempotency.** A retried request (same `Idempotency-Key`, or the same network message ID) must not
    move money twice, including when the retries arrive at the same time. The idempotency record must
    commit in the same database transaction as the effect.

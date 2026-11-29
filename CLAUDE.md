@@ -81,7 +81,8 @@ Each product documents its own build and test commands in its `CLAUDE.md`.
 See [ADR 0004](docs/adr/0004-tech-stack.md). Backends: Java 25, Spring Boot 4, PostgreSQL, Flyway,
 Testcontainers. Frontends: React + TypeScript.
 
-**Persistence rule:** Spring Data JPA + Hibernate by default; `@Version` on state-machine entities;
+**Persistence rule:** Spring Data JPA + Hibernate by default; status transitions as guarded updates
+(`… WHERE status = :expected`), and `@Version` only on frequently updated state machines (ADR 0008);
 **explicit SQL (native query or JdbcTemplate) for anything that moves or reserves money**. A balance
 is never changed through Hibernate's dirty checking. Flyway owns the schema (`ddl-auto=validate`).
 Each repository class uses one style.
