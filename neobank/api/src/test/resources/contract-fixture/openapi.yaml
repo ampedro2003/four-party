@@ -1,0 +1,48 @@
+# A small spec used only by OpenApiContractTest to prove the contract validator catches what it
+# should, before any real endpoint relies on it (ADR 0012). It deliberately uses OpenAPI 3.1-only
+# features (`const`, type arrays) and references the shared common components the way product specs
+# do, so a validator that silently treated it as 3.0 or failed to resolve the references would make
+# the tests fail. Not a real API.
+openapi: 3.1.0
+info:
+  title: Contract validator fixture
+  version: 1.0.0
+  description: Test fixture for the spec-vs-implementation check. Not a real API.
+
+paths:
+  /v1/things/{id}:
+    get:
+      operationId: getThing
+      summary: Get a thing.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The thing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Thing'
+        '404':
+          $ref: '../../../../../../contracts/common/v1/common.yaml#/components/responses/Problem'
+
+components:
+  schemas:
+    Thing:
+      type: object
+      required: [object, id, balance]
+      properties:
+        object:
+          # 3.1 only: OpenAPI 3.0 has no `const`.
+          const: THING
+        id:
+          $ref: '../../../../../../contracts/common/v1/common.yaml#/components/schemas/Id'
+        balance:
+          $ref: '../../../../../../contracts/common/v1/common.yaml#/components/schemas/Money'
+        nickname:
+          # 3.1 only: a type array instead of 3.0's `nullable: true`.
+          type: [string, 'null']

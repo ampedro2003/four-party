@@ -266,7 +266,9 @@ Five pull requests, in order, each on its own branch and each reviewed before th
    ArchUnit with the first rules); `neobank.yml` CI workflow (spotless check, build, tests) triggered by
    `neobank/**` and `contracts/**`; an initial `contracts/neobank/v1/openapi.yaml`; `oasdiff`
    breaking-change check in CI; spec-vs-implementation test approach (the tool must support OpenAPI 3.1;
-   record the choice in an ADR). Health endpoint plus one smoke test.
+   record the choice in an ADR: [0012](../adr/0012-validate-responses-against-the-spec.md)). Health
+   endpoint (Spring Actuator `/actuator/health`, operational, not part of the contract) plus one smoke
+   test.
 2. **Users and authentication** (`feature/add-users-and-auth`): `users` table, signup, mocked
    verification job, JWT login, `GET /users/me`, close user (accounts part completes in PR 3),
    idempotency keys table and mechanism (first state-changing endpoint).

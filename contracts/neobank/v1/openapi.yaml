@@ -1,0 +1,31 @@
+# The neobank's public API. Owned by the neobank; change it with the contract-change skill.
+# Design: docs/design/N1-accounts-and-ledger.md. Conventions: docs/conventions.md.
+# The neobank's integration tests validate real responses against this file (ADR 0012).
+openapi: 3.1.0
+info:
+  title: Neobank API
+  version: 1.0.0
+  description: >-
+    The API of the neobank (card issuer): users, accounts and their ledger history. Used by the
+    neobank's own customer app; it has no other clients yet.
+
+
+    Public IDs are prefixed strings (conventions §2): `usr_` user, `acc_` account,
+    `txn_` ledger transaction.
+
+
+    Authentication (from N1): `POST /v1/sessions` will return a JWT, and every other operation will
+    require `Authorization: Bearer <token>` (ADR 0007).
+
+
+    Endpoints are added stage by stage, starting with N1.
+
+paths: {}
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT from POST /v1/sessions, valid for 24 hours.
