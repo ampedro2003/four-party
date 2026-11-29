@@ -4,23 +4,192 @@
 openapi: 3.1.0
 info:
   title: Neobank API
-  version: 1.0.0
+  version: 1.1.0
   description: >-
-    The API of the neobank (card issuer): users, accounts and their ledger history. Used by the
-    neobank's own customer app; it has no other clients yet.
+    The API of the neobank (card issuer) for its customers: users, accounts and their ledger
+    history.
 
 
     Public IDs are prefixed strings (conventions §2): `usr_` user, `acc_` account,
     `txn_` ledger transaction.
 
 
-    Authentication (from N1): `POST /v1/sessions` will return a JWT, and every other operation will
-    require `Authorization: Bearer <token>` (ADR 0007).
+    Authentication: `POST /v1/sessions` returns a JWT, valid for 24 hours; every other operation
+    requires `Authorization: Bearer <token>` (ADR 0007). A token of a user who is `BLOCKED` or
+    `CLOSED` is refused with `401` and code `USER_BLOCKED` or `USER_CLOSED`, even before it expires.
 
 
-    Endpoints are added stage by stage, starting with N1.
+    Idempotency follows conventions §6, with one documented exception: after
+    `POST /v1/users/me/close` succeeds, the user is `CLOSED`, so a retry is refused with
+    `401 USER_CLOSED` instead of replaying the stored response. That code itself confirms the close
+    happened.
 
-paths: {}
+
+    Every response carries a `Request-Id` header, echoed from the request if the client sent one.
+
+
+    Errors that any operation can return, besides those listed on it: `500 INTERNAL_ERROR`; and, for
+    a path or method that doesn't exist, `404 NOT_FOUND` or `405 METHOD_NOT_ALLOWED`. All errors are
+    `application/problem+json` (conventions §5).
+
+
+    The public operations (`POST /v1/users`, `POST /v1/sessions`) ignore any `Authorization`
+    header.
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Users
+    description: Signing up, the calling user's profile, closing.
+  - name: Sessions
+    description: Logging in.
+
+paths:
+  /v1/users:
+    post:
+      operationId: signUp
+      tags: [Users]
+      summary: Sign up.
+      description: >-
+        Creates a user in `PENDING_VERIFICATION`. A mocked identity check decides later, with no
+        guaranteed delay: approved users become `ACTIVE` (and get their EUR account), rejected ones
+        become `REJECTED`. Poll `GET /v1/users/me` to see the outcome. The email is trimmed and
+        lowercased before saving; names are trimmed.
+
+
+        Idempotency: there is no caller yet, so all sign-up keys share one key space (use a UUID).
+        "The same request" ignores the password: a retry with the same key and a different password
+        replays the original response.
+
+
+        Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`,
+        `409 EMAIL_ALREADY_REGISTERED`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 IDEMPOTENCY_KEY_REUSED`.
+      security: []
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignUpRequest'
+      responses:
+        '201':
+          description: The new user.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/sessions:
+    post:
+      operationId: logIn
+      tags: [Sessions]
+      summary: Log in.
+      description: >-
+        Checks the email and password and returns a JWT. Users in any status except `BLOCKED` and
+        `CLOSED` can log in; a `PENDING_VERIFICATION` or `REJECTED` user can only read their own
+        profile.
+
+
+        Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `401 INVALID_CREDENTIALS` (wrong
+        email or wrong password, deliberately indistinguishable), `401 USER_BLOCKED`,
+        `401 USER_CLOSED`, `415 UNSUPPORTED_MEDIA_TYPE`.
+      security: []
+      x-no-idempotency-key: Logging in creates no server state; retrying simply issues another token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogInRequest'
+      responses:
+        '200':
+          description: A new access token.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/users/me:
+    get:
+      operationId: getMe
+      tags: [Users]
+      summary: Get my profile and status.
+      description: 'Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.'
+      responses:
+        '200':
+          description: The calling user.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/users/me/close:
+    post:
+      operationId: closeMe
+      tags: [Users]
+      summary: Close my user.
+      description: >-
+        Closes the calling user. Allowed from `ACTIVE`, `PENDING_VERIFICATION` and `REJECTED`.
+        `CLOSED` is final: the email stays taken and the user can no longer log in.
+
+
+        Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED` (key longer than 255
+        characters), `401 UNAUTHORIZED`, `401 USER_BLOCKED`,
+        `401 USER_CLOSED` (also returned to a retry after a successful close),
+        `409 USER_NOT_ACTIVE` (the status changed while the request ran),
+        `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The closed user.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
 components:
   securitySchemes:
@@ -29,3 +198,98 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: JWT from POST /v1/sessions, valid for 24 hours.
+
+  schemas:
+    SignUpRequest:
+      type: object
+      required: [email, password, firstName, lastName, dateOfBirth]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Trimmed and lowercased before saving.
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          description: 8 to 72 characters, and at most 72 bytes in UTF-8 (the bcrypt limit).
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: '\S'
+          description: Not blank; trimmed before saving.
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: '\S'
+          description: Not blank; trimmed before saving.
+        dateOfBirth:
+          type: string
+          format: date
+          description: Must be in the past. Users under 18 are rejected by the identity check.
+
+    LogInRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          minLength: 1
+          maxLength: 254
+        password:
+          type: string
+          maxLength: 72
+
+    Session:
+      type: object
+      required: [accessToken, tokenType, expiresAt]
+      additionalProperties: false
+      properties:
+        accessToken:
+          type: string
+          description: 'A JWT. Send it as `Authorization: Bearer <accessToken>`.'
+        tokenType:
+          const: Bearer
+        expiresAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+
+    User:
+      type: object
+      required: [id, email, firstName, lastName, dateOfBirth, status, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^usr_'
+        email:
+          type: string
+        firstName:
+          type: string
+        lastName:
+          type: string
+        dateOfBirth:
+          type: string
+          format: date
+        status:
+          $ref: '#/components/schemas/UserStatus'
+        createdAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+        verifiedAt:
+          type: string
+          format: date-time
+          description: When the identity check approved the user. Absent until then. RFC 3339 in UTC with milliseconds.
+        closedAt:
+          type: string
+          format: date-time
+          description: When the user was closed. Absent unless status is CLOSED. RFC 3339 in UTC with milliseconds.
+
+    UserStatus:
+      type: string
+      description: >-
+        PENDING_VERIFICATION until the identity check decides; then ACTIVE or REJECTED. BLOCKED is
+        set by the bank. CLOSED is final. Clients must tolerate new values.
+      enum: [PENDING_VERIFICATION, ACTIVE, REJECTED, BLOCKED, CLOSED]

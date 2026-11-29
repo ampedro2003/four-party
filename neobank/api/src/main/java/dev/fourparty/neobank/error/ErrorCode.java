@@ -1,0 +1,47 @@
+package dev.fourparty.neobank.error;
+
+import org.springframework.http.HttpStatus;
+
+/**
+ * Every error the API returns: the stable machine-readable {@code code} (clients branch on it), its HTTP
+ * status and a short human title (conventions §5). Documented per operation in the spec.
+ */
+public enum ErrorCode {
+    VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "Validation failed"),
+    MALFORMED_REQUEST(HttpStatus.BAD_REQUEST, "Malformed request"),
+    IDEMPOTENCY_KEY_REQUIRED(HttpStatus.BAD_REQUEST, "Idempotency-Key header required"),
+    UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "Authentication required"),
+    INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "Invalid email or password"),
+    USER_BLOCKED(HttpStatus.UNAUTHORIZED, "User is blocked"),
+    USER_CLOSED(HttpStatus.UNAUTHORIZED, "User is closed"),
+    FORBIDDEN(HttpStatus.FORBIDDEN, "Forbidden"),
+    NOT_FOUND(HttpStatus.NOT_FOUND, "Not found"),
+    METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed"),
+    EMAIL_ALREADY_REGISTERED(HttpStatus.CONFLICT, "Email already registered"),
+    USER_NOT_ACTIVE(HttpStatus.CONFLICT, "User status does not allow this"),
+    UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
+    IDEMPOTENCY_KEY_REUSED(HttpStatus.UNPROCESSABLE_CONTENT, "Idempotency-Key reused for a different request"),
+    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
+
+    private final HttpStatus status;
+    private final String title;
+
+    ErrorCode(HttpStatus status, String title) {
+        this.status = status;
+        this.title = title;
+    }
+
+    public HttpStatus status() {
+        return status;
+    }
+
+    public String title() {
+        return title;
+    }
+
+    /** The RFC 9457 {@code type} URI, for example {@code https://problems.four-party.example/user-closed}. */
+    public String typeUri() {
+        return "https://problems.four-party.example/"
+                + name().toLowerCase(java.util.Locale.ROOT).replace('_', '-');
+    }
+}

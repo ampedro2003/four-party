@@ -44,17 +44,20 @@ No `version` column (ADR 0008). Not stored on purpose: phone, @tag, address, doc
 
 ```
 PENDING_VERIFICATION ──► ACTIVE ◄──► BLOCKED
-        │                  │
-        ▼                  ▼
-     REJECTED            CLOSED
+        │    │              │
+        │    ▼              ▼
+        │  REJECTED ──►  CLOSED
+        └──────────────────►
 ```
 
 - Every transition is a **status-guarded update**: `UPDATE users SET status = 'ACTIVE', … WHERE id = ?
   AND status = 'PENDING_VERIFICATION'`. Zero rows updated means the transition is no longer valid
   (someone else changed the status first): return `409` or skip, never overwrite (ADR 0008).
 - **No deletes**, ever. `CLOSED` is final.
-- `BLOCKED` is a bank-side action (no public endpoint in N1). `CLOSED` requires every account of the
-  user to have a zero balance; closing the user closes their accounts in the same transaction.
+- `BLOCKED` is a bank-side action (no public endpoint in N1). A user can close themselves from
+  `ACTIVE`, `PENDING_VERIFICATION` or `REJECTED` (not from `BLOCKED`, a bank-side hold). `CLOSED`
+  requires every account of the user to have a zero balance; closing the user closes their accounts
+  in the same transaction.
 
 ### Mocked identity check (KYC)
 
@@ -74,9 +77,10 @@ Deliberately minimal; if it ever gets in the way, it is one status and one job.
   `sub` = user ID, valid for **24 hours**. No sessions table.
 - Every other endpoint requires `Authorization: Bearer <token>`. Spring Security verifies the
   signature and expiry.
-- On each request, a user that is `BLOCKED` or `CLOSED` is rejected (`401`) even with a valid token:
-  one indexed lookup, and it makes blocking take effect immediately.
-- `PENDING_VERIFICATION` users can log in and see their status, but have no accounts yet.
+- On each request, a user that is `BLOCKED` or `CLOSED` is rejected (`401`, code `USER_BLOCKED` or
+  `USER_CLOSED`) even with a valid token: one indexed lookup, and it makes blocking take effect
+  immediately. Logging in as such a user gets the same codes (only after the password matched).
+- `PENDING_VERIFICATION` and `REJECTED` users can log in and see their status, but have no accounts.
 - The signing secret comes from configuration (a development default in `application.yml`,
   overridden by an environment variable elsewhere).
 - Wrong email or wrong password give the same `401` (no hint about which one was wrong).
@@ -188,19 +192,24 @@ Table `idempotency_keys`:
 | `user_id` | `uuid` NULL | The caller (NULL for signup, which has no user yet) |
 | `idempotency_key` | `text` NOT NULL | From the header |
 | `request_hash` | `text` NOT NULL | Hash of method, path and body |
-| `response_status` | `int` NOT NULL | |
-| `response_body` | `jsonb` NOT NULL | |
+| `response_status` | `int` NULL | NULL only while the operation runs, inside its own transaction |
+| `response_body` | `jsonb` NULL | Same; a `CHECK` requires both or neither |
 | `created_at` | `timestamptz` NOT NULL | |
 
 - Unique on `(user_id, idempotency_key)` (signup: unique on the key with `user_id` NULL, via a
   `NULLS NOT DISTINCT` unique constraint).
-- Flow, in **one** database transaction: insert the key row → do the work → store the response →
-  commit. A concurrent duplicate blocks on the unique index until the first commits, then replays
+- Flow, in **one** database transaction: insert the key row (response columns NULL) → do the work →
+  store the response → commit. Only successful responses are stored: a failed operation rolls back,
+  key included, so a retry runs again. A concurrent duplicate blocks on the unique index until the first commits, then replays
   the stored response with `Idempotent-Replayed: true`. Same key with a different request hash →
   `422 IDEMPOTENCY_KEY_REUSED`.
 - `409 IDEMPOTENCY_KEY_IN_PROGRESS` is not needed in N1 (no operation spans several transactions);
   it becomes relevant when an operation calls another product.
 - Keys are kept at least 24 hours (a cleanup job can come later).
+- The request hash leaves out secrets (signup leaves out the password): an unsalted SHA-256 of a
+  short password could be brute-forced by anyone who can read the table.
+- Exception: after `POST /v1/users/me/close` succeeds, a retry is refused by the auth check with
+  `401 USER_CLOSED` instead of replaying (documented in the spec).
 
 ### Internal accounts in N1
 
@@ -237,7 +246,9 @@ All endpoints follow [docs/conventions.md](../conventions.md).
 
 Not in N1: `GET /v1/users/lookup?email=…` (N2), changing email, holds.
 
-Error codes to define include `EMAIL_ALREADY_REGISTERED`, `INVALID_CREDENTIALS`, `USER_NOT_ACTIVE`,
+Error codes to define include `EMAIL_ALREADY_REGISTERED` (kept explicit, a deliberate UX trade-off:
+it reveals that an email has an account), `INVALID_CREDENTIALS`, `USER_BLOCKED`, `USER_CLOSED`,
+`USER_NOT_ACTIVE`,
 `ACCOUNT_NOT_ACTIVE`, `BALANCE_NOT_ZERO`, `AMOUNT_OUT_OF_RANGE`, plus the idempotency codes from the
 conventions.
 
@@ -254,7 +265,8 @@ Flyway owns the schema; Hibernate runs with `ddl-auto=validate`.
 ## Code layout
 
 Maven project in `neobank/api/`, base package `dev.fourparty.neobank`, one package per area
-(`user`, `auth`, `account`, `ledger`, `idempotency`, `error`, `config`). Java 25, Spring Boot 4,
+(`user`, `auth`, `account`, `ledger`, `idempotency`, `error`, `config`, plus `web` for HTTP-edge
+helpers: public IDs, timestamps, `Request-Id`). Java 25, Spring Boot 4,
 PostgreSQL (the `neobank-db` service from Compose, port 5441), Testcontainers for tests.
 
 ## Implementation plan
