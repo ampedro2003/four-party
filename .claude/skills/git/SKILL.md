@@ -16,6 +16,9 @@ description: Rules for commits, branches, pull requests and merging in this repo
 - These rules are checked automatically: locally by the `commit-msg` hook in `.githooks/` (enable once
   with `git config core.hooksPath .githooks`) and in CI by `.github/workflows/git-rules.yml`. The
   checks live in `tools/git-rules/`.
+- Before committing Java changes, run `./mvnw spotless:apply` in each product you touched. The
+  `pre-commit` hook checks formatting and contract lint for staged changes (ADR 0006).
+- **Never bypass hooks** (`--no-verify`). If a hook fails, fix the cause.
 
 ## Commit messages
 
