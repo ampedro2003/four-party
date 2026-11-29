@@ -23,7 +23,8 @@ where we are.
    database, and never assumes *our* other products are on the other end. It only knows the published
    contract. See [ADR 0002](docs/adr/0002-independent-products.md).
 2. **Integration goes through `contracts/` only.** The owning product changes its spec (use the
-   `contract-change` skill); consumers adapt.
+   `contract-change` skill); consumers adapt. Every API follows [docs/conventions.md](docs/conventions.md)
+   (money, IDs, time, errors, idempotency, versioning), and specs reuse `contracts/common/v1/`.
 3. **Every stage demos on its own.** Counterparties are replaced by stubs or test harnesses inside the
    product's tests, so no product waits for another.
 4. **Money is integer minor units + ISO 4217 currency.** Never floating point. Never mix currencies in
@@ -63,6 +64,10 @@ docs/            ROADMAP.md, milestones/, adr/
 ```sh
 docker compose -f platform/compose/compose.yaml up -d     # one Postgres per product
 docker compose -f platform/compose/compose.yaml down      # stop (add -v to wipe data)
+
+cd tools/contract-lint && npm ci                         # once
+npm run lint                                             # lint every spec in contracts/
+npm test                                                 # prove each lint rule still fires
 ```
 
 Each product documents its own build and test commands in its `CLAUDE.md`.

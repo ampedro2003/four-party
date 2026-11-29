@@ -1,0 +1,13 @@
+{
+  "name": "contract-lint",
+  "private": true,
+  "type": "module",
+  "description": "Lints every OpenAPI spec in contracts/ against the rules in docs/conventions.md.",
+  "scripts": {
+    "lint": "spectral lint \"../../contracts/**/*.yaml\" --ruleset .spectral.yaml --fail-severity warn",
+    "test": "node test.mjs"
+  },
+  "devDependencies": {
+    "@stoplight/spectral-cli": "6.17.1"
+  }
+}

@@ -1,0 +1,51 @@
+# Breaks each fp- rule at least once. test.mjs checks every rule fires.
+openapi: 3.1.0
+info:
+  title: Fixture - invalid
+  version: 1.0.0
+  description: Breaks every rule on purpose.
+tags:
+  - name: transfers
+    description: Moving money.
+paths:
+  /transfers: # fp-path-major-version: no /v1/
+    post: # fp-post-idempotency-key: no Idempotency-Key
+      operationId: createTransfer
+      summary: Create a transfer
+      description: Moves money between two accounts.
+      tags: [transfers]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BadTransfer'
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BadTransfer'
+        '422': # fp-errors-problem-json: plain JSON error
+          description: Business rule broken.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+components:
+  schemas:
+    BadTransfer:
+      type: object
+      properties:
+        from_account: # fp-camel-case-properties
+          type: string
+        amount: # fp-no-floats
+          type: number
+        amountMinor: # fp-amount-minor-int64: string, not int64
+          type: string
+        createdAt: # fp-timestamps-date-time: no format
+          type: string

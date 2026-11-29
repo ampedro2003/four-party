@@ -1,0 +1,60 @@
+# A small spec that follows every convention. The linter must report nothing.
+openapi: 3.1.0
+info:
+  title: Fixture - valid
+  version: 1.0.0
+  description: Follows every rule in docs/conventions.md.
+tags:
+  - name: transfers
+    description: Moving money.
+paths:
+  /v1/transfers:
+    post:
+      operationId: createTransfer
+      summary: Create a transfer
+      description: Moves money between two accounts.
+      tags: [transfers]
+      parameters:
+        - $ref: '../../../contracts/common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRequest'
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transfer'
+        '409':
+          $ref: '../../../contracts/common/v1/common.yaml#/components/responses/IdempotencyInProgress'
+        '422':
+          $ref: '../../../contracts/common/v1/common.yaml#/components/responses/Problem'
+components:
+  schemas:
+    TransferRequest:
+      type: object
+      required: [fromAccountId, toAccountId, amount]
+      properties:
+        fromAccountId:
+          $ref: '../../../contracts/common/v1/common.yaml#/components/schemas/Id'
+        toAccountId:
+          $ref: '../../../contracts/common/v1/common.yaml#/components/schemas/Id'
+        amount:
+          $ref: '../../../contracts/common/v1/common.yaml#/components/schemas/Money'
+    Transfer:
+      type: object
+      required: [id, amount, createdAt]
+      properties:
+        id:
+          $ref: '../../../contracts/common/v1/common.yaml#/components/schemas/Id'
+        amount:
+          $ref: '../../../contracts/common/v1/common.yaml#/components/schemas/Money'
+        fxRate:
+          type: string
+          description: A decimal as a string, never a float.
+        createdAt:
+          $ref: '../../../contracts/common/v1/common.yaml#/components/schemas/Timestamp'

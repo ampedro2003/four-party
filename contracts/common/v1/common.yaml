@@ -1,0 +1,164 @@
+# Shared building blocks for every product's API spec. Owned by Platform (ADR 0005).
+# Reference from a product spec, for example:
+#   $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+# Changing anything here is a breaking change for every product: it needs an ADR.
+openapi: 3.1.0
+info:
+  title: four-party common components
+  version: 1.0.0
+  description: Shared schemas, headers and responses. See docs/conventions.md.
+
+components:
+  schemas:
+    Money:
+      type: object
+      description: An amount in integer minor units of an ISO 4217 currency (cents for EUR).
+      required: [amountMinor, currency]
+      properties:
+        amountMinor:
+          type: integer
+          format: int64
+          description: Amount in minor units. 2347 EUR means 23.47 EUR.
+          examples: [2347]
+        currency:
+          $ref: '#/components/schemas/Currency'
+      additionalProperties: false
+
+    Currency:
+      type: string
+      description: ISO 4217 alphabetic currency code.
+      pattern: '^[A-Z]{3}$'
+      examples: [EUR]
+
+    Id:
+      type: string
+      description: >-
+        Opaque prefixed ID: a lowercase prefix naming the resource, an underscore, and a UUIDv7
+        encoded as 26 Crockford base32 characters.
+      pattern: '^[a-z]{2,8}_[0-9A-HJKMNP-TV-Z]{26}$'
+      examples: [pay_01JDQ7ZK3M8X4VYB2N6T9RCWHF]
+
+    Timestamp:
+      type: string
+      format: date-time
+      description: RFC 3339 timestamp in UTC with millisecond precision.
+      examples: ['2026-11-29T14:03:27.512Z']
+
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details, extended with a stable machine-readable code.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: URI identifying the problem type.
+        title:
+          type: string
+          description: Short human-readable summary. Do not branch on it.
+        status:
+          type: integer
+          description: The HTTP status code.
+        detail:
+          type: string
+          description: Human-readable explanation of this occurrence.
+        instance:
+          type: string
+          description: The request path this problem relates to.
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+          description: Stable machine-readable error code. Clients branch on this.
+          examples: [INSUFFICIENT_FUNDS]
+        errors:
+          type: array
+          description: Field-level validation errors, present on validation failures.
+          items:
+            $ref: '#/components/schemas/FieldError'
+
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+          description: Path of the invalid field, for example amount.amountMinor.
+        message:
+          type: string
+
+    PageInfo:
+      type: object
+      description: >-
+        Pagination fields. A list response is an object with a `data` array of items plus these
+        fields; nextCursor is omitted on the last page.
+      properties:
+        nextCursor:
+          type: string
+          description: Opaque cursor for the next page.
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats
+        the effect. See docs/conventions.md, section 6.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+
+  headers:
+    RequestId:
+      description: Identifies this request in logs. Echoed if the client sent one.
+      schema:
+        type: string
+
+    IdempotentReplayed:
+      description: Present and true when the response is a stored replay of an earlier request.
+      schema:
+        type: boolean
+
+    RetryAfter:
+      description: Seconds to wait before retrying.
+      schema:
+        type: integer
+
+  responses:
+    Problem:
+      description: An error, as RFC 9457 Problem Details.
+      headers:
+        Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+    IdempotencyInProgress:
+      description: A request with the same Idempotency-Key is still running. Retry later.
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
