@@ -11,6 +11,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
@@ -51,6 +52,16 @@ public class ApiExceptionHandler {
                 "The request body is missing or is not valid JSON for this operation.",
                 request,
                 List.of());
+    }
+
+    /** A query or path parameter of the wrong type, for example {@code ?limit=abc}. */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    ResponseEntity<Problem> wrongParameterType(MethodArgumentTypeMismatchException e, HttpServletRequest request) {
+        return problems.entity(
+                ErrorCode.VALIDATION_FAILED,
+                "The request has invalid fields.",
+                request,
+                List.of(new Problem.FieldError(e.getName(), "has the wrong type")));
     }
 
     @ExceptionHandler(NoResourceFoundException.class)

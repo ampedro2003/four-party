@@ -19,6 +19,10 @@ spring:
   jackson:
     # Absent optional fields are omitted, not sent as null (conventions §4).
     default-property-inclusion: non_null
+    deserialization:
+      # Refuse 10.5 for an integer field instead of silently truncating it to 10. Amounts are integer
+      # minor units; a client sending a decimal has a bug we must surface, not hide (conventions §1).
+      accept-float-as-int: false
 
 logging:
   pattern:

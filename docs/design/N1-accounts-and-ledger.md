@@ -245,16 +245,17 @@ All endpoints follow [docs/conventions.md](../conventions.md).
 | `POST /v1/users/me/close` | bearer | required | Close my user and accounts; `422` if any balance is not zero |
 | `GET /v1/accounts` | bearer | | My accounts with balances, oldest first (the main EUR account first; an exception to the newest-first default of conventions §8), one page |
 | `GET /v1/accounts/{id}` | bearer | | One of my accounts; someone else's → `404` (don't reveal it exists) |
-| `POST /v1/accounts/{id}/top-ups` | bearer | required | Mocked top-up: `FUNDING_EUR −x`, account `+x`. Amount 1 to 1,000,000 minor units (€10,000). User and account must be `ACTIVE` |
-| `GET /v1/accounts/{id}/transactions` | bearer | | History, newest first, cursor pagination: ID, type, description, signed amount for this account, `createdAt` |
+| `POST /v1/accounts/{id}/top-ups` | bearer | required | Mocked top-up: `FUNDING_EUR −x`, account `+x`. Amount 1 to 1,000,000 minor units (€10,000), in the account's currency. User and account must be `ACTIVE`. Returns `201` with the transaction as the account's history shows it |
+| `GET /v1/accounts/{id}/transactions` | bearer | | History, newest first, cursor pagination: ID, type, description, amount for this account (always positive) with `direction` `CREDIT`/`DEBIT` (conventions §1; the ledger itself stores signed amounts), `createdAt` |
 
 Not in N1: `GET /v1/users/lookup?email=…` (N2), changing email, holds.
 
 Error codes to define include `EMAIL_ALREADY_REGISTERED` (kept explicit, a deliberate UX trade-off:
 it reveals that an email has an account), `INVALID_CREDENTIALS`, `USER_BLOCKED`, `USER_CLOSED`,
 `USER_NOT_ACTIVE`,
-`ACCOUNT_NOT_ACTIVE`, `BALANCE_NOT_ZERO`, `AMOUNT_OUT_OF_RANGE`, plus the idempotency codes from the
-conventions.
+`ACCOUNT_NOT_ACTIVE`, `BALANCE_NOT_ZERO`, `AMOUNT_OUT_OF_RANGE`, `CURRENCY_MISMATCH`,
+`INSUFFICIENT_FUNDS` (voluntary debits, from N2), plus the idempotency codes from the conventions.
+Integer fields refuse decimals (`10.5` is a `400`, never silently truncated).
 
 ## Persistence style (ADR 0004 as amended by ADR 0008)
 

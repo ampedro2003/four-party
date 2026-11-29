@@ -84,4 +84,28 @@ public class TestUsers {
         assertThat(session.statusCode()).isEqualTo(200);
         return ApiClient.json(session).get("accessToken").asString();
     }
+
+    /** The id of the user's only account (their EUR account). */
+    public static String mainAccountId(ApiClient api, CreatedUser user) {
+        HttpResponse<String> accounts =
+                api.get("/v1/accounts").bearer(user.token()).send();
+        return ApiClient.json(accounts).get("data").get(0).get("id").asString();
+    }
+
+    public static HttpResponse<String> topUp(
+            ApiClient api, CreatedUser user, String accountId, long amountMinor, String key) {
+        return api.post("/v1/accounts/" + accountId + "/top-ups")
+                .bearer(user.token())
+                .idempotencyKey(key)
+                .body("""
+                        {"amount": {"amountMinor": %d, "currency": "EUR"}}
+                        """.formatted(amountMinor))
+                .send();
+    }
+
+    public static long balance(ApiClient api, CreatedUser user, String accountId) {
+        HttpResponse<String> account =
+                api.get("/v1/accounts/" + accountId).bearer(user.token()).send();
+        return ApiClient.json(account).get("balance").get("amountMinor").asLong();
+    }
 }
