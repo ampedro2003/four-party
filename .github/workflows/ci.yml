@@ -1,0 +1,20 @@
+# Repository-wide checks. Each product adds its own workflow (neobank.yml, network.yml, processor.yml)
+# in its first stage, triggered only by changes under its own directory and contracts/.
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  repo-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compose file is valid
+        run: docker compose -f platform/compose/compose.yaml config --quiet
+
+      - name: Every ADR is in the index
+        run: sh tools/check-adr-index.sh

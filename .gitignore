@@ -1,0 +1,31 @@
+# Java / Maven
+target/
+.mvn/wrapper/maven-wrapper.jar
+
+# Node
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# IDEs
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+.vscode/
+bin/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local env and logs
+.env
+.env.*
+!.env.example
+*.log
+
+# Claude Code: personal settings stay local
+.claude/settings.local.json
