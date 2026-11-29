@@ -63,7 +63,7 @@ docs/            ROADMAP.md, milestones/, adr/
 ## Commands
 
 ```sh
-git config core.hooksPath .githooks                       # once per clone: commit message checks
+git config core.hooksPath .githooks                       # once per clone: pre-commit + commit-msg hooks
 sh tools/git-rules/test.sh                                # prove the git rule checkers still work
 
 docker compose -f platform/compose/compose.yaml up -d     # one Postgres per product
@@ -85,3 +85,6 @@ Testcontainers. Frontends: React + TypeScript.
 **explicit SQL (native query or JdbcTemplate) for anything that moves or reserves money**. A balance
 is never changed through Hibernate's dirty checking. Flyway owns the schema (`ddl-auto=validate`).
 Each repository class uses one style.
+
+**Code quality** ([ADR 0006](docs/adr/0006-code-quality-tooling.md)): Spotless (palantir-java-format),
+Error Prone and ArchUnit in every Java product. Run `./mvnw spotless:apply` before committing.

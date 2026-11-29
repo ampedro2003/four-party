@@ -25,7 +25,7 @@ Status values: `todo`, `in progress`, `done`.
 
 | Stage | What | Status |
 |---|---|---|
-| N1 | Accounts and ledger: users (mocked login), double-entry ledger, idempotency, mocked top-up; app shell, home, balance, history | todo |
+| N1 | Code quality setup (ADR 0006), CI workflow; accounts and ledger: users (mocked login), double-entry ledger, idempotency, mocked top-up; app shell, home, balance, history | todo |
 | N2 | Money in and out: mocked external cards and banks, withdrawals, transfers between users | todo |
 | N3 | Cards: issue virtual cards (BIN, Luhn, CVV), freeze, limits, merchant-category blocks | todo |
 | N4 | Card authorization: issuer side of the network spec, holds, response codes, reversals, live "Pending" in the app | todo |
@@ -38,7 +38,7 @@ Status values: `todo`, `in progress`, `done`.
 
 | Stage | What | Status |
 |---|---|---|
-| C1 | Members and BIN registry | todo |
+| C1 | Code quality setup (ADR 0006), CI workflow; members and BIN registry | todo |
 | C2 | Authorization routing: ISO 8583-style messages, routing by BIN, timeouts, stand-in | todo |
 | C3 | Clearing: accept batches from acquirers, deliver per issuer | todo |
 | C4 | Settlement and fees: net positions, interchange, scheme fees, reports | todo |
@@ -48,7 +48,7 @@ Status values: `todo`, `in progress`, `done`.
 
 | Stage | What | Status |
 |---|---|---|
-| PR1 | Merchants and API keys | todo |
+| PR1 | Code quality setup (ADR 0006), CI workflow; merchants and API keys | todo |
 | PR2 | Payments API: authorize, capture, cancel, state machine, idempotency; acquirer side of the network spec | todo |
 | PR3 | Virtual terminal for in-person payments | todo |
 | PR4 | Merchant dashboard | todo |

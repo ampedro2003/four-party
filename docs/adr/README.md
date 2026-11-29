@@ -17,3 +17,4 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0003](0003-monorepo.md) | One monorepo with hard product boundaries | Accepted |
 | [0004](0004-tech-stack.md) | Tech stack (JPA by default, explicit SQL on money paths) | Accepted |
 | [0005](0005-api-conventions.md) | Shared API conventions, enforced by a contract linter | Accepted |
+| [0006](0006-code-quality-tooling.md) | Code quality tooling: Spotless, Error Prone, ArchUnit, pre-commit hook, CI | Accepted |

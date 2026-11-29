@@ -1,0 +1,38 @@
+#!/usr/bin/env sh
+# Fast checks on what is being committed (ADR 0006). The full checks run in CI.
+# Checks only: it never rewrites staged files. Enable once per clone:
+#   git config core.hooksPath .githooks
+set -u
+
+root=$(git rev-parse --show-toplevel)
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+status=0
+
+# Java backends: formatting and imports, only for products with staged Java files.
+for product in neobank network processor; do
+  printf '%s\n' "$staged" | grep -q "^$product/api/.*\.java$" || continue
+  dir="$root/$product/api"
+  [ -f "$dir/mvnw" ] || continue
+
+  echo "pre-commit: checking formatting in $product/api"
+  if ! (cd "$dir" && sh ./mvnw -q spotless:check); then
+    echo "  x Formatting issues in $product/api. Fix with: (cd $product/api && ./mvnw spotless:apply)"
+    status=1
+  fi
+done
+
+# Contracts: lint when a spec changed.
+if printf '%s\n' "$staged" | grep -q '^contracts/.*\.ya\?ml$'; then
+  lint="$root/tools/contract-lint"
+  if [ -d "$lint/node_modules" ]; then
+    echo "pre-commit: linting contracts"
+    if ! (cd "$lint" && npm run --silent lint); then
+      echo "  x Contract lint failed. See docs/conventions.md."
+      status=1
+    fi
+  else
+    echo "pre-commit: skipping contract lint (run 'npm ci' in tools/contract-lint once to enable it)"
+  fi
+fi
+
+exit "$status"
