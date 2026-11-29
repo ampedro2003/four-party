@@ -1,6 +1,6 @@
 # 0004: Tech stack
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [0008](0008-optimistic-locking-only-where-contended.md))
 - **Date:** 2026-11-29
 - **Scope:** Platform
 

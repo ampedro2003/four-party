@@ -17,7 +17,7 @@ description: Add a Flyway database migration to one product (neobank, network or
    - an index for every foreign key and every column used in a frequent lookup.
 4. If a JPA entity maps the table, update the entity in the same change: Hibernate runs with
    `ddl-auto=validate` and the app will refuse to start if they disagree. Add a `version BIGINT NOT NULL
-   DEFAULT 0` column for state-machine tables (`@Version`).
+   DEFAULT 0` column (`@Version`) only for frequently updated state machines (ADR 0008).
 5. Add or update a Testcontainers test that proves the important constraints (for example, that an
    insert breaking a `CHECK` is rejected).
 6. Run the product's tests. Summarise for the human what the schema now enforces and why.

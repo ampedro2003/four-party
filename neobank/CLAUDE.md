@@ -4,6 +4,19 @@ The cardholder's bank, like Revolut or Monzo. It holds customers' money, issues 
 whether a card payment is approved. Backend in `neobank/api/`, customer app in `neobank/app/`
 (both added in N1).
 
+**Current design:** [docs/design/N1-accounts-and-ledger.md](../docs/design/N1-accounts-and-ledger.md)
+(users, accounts, ledger, API, implementation plan). Key ADRs: 0007 (JWT), 0008 (guarded updates),
+0009 (ledger model), 0010 (negative balances), 0011 (concurrency and idempotency).
+
+## Vocabulary
+
+| Term | Means |
+|---|---|
+| **user** | The person who logs in |
+| **account** | A balance in one currency, owned by a user (or by the bank: `kind = INTERNAL`). EUR has an IBAN |
+| **card** | A payment card only (N3). Never a currency balance |
+| **funding source** | An external bank or card the user linked to top up (N2) |
+
 ## Owns
 
 - Customers, accounts and the **cardholder ledger** (double-entry, append-only).
