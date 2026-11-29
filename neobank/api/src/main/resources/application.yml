@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: neobank
+  datasource:
+    # The neobank-db service from platform/compose/compose.yaml. Development-only credentials;
+    # elsewhere they come from SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD.
+    url: jdbc:postgresql://localhost:5441/neobank
+    username: neobank
+    password: neobank
+  jpa:
+    # Flyway owns the schema. Hibernate only checks that its mappings match the tables and refuses
+    # to start if they don't; it never creates or alters anything (ADR 0004).
+    hibernate:
+      ddl-auto: validate
+    # No database session held open while the HTTP response is rendered. With it on (Spring's
+    # default), lazy loading can silently run queries outside the service's transaction.
+    open-in-view: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # Only the health endpoint is reachable over HTTP. It reports DOWN if Postgres is unreachable.
+        include: health

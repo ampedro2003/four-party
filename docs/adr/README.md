@@ -23,3 +23,4 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0009](0009-neobank-ledger-model.md) | Neobank ledger: journal entries, signed postings, internal accounts | Accepted |
 | [0010](0010-negative-balances.md) | Customer balances go negative only through forced debits | Accepted |
 | [0011](0011-neobank-concurrency-and-idempotency.md) | Neobank concurrency and idempotency | Accepted |
+| [0012](0012-validate-responses-against-the-spec.md) | Validate real responses against the spec with the Atlassian OpenAPI validator | Accepted |

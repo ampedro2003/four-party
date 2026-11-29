@@ -133,7 +133,9 @@ identifiers instead of a header; that is defined in the network spec (C2).
 
 - **Lint (PL2, in CI):** `tools/contract-lint/` runs Spectral with the rules marked 🔍 above against
   every spec in `contracts/`. Its own tests prove each rule catches a bad spec.
-- **Breaking changes (from each product's first spec):** CI compares each changed spec with `master`
-  using `oasdiff` and fails on breaking changes without a major version bump.
+- **Breaking changes (from each product's first spec):** CI compares every product spec with
+  `master` using `oasdiff` (`tools/contract-diff/`) and fails on any breaking change to an existing
+  spec file, or on a deleted one. A breaking change goes into a new `v<N+1>/` file with an ADR (that
+  part is reviewed, not enforced). `common.yaml` is checked through the specs that reference it.
 - **Implementation matches spec (each product's first stage):** each product's integration tests
   validate its real responses against its own spec, so the spec can't silently drift from the code.

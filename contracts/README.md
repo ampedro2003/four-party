@@ -14,7 +14,10 @@ Rules:
 
 - Format: OpenAPI 3.1 (YAML). Event and file formats (for example clearing batches) get a JSON Schema.
 - The product that owns a spec is the only one that changes it. Use the `contract-change` skill.
-- A breaking change needs an ADR and a version bump. Contract tests (added in PL2) fail on
-  unannounced breaking changes.
+- A breaking change needs an ADR and a new major version (a new `v<N+1>/` file). CI compares every
+  product spec with `master` using `oasdiff` (`tools/contract-diff/`) and fails on any breaking
+  change to, or deletion of, a published spec.
+- Each product's integration tests validate its real responses against its own spec
+  ([ADR 0012](../docs/adr/0012-validate-responses-against-the-spec.md)).
 
-No specs yet: PL2 adds the conventions, and each product's first stage adds its spec.
+Specs so far: `neobank/v1/` (N1).

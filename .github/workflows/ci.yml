@@ -1,5 +1,5 @@
-# Repository-wide checks. Each product adds its own workflow (neobank.yml, network.yml, processor.yml)
-# in its first stage, triggered only by changes under its own directory and contracts/.
+# Repository-wide checks. Each product has its own workflow (neobank.yml; network.yml and processor.yml
+# arrive in their first stage), triggered only by changes under its own directory and contracts/.
 name: ci
 
 on:
@@ -43,3 +43,32 @@ jobs:
 
       - name: Every contract follows the conventions
         run: npm run lint
+
+  # Every product spec against the base, in one place, so a change to contracts/common alone is
+  # checked through every spec that references it (conventions §9, tools/contract-diff/).
+  contract-compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install oasdiff
+        env:
+          OASDIFF_VERSION: 1.41.0
+          OASDIFF_SHA256: 96365453163118e6503eb71742643d9ee67f91aedbaadd1a1ce9c6213e3b71c7
+        run: |
+          archive="$RUNNER_TEMP/oasdiff.tar.gz"
+          curl -fsSL -o "$archive"             "https://github.com/oasdiff/oasdiff/releases/download/v${OASDIFF_VERSION}/oasdiff_${OASDIFF_VERSION}_linux_amd64.tar.gz"
+          echo "${OASDIFF_SHA256}  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" oasdiff
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Breaking-change check catches what it should
+        run: sh tools/contract-diff/test.sh
+
+      - name: No breaking change to a published spec
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: sh tools/contract-diff/check-breaking.sh "$BASE"

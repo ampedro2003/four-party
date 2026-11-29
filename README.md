@@ -46,4 +46,5 @@ Prerequisites: Docker.
 docker compose -f platform/compose/compose.yaml up -d
 ```
 
-There is no product code yet; each product's first stage adds it.
+Each product documents how to build, run and test it in its own `CLAUDE.md`
+(for example [neobank/CLAUDE.md](neobank/CLAUDE.md)).

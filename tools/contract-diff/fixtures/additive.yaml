@@ -1,0 +1,58 @@
+# Fixture for test.sh: base.yaml plus additive changes only (a new optional response field and a new
+# endpoint). oasdiff must accept it.
+openapi: 3.1.0
+info:
+  title: Breaking-change fixture
+  version: 1.1.0
+  description: Test fixture for tools/contract-diff. Not a real API.
+paths:
+  /v1/things/{id}:
+    get:
+      operationId: getThing
+      summary: Get a thing.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The thing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Thing'
+        '404':
+          $ref: '../../../contracts/common/v1/common.yaml#/components/responses/Problem'
+  /v1/things:
+    get:
+      operationId: listThings
+      summary: List things.
+      responses:
+        '200':
+          description: Things.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Thing'
+components:
+  schemas:
+    Thing:
+      type: object
+      required: [id, balance]
+      properties:
+        id:
+          type: string
+        balance:
+          $ref: '../../../contracts/common/v1/common.yaml#/components/schemas/Money'
+        nickname:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
