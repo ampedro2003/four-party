@@ -144,19 +144,15 @@ class AccountsTest {
     @Test
     void aNonEmptyAccountStopsTheCloseAndNothingIsClosed() {
         TestUsers.CreatedUser user = users.active(api);
-        // No top-ups until PR 4, so put money in directly. Restored afterwards: other tests (and PR 4's
-        // invariant checks) share this database.
-        jdbc.update("UPDATE accounts SET balance_minor = 500 WHERE user_id = ?", user.id());
-        try {
-            HttpResponse<String> close = closeUser(user);
+        String accountId = TestUsers.mainAccountId(api, user);
+        TestUsers.topUp(api, user, accountId, 500, UUID.randomUUID().toString());
 
-            assertThat(close.statusCode()).isEqualTo(422);
-            assertThat(ApiClient.json(close).get("code").asString()).isEqualTo("BALANCE_NOT_ZERO");
-            assertThat(userRepository.findStatusById(user.id())).hasValue(UserStatus.ACTIVE); // rolled back
-            assertThat(onlyAccount(user).get("status").asString()).isEqualTo("ACTIVE");
-        } finally {
-            jdbc.update("UPDATE accounts SET balance_minor = 0 WHERE user_id = ?", user.id());
-        }
+        HttpResponse<String> close = closeUser(user);
+
+        assertThat(close.statusCode()).isEqualTo(422);
+        assertThat(ApiClient.json(close).get("code").asString()).isEqualTo("BALANCE_NOT_ZERO");
+        assertThat(userRepository.findStatusById(user.id())).hasValue(UserStatus.ACTIVE); // rolled back
+        assertThat(onlyAccount(user).get("status").asString()).isEqualTo("ACTIVE");
     }
 
     @Test

@@ -1,0 +1,127 @@
+package dev.fourparty.neobank.ledger;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import dev.fourparty.neobank.auth.CurrentUser;
+import dev.fourparty.neobank.error.ApiException;
+import dev.fourparty.neobank.error.ErrorCode;
+import dev.fourparty.neobank.idempotency.IdempotentExecutor;
+import dev.fourparty.neobank.idempotency.RequestFingerprint;
+import dev.fourparty.neobank.web.ApiTime;
+import dev.fourparty.neobank.web.Money;
+import dev.fourparty.neobank.web.PublicId;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Top-ups and history of one of the caller's accounts. */
+@RestController
+public class AccountTransactionsController {
+
+    private static final int DEFAULT_LIMIT = 50;
+    private static final int MAX_LIMIT = 200;
+
+    private final TopUpService topUps;
+    private final TransactionHistoryService history;
+    private final IdempotentExecutor idempotency;
+    private final JsonMapper json;
+
+    public AccountTransactionsController(
+            TopUpService topUps, TransactionHistoryService history, IdempotentExecutor idempotency, JsonMapper json) {
+        this.topUps = topUps;
+        this.history = history;
+        this.idempotency = idempotency;
+        this.json = json;
+    }
+
+    /** Request money: the shared Money shape. Range and currency are business rules, checked in the service. */
+    public record AmountRequest(
+            @NotNull Long amountMinor,
+            @NotNull @Pattern(regexp = "[A-Z]{3}") String currency) {}
+
+    public record TopUpRequest(@NotNull @Valid AmountRequest amount) {}
+
+    /**
+     * One ledger transaction as an account sees it. The amount is always positive; {@code direction}
+     * says which way it went (conventions §1: negative numbers never mean direction).
+     */
+    public record TransactionResponse(
+            String id, String type, String description, Money amount, String direction, String createdAt) {
+
+        static TransactionResponse from(LedgerRepository.HistoryEntry entry) {
+            return new TransactionResponse(
+                    PublicId.encode(PublicId.TRANSACTION, entry.transactionId()),
+                    entry.type(),
+                    entry.description(),
+                    new Money(Math.abs(entry.amountMinor()), entry.currency()),
+                    entry.amountMinor() > 0 ? "CREDIT" : "DEBIT",
+                    ApiTime.format(entry.createdAt()));
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record TransactionList(List<TransactionResponse> data, String nextCursor) {}
+
+    @PostMapping("/v1/accounts/{accountId}/top-ups")
+    public ResponseEntity<String> topUp(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String accountId,
+            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody TopUpRequest request) {
+        UUID userId = CurrentUser.id(jwt);
+        UUID account = decodeAccountId(accountId);
+        String path = "/v1/accounts/" + accountId + "/top-ups";
+        String hash = RequestFingerprint.of(json, "POST", path, request);
+        return idempotency
+                .execute(
+                        userId,
+                        idempotencyKey,
+                        hash,
+                        HttpStatus.CREATED.value(),
+                        () -> TransactionResponse.from(topUps.topUp(
+                                userId,
+                                account,
+                                request.amount().amountMinor(),
+                                request.amount().currency())))
+                .toResponseEntity();
+    }
+
+    @GetMapping("/v1/accounts/{accountId}/transactions")
+    public TransactionList transactions(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String accountId,
+            @RequestParam(required = false) Integer limit,
+            @RequestParam(required = false) String cursor) {
+        int pageSize = limit == null ? DEFAULT_LIMIT : limit;
+        if (pageSize < 1 || pageSize > MAX_LIMIT) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, "limit must be between 1 and 200.");
+        }
+        HistoryCursor after = cursor == null
+                ? null
+                : HistoryCursor.decode(cursor)
+                        .orElseThrow(() -> new ApiException(ErrorCode.VALIDATION_FAILED, "Invalid cursor."));
+        TransactionHistoryService.Page page =
+                history.page(CurrentUser.id(jwt), decodeAccountId(accountId), after, pageSize);
+        return new TransactionList(
+                page.entries().stream().map(TransactionResponse::from).toList(),
+                page.next() == null ? null : page.next().encode());
+    }
+
+    private static UUID decodeAccountId(String accountId) {
+        return PublicId.decode(PublicId.ACCOUNT, accountId)
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "No such account."));
+    }
+}
