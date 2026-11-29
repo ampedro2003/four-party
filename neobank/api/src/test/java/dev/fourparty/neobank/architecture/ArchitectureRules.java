@@ -3,11 +3,13 @@ package dev.fourparty.neobank.architecture;
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.assignableTo;
 import static com.tngtech.archunit.core.domain.properties.CanBeAnnotated.Predicates.annotatedWith;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaField;
+import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
@@ -16,6 +18,8 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 import java.util.Optional;
+import java.util.regex.Pattern;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -67,6 +71,35 @@ public final class ArchitectureRules {
             .should(beReadOnlyColumns())
             .allowEmptyShould(true)
             .because("money moves only through explicit SQL, never JPA dirty checking (ADR 0004)");
+
+    /**
+     * ADR 0004, the other half: a read-only mapping stops dirty checking, but a JPQL bulk update
+     * ({@code update Account a set a.balanceMinor = ...}) would still write a balance through JPA. Money
+     * fields may appear in a {@code @Query}'s WHERE clause, never on the left of a SET assignment.
+     */
+    public static final ArchRule NO_JPQL_WRITES_TO_MONEY_FIELDS = methods()
+            .that()
+            .areAnnotatedWith(Query.class)
+            .should(notAssignMoneyFields())
+            .allowEmptyShould(true)
+            .because("money moves only through explicit SQL in the ledger, never JPA (ADR 0004)");
+
+    /** {@code set ... xxxMinor =}, case-insensitive, anywhere after SET (for example {@code a.balanceMinor =}). */
+    private static final Pattern SET_MONEY_FIELD = Pattern.compile("(?is)\\bset\\b.*?\\w+Minor\\s*=");
+
+    private static ArchCondition<JavaMethod> notAssignMoneyFields() {
+        return new ArchCondition<>("not assign a *Minor field in a JPQL SET clause") {
+            @Override
+            public void check(JavaMethod method, ConditionEvents events) {
+                String query = method.getAnnotationOfType(Query.class).value();
+                // Only the part before WHERE can assign; a WHERE condition like "a.balanceMinor = 0" is fine.
+                String beforeWhere = query.split("(?i)\\bwhere\\b", 2)[0];
+                boolean assigns = SET_MONEY_FIELD.matcher(beforeWhere).find();
+                String message = method.getFullName() + (assigns ? " writes a money field in JPQL" : " is fine");
+                events.add(new SimpleConditionEvent(method, !assigns, message));
+            }
+        };
+    }
 
     private static DescribedPredicate<JavaClass> insideAnotherFourPartyProduct() {
         return DescribedPredicate.describe("reside in another four-party product", javaClass -> {

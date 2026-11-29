@@ -54,6 +54,8 @@ public class IdempotentExecutor {
     }
 
     /**
+     * Runs {@code operation} once for this caller and key, or replays its stored response.
+     *
      * @param userId the caller, or null for anonymous operations (signup)
      * @param key the Idempotency-Key header (may be null: then 400)
      * @param requestHash from {@link RequestFingerprint}

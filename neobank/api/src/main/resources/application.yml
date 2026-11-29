@@ -31,6 +31,12 @@ neobank:
     # else, set NEOBANK_AUTH_JWT_SECRET.
     jwt-secret: dev-only-jwt-secret-do-not-use-elsewhere-0123456789
     token-ttl: PT24H
+  accounts:
+    # The account opened on approval; only it has an IBAN. Other currencies arrive in N7.
+    main-currency: EUR
+    # Fictional codes for the mocked Portuguese IBANs: PT kk 8888 0001 nnnnnnnnnnn cc.
+    iban-bank-code: "8888"
+    iban-branch-code: "0001"
   verification:
     # The mocked identity check decides users who have been PENDING_VERIFICATION this long.
     delay: PT5S

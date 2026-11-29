@@ -19,7 +19,9 @@ public enum ErrorCode {
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed"),
     EMAIL_ALREADY_REGISTERED(HttpStatus.CONFLICT, "Email already registered"),
     USER_NOT_ACTIVE(HttpStatus.CONFLICT, "User status does not allow this"),
+    ACCOUNT_NOT_ACTIVE(HttpStatus.CONFLICT, "Account status does not allow this"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
+    BALANCE_NOT_ZERO(HttpStatus.UNPROCESSABLE_CONTENT, "Balance is not zero"),
     IDEMPOTENCY_KEY_REUSED(HttpStatus.UNPROCESSABLE_CONTENT, "Idempotency-Key reused for a different request"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
 

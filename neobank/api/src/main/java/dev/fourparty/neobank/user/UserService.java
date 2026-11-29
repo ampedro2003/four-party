@@ -1,10 +1,12 @@
 package dev.fourparty.neobank.user;
 
+import dev.fourparty.neobank.account.AccountService;
 import dev.fourparty.neobank.error.ApiException;
 import dev.fourparty.neobank.error.ErrorCode;
 import dev.fourparty.neobank.error.Problem;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,11 +25,13 @@ public class UserService {
     private static final int BCRYPT_MAX_BYTES = 72;
 
     private final UserRepository users;
+    private final AccountService accounts;
     private final PasswordEncoder passwordEncoder;
     private final Clock clock;
 
-    public UserService(UserRepository users, PasswordEncoder passwordEncoder, Clock clock) {
+    public UserService(UserRepository users, AccountService accounts, PasswordEncoder passwordEncoder, Clock clock) {
         this.users = users;
+        this.accounts = accounts;
         this.passwordEncoder = passwordEncoder;
         this.clock = clock;
     }
@@ -77,16 +81,27 @@ public class UserService {
     }
 
     /**
-     * Closes the user: a guarded update from ACTIVE, PENDING_VERIFICATION or REJECTED. If it updates
-     * nothing, the status changed after the request was authenticated (for example the bank blocked the
-     * user a moment ago): 409, nothing overwritten. Accounts are closed here too from PR 3 on.
+     * Closes the user and all their accounts, in one transaction.
+     *
+     * <ol>
+     *   <li>Guarded update of the user from ACTIVE, PENDING_VERIFICATION or REJECTED. If it updates
+     *       nothing, the status changed after the request was authenticated (for example the bank blocked
+     *       the user a moment ago): 409, nothing overwritten.
+     *   <li>Close the accounts ({@link AccountService#closeAllForUser}): any non-empty or frozen account
+     *       fails the whole close, and the rollback reopens the user too.
+     * </ol>
+     *
+     * The user row is updated first, as the identity check's approval does (user, then account), so the
+     * two never wait on each other in opposite orders (no deadlock).
      */
     @Transactional(propagation = Propagation.MANDATORY) // only inside IdempotentExecutor's transaction
     public User close(UUID userId) {
-        int updated = users.close(userId, clock.instant());
+        Instant now = clock.instant();
+        int updated = users.close(userId, now);
         if (updated == 0) {
             throw new ApiException(ErrorCode.USER_NOT_ACTIVE, "The user's status no longer allows closing.");
         }
+        accounts.closeAllForUser(userId, now);
         return get(userId);
     }
 

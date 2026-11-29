@@ -93,4 +93,23 @@ class ArchitectureRulesTest {
         assertThatCode(() -> ArchitectureRules.MONEY_FIELDS_ARE_READ_ONLY_IN_ENTITIES.check(classes))
                 .doesNotThrowAnyException();
     }
+
+    @Test
+    void catchesAJpqlUpdateThatWritesABalance() {
+        JavaClasses classes =
+                new ClassFileImporter().importClasses(LayeringAndMoneyFixtures.RepositoryWritingABalance.class);
+
+        assertThatThrownBy(() -> ArchitectureRules.NO_JPQL_WRITES_TO_MONEY_FIELDS.check(classes))
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("credit");
+    }
+
+    @Test
+    void allowsAJpqlUpdateThatOnlyReadsABalanceInItsWhereClause() {
+        JavaClasses classes =
+                new ClassFileImporter().importClasses(LayeringAndMoneyFixtures.RepositoryReadingABalance.class);
+
+        assertThatCode(() -> ArchitectureRules.NO_JPQL_WRITES_TO_MONEY_FIELDS.check(classes))
+                .doesNotThrowAnyException();
+    }
 }

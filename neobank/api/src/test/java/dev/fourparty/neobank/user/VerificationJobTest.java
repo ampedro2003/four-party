@@ -59,6 +59,9 @@ class VerificationJobTest {
         assertThat(userRepository.findStatusById(user.id())).hasValue(UserStatus.ACTIVE);
         assertThat(userRepository.findById(user.id()).orElseThrow().verifiedAt())
                 .isNotNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM accounts WHERE user_id = ?", Integer.class, user.id()))
+                .as("approval opens the EUR account in the same transaction")
+                .isEqualTo(1);
     }
 
     @Test
@@ -76,6 +79,8 @@ class VerificationJobTest {
 
         assertThat(job.decide(user.id())).isEqualTo(VerificationJob.Outcome.REJECTED);
         assertThat(userRepository.findStatusById(user.id())).hasValue(UserStatus.REJECTED);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM accounts WHERE user_id = ?", Integer.class, user.id()))
+                .isZero();
     }
 
     @Test
