@@ -19,6 +19,9 @@ jobs:
       - name: Every ADR is in the index
         run: sh tools/check-adr-index.sh
 
+      - name: Git rule checkers catch what they should
+        run: sh tools/git-rules/test.sh
+
   contract-lint:
     runs-on: ubuntu-latest
     defaults:

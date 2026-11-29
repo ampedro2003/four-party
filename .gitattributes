@@ -1,3 +1,4 @@
-mvnw text eol=lf
+# Normalise line endings to LF in the repository and the working tree.
+* text=auto eol=lf
 *.cmd text eol=crlf
-*.sh text eol=lf
+*.bat text eol=crlf
