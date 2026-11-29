@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+# Rejects commit messages that break the git skill's rules.
+# Temporary fixup!/squash!/amend! commits are allowed here (they get autosquashed before review);
+# CI rejects them.
+# Enable once per clone: git config core.hooksPath .githooks
+GIT_RULES_ALLOW_FIXUP=1 exec sh "$(git rev-parse --show-toplevel)/tools/git-rules/check-message.sh" "$1"

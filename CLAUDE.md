@@ -41,7 +41,8 @@ where we are.
 - Work one stage at a time, in the order of the roadmap. Don't start a stage before the current one
   demos. Update the stage status in `docs/ROADMAP.md` when it changes.
 - Read the product's own `CLAUDE.md` before working inside it.
-- Small, reviewable commits. Tests in the same commit as the code they cover.
+- Small, reviewable commits. Tests in the same commit as the code they cover. Follow the `git`
+  skill for commit messages, branch names, pull requests and merging (rebase merge only).
 - Before finishing money-moving or concurrency work, run the `money-reviewer` agent. Before
   finishing a contract change, run the `contract-reviewer` agent.
 
@@ -62,6 +63,9 @@ docs/            ROADMAP.md, milestones/, adr/
 ## Commands
 
 ```sh
+git config core.hooksPath .githooks                       # once per clone: commit message checks
+sh tools/git-rules/test.sh                                # prove the git rule checkers still work
+
 docker compose -f platform/compose/compose.yaml up -d     # one Postgres per product
 docker compose -f platform/compose/compose.yaml down      # stop (add -v to wipe data)
 
