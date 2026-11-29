@@ -15,7 +15,8 @@ description: Add an HTTP endpoint to a product backend (neobank, network or proc
    - what happens under concurrency, and what happens if a downstream call times out.
 3. **Implement in layers:** controller (HTTP only: parse, validate, map errors) → service (business
    rules, one `@Transactional` method per use case) → repository. Repository style follows
-   ADR 0004: Spring Data JPA by default, `@Version` on state machines, explicit SQL (native query or
+   ADR 0004 and ADR 0008: Spring Data JPA by default, status transitions as guarded updates,
+   `@Version` only on frequently updated state machines, explicit SQL (native query or
    JdbcTemplate) for anything that moves or reserves money.
 4. **Test:** an integration test with Testcontainers for the happy path and each error path. If the
    endpoint calls another product, stub that product in the test; never require it to be running.
