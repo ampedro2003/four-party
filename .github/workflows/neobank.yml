@@ -31,3 +31,105 @@ jobs:
       - name: Build and test (Error Prone, ArchUnit, Testcontainers, contract checks)
         run: ./mvnw -B -ntp verify
 
+  # The customer app (ADR 0013): generated API types up to date, Biome, type check, unit and component
+  # tests, production build.
+  app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: neobank/app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: neobank/app/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: neobank/app/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: API types match the contract
+        run: |
+          pnpm gen:api
+          git diff --exit-code -- src/api/schema.ts || {
+            echo "::error::src/api/schema.ts is out of date with the spec. Run 'pnpm gen:api' and commit."
+            exit 1
+          }
+
+      - name: Format and lint (Biome)
+        run: pnpm check
+
+      - name: Unit and component tests
+        run: pnpm test
+
+      - name: Type check and production build
+        run: pnpm build
+
+  # The whole N1 demo in a real browser against the real backend and Postgres (both themes).
+  e2e:
+    runs-on: ubuntu-latest
+    needs: [api, app]
+    services:
+      neobank-db:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_DB: neobank
+          POSTGRES_USER: neobank
+          POSTGRES_PASSWORD: neobank
+        ports: ['5441:5432']
+        options: >-
+          --health-cmd "pg_isready -U neobank -d neobank" --health-interval 5s --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Start the backend
+        working-directory: neobank/api
+        run: |
+          ./mvnw -B -ntp -q -DskipTests package
+          nohup java -jar target/neobank-api-0.1.0-SNAPSHOT.jar > "$RUNNER_TEMP/backend.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fs localhost:8080/actuator/health | grep -q UP && exit 0
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/backend.log"
+          exit 1
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: neobank/app/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: neobank/app/pnpm-lock.yaml
+
+      - name: End-to-end demo (Playwright)
+        working-directory: neobank/app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          pnpm e2e
+
+      - name: Keep the report and backend log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            neobank/app/playwright-report
+            neobank/app/test-results
+            ${{ runner.temp }}/backend.log
+

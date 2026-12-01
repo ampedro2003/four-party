@@ -1,0 +1,105 @@
+import { expect, type Page, test } from "@playwright/test";
+
+/**
+ * The N1 demo, end to end, against the real backend: sign up, get verified, top up, see the balance and
+ * history, log out and back in. Run with SCREENSHOTS=1 to also save every screen to
+ * docs/design/screenshots/n1/ (used in the pull request and the README).
+ */
+const PASSWORD = "correct horse battery";
+const SHOTS = "../../docs/design/screenshots/n1";
+
+async function shot(page: Page, name: string) {
+  if (!process.env.SCREENSHOTS) return;
+  const theme = test.info().project.name;
+  await page.waitForTimeout(700); // let sheets and count-ups settle
+  await page.screenshot({ path: `${SHOTS}/${name}-${theme}.png` });
+}
+
+async function signUp(page: Page, email: string, lastName: string) {
+  await page.goto("/");
+  await shot(page, "01-welcome");
+  await page.getByRole("button", { name: "Open an account" }).click();
+
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await shot(page, "02-signup");
+  await page.getByRole("button", { name: "Continue" }).click();
+
+  await page.getByLabel("First name").fill("Ana");
+  await page.getByLabel("Last name").fill(lastName);
+  await page.getByRole("button", { name: "Continue" }).click();
+
+  await page.getByLabel("Date of birth").fill("1990-05-17");
+  await page.getByRole("button", { name: "Create account" }).click();
+}
+
+test("sign up, get verified, top up, see balance and history", async ({ page }) => {
+  const email = `e2e-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
+  await signUp(page, email, "Silva");
+
+  await expect(page.getByRole("heading", { name: "Checking your details" })).toBeVisible();
+  await shot(page, "03-verifying");
+
+  // The mocked identity check approves within seconds; the app moves on by itself.
+  await expect(page.getByText("Recent activity")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("region", { name: "Balance" })).toContainText("€0.00");
+  await shot(page, "04-home-empty");
+
+  // Top up €50 with a preset.
+  await page.getByRole("button", { name: "Add money" }).first().click();
+  await page.getByRole("button", { name: "€50" }).click();
+  await shot(page, "05-add-money");
+  await page.getByRole("button", { name: "Add €50.00" }).click();
+  await expect(page.getByText("€50.00 added")).toBeVisible();
+  await shot(page, "06-added");
+  await page.getByRole("button", { name: "Done" }).click();
+
+  // And a custom amount with a comma, as many Europeans type it.
+  await page.getByRole("button", { name: "Add money" }).first().click();
+  await page.getByLabel("Amount").fill("12,34");
+  await page.getByRole("button", { name: "Add €12.34" }).click();
+  await page.getByRole("button", { name: "Done" }).click();
+
+  await expect(page.getByRole("region", { name: "Balance" })).toContainText("€62.34");
+  await expect(page.getByText("+€50.00")).toBeVisible();
+  await expect(page.getByText("+€12.34")).toBeVisible();
+  await shot(page, "07-home");
+
+  await page.getByRole("link", { name: "Details" }).click();
+  await expect(page.getByText(/^PT\d{2} 8888 0001/)).toBeVisible();
+  await shot(page, "08-account-details");
+  await page.getByRole("button", { name: "Back" }).click();
+
+  await page.getByRole("link", { name: "Your profile" }).click();
+  await expect(page.getByText(email)).toBeVisible();
+  await shot(page, "09-profile");
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page.getByRole("button", { name: "Open an account" })).toBeVisible();
+
+  // Logging back in shows the same money: it lives in the ledger, not in the browser.
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await shot(page, "10-login");
+  await page.getByRole("button", { name: "Log in" }).click();
+  await expect(page.getByRole("region", { name: "Balance" })).toContainText("€62.34");
+});
+
+test("a user the identity check rejects is told so", async ({ page }) => {
+  const email = `e2e-reject-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
+  await signUp(page, email, "Reject"); // the demo last name the mocked check always rejects
+
+  await expect(page.getByRole("heading", { name: "We couldn't verify you" })).toBeVisible({
+    timeout: 30_000,
+  });
+  await shot(page, "11-rejected");
+});
+
+test("a wrong password gets a plain answer", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill("nobody@example.com");
+  await page.getByLabel("Password").fill("wrong password");
+  await page.getByRole("button", { name: "Log in" }).click();
+
+  await expect(page.getByText("That email and password don't match. Try again.")).toBeVisible();
+});

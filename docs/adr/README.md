@@ -24,3 +24,4 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0010](0010-negative-balances.md) | Customer balances go negative only through forced debits | Accepted |
 | [0011](0011-neobank-concurrency-and-idempotency.md) | Neobank concurrency and idempotency | Accepted |
 | [0012](0012-validate-responses-against-the-spec.md) | Validate real responses against the spec with the Atlassian OpenAPI validator | Accepted |
+| [0013](0013-neobank-app-frontend-stack.md) | Neobank app: Vite, React, generated API types, plain CSS tokens | Accepted |

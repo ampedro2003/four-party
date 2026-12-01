@@ -35,4 +35,19 @@ if printf '%s\n' "$staged" | grep -q '^contracts/.*\.ya\?ml$'; then
   fi
 fi
 
+# Frontends: Biome (format + lint) and the type check, for apps with staged files (ADR 0006, 0013).
+for app in neobank/app; do
+  printf '%s\n' "$staged" | grep -q "^$app/" || continue
+  dir="$root/$app"
+  if [ ! -d "$dir/node_modules" ]; then
+    echo "pre-commit: skipping $app checks (run 'pnpm install' in $app once to enable them)"
+    continue
+  fi
+  echo "pre-commit: checking $app"
+  if ! (cd "$dir" && pnpm -s check && pnpm -s typecheck); then
+    echo "  x Lint, format or type errors in $app. Fix with: (cd $app && pnpm fix), then the type errors."
+    status=1
+  fi
+done
+
 exit "$status"

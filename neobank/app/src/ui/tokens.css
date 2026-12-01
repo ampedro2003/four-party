@@ -1,0 +1,96 @@
+/*
+ * Cais design tokens (N1-app design, ADR 0013). Every colour, size and duration in the app comes from
+ * here; components never use raw values. Dark is the default theme; light follows the system setting.
+ */
+:root {
+  color-scheme: dark light;
+
+  /* Surfaces, darkest to lightest */
+  --c-bg: #0b0c10;
+  --c-surface: #15171d;
+  --c-surface-raised: #1e2129;
+  --c-surface-pressed: #262a33;
+  --c-border: rgb(255 255 255 / 0.08);
+  --c-border-strong: rgb(255 255 255 / 0.16);
+  --c-scrim: rgb(0 0 0 / 0.6);
+
+  /* Text */
+  --c-text: #f4f5f7;
+  --c-text-secondary: #a3a8b3;
+  --c-text-muted: #6e7480;
+
+  /* Roles: one accent for actions, green only for money in, red only for problems */
+  --c-accent: #3d7bff;
+  --c-accent-pressed: #2f66e8;
+  --c-on-accent: #ffffff;
+  --c-accent-soft: rgb(61 123 255 / 0.16);
+  --c-positive: #4ade9a;
+  --c-danger: #ff6b6b;
+  --c-danger-soft: rgb(255 107 107 / 0.12);
+
+  /* Type */
+  --font: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.75rem;
+  --text-balance: 3rem;
+  --weight-regular: 400;
+  --weight-medium: 550;
+  --weight-bold: 650;
+
+  /* Space (4px grid) */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+
+  /* Shape */
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-pill: 999px;
+  --app-width: 440px;
+  --control-height: 52px;
+
+  /* Motion */
+  --duration-fast: 120ms;
+  --duration-base: 220ms;
+  --duration-sheet: 320ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --c-bg: #f4f5f8;
+    --c-surface: #ffffff;
+    --c-surface-raised: #eef0f4;
+    --c-surface-pressed: #e3e6ec;
+    --c-border: rgb(14 17 22 / 0.08);
+    --c-border-strong: rgb(14 17 22 / 0.16);
+    --c-scrim: rgb(14 17 22 / 0.4);
+
+    --c-text: #0e1116;
+    --c-text-secondary: #575e6b;
+    --c-text-muted: #8a909c;
+
+    --c-accent: #2f6bff;
+    --c-accent-pressed: #2257db;
+    --c-accent-soft: rgb(47 107 255 / 0.1);
+    --c-positive: #0c8f5f;
+    --c-danger: #d33a3a;
+    --c-danger-soft: rgb(211 58 58 / 0.08);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    --duration-sheet: 0ms;
+  }
+}

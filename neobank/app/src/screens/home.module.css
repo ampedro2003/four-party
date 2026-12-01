@@ -1,0 +1,85 @@
+.avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-pill);
+  background: var(--c-surface-raised);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-6) 0 var(--space-4);
+  text-align: center;
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-6);
+  margin-top: var(--space-5);
+}
+
+.action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: var(--text-sm);
+  color: var(--c-text-secondary);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.action:disabled {
+  cursor: default;
+}
+
+.actionIcon {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-pill);
+  background: var(--c-surface-raised);
+  color: var(--c-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--duration-fast);
+}
+
+.action:first-child .actionIcon {
+  background: var(--c-accent);
+  color: var(--c-on-accent);
+}
+
+.action:hover .actionIcon {
+  background: var(--c-surface-pressed);
+}
+
+.action:first-child:hover .actionIcon {
+  background: var(--c-accent-pressed);
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-4);
+  background: var(--c-surface);
+  border-radius: var(--radius-md);
+  text-align: center;
+}
+
+.empty button {
+  margin-top: var(--space-3);
+}

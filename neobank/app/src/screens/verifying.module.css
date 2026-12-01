@@ -1,0 +1,20 @@
+.pulse {
+  display: inline-flex;
+  padding: var(--space-5);
+  border-radius: var(--radius-pill);
+  background: var(--c-accent-soft);
+  animation: breathe 1.8s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    transform: scale(1.08);
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}
