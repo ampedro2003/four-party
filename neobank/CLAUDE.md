@@ -1,8 +1,7 @@
 # neobank (issuer)
 
 The cardholder's bank, like Revolut or Monzo. It holds customers' money, issues cards, and decides
-whether a card payment is approved. Backend in `neobank/api/`, customer app in `neobank/app/`
-(both added in N1).
+whether a card payment is approved. Backend in `neobank/api/`, customer app in `neobank/app/`.
 
 **Current design:** [docs/design/N1-accounts-and-ledger.md](../docs/design/N1-accounts-and-ledger.md)
 (users, accounts, ledger, API, implementation plan). Key ADRs: 0007 (JWT), 0008 (guarded updates),
@@ -49,6 +48,19 @@ their own Postgres with Testcontainers, so they only need Docker running.
 ./mvnw spotless:apply        # format (run before every commit)
 ./mvnw verify                # compile with Error Prone + all tests (ArchUnit, Testcontainers, contract)
 ./mvnw spring-boot:run       # run against neobank-db; health at http://localhost:8080/actuator/health
+```
+
+The customer app ("Cais", design: [docs/design/N1-app.md](../docs/design/N1-app.md), ADR 0013) is in
+`neobank/app/`. Run from there, with the backend running for anything that calls the API:
+
+```sh
+pnpm install                 # once
+pnpm dev                     # http://localhost:5173; /v1 is proxied to the backend on :8080
+pnpm fix                     # Biome: format and lint with fixes (run before every commit)
+pnpm typecheck && pnpm test  # TypeScript, then Vitest unit and component tests
+pnpm gen:api                 # regenerate src/api/schema.ts after a contract change (CI checks it)
+pnpm e2e                     # Playwright: the whole demo, dark and light (backend must be running)
+SCREENSHOTS=1 pnpm e2e       # same, and refresh docs/design/screenshots/n1/
 ```
 
 ## Code quality and contract checks

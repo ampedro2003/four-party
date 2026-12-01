@@ -25,7 +25,7 @@ Status values: `todo`, `in progress`, `done`.
 
 | Stage | What | Status |
 |---|---|---|
-| N1 | Code quality setup (ADR 0006), CI workflow; accounts and ledger: users (mocked login), double-entry ledger, idempotency, mocked top-up; app shell, home, balance, history | in progress |
+| N1 | Code quality setup (ADR 0006), CI workflow; accounts and ledger: users (mocked login), double-entry ledger, idempotency, mocked top-up; app shell, home, balance, history | done |
 | N2 | Money in and out: mocked external cards and banks, withdrawals, transfers between users | todo |
 | N3 | Cards: issue virtual cards (BIN, Luhn, CVV), freeze, limits, merchant-category blocks | todo |
 | N4 | Card authorization: issuer side of the network spec, holds, response codes, reversals, live "Pending" in the app | todo |
