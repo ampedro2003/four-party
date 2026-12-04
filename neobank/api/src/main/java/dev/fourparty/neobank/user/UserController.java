@@ -1,8 +1,11 @@
 package dev.fourparty.neobank.user;
 
 import dev.fourparty.neobank.auth.CurrentUser;
+import dev.fourparty.neobank.error.ApiException;
+import dev.fourparty.neobank.error.ErrorCode;
 import dev.fourparty.neobank.idempotency.IdempotentExecutor;
 import dev.fourparty.neobank.idempotency.RequestFingerprint;
+import dev.fourparty.neobank.web.PublicId;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -13,6 +16,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -48,6 +52,18 @@ public class UserController {
                         HttpStatus.CREATED.value(),
                         () -> UserResponse.from(users.signUp(request)))
                 .toResponseEntity();
+    }
+
+    /** A user found by email, as other users may see them. */
+    public record UserLookup(String id, String name) {}
+
+    @GetMapping("/v1/users/lookup")
+    public UserLookup lookUp(@RequestParam(required = false) String email) {
+        if (email == null || email.isBlank() || email.length() > 254) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, "email is required (at most 254 characters).");
+        }
+        User user = users.findPayableByEmail(email);
+        return new UserLookup(PublicId.encode(PublicId.USER, user.id()), user.displayName());
     }
 
     @GetMapping("/v1/users/me")

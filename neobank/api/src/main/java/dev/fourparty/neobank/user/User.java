@@ -115,4 +115,17 @@ public class User {
     public Instant createdAt() {
         return createdAt;
     }
+
+    /** How other users see this one: first name and last initial, for example "Ana S.". */
+    public String displayName() {
+        return displayName(firstName, lastName);
+    }
+
+    public static String displayName(String firstName, String lastName) {
+        if (lastName == null || lastName.isBlank()) {
+            return firstName; // never expected (signup refuses it), but a name must never crash a page
+        }
+        String initial = new String(Character.toChars(Character.toUpperCase(lastName.codePointAt(0))));
+        return firstName + " " + initial + ".";
+    }
 }

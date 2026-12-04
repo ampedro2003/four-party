@@ -31,6 +31,15 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     @Query("select u.status from User u where u.id = :id")
     Optional<UserStatus> findStatusById(@Param("id") UUID id);
 
+    /**
+     * The statuses of these users, locking their rows FOR SHARE until the transaction ends, in id order.
+     * Any status change (block, close) waits for us, and we wait for one already in progress, so a
+     * status we read can't change before we commit. Two shared locks never conflict, so two transfers
+     * between the same users don't wait for each other.
+     */
+    @Query(value = "select status from users where id in (:ids) order by id for share", nativeQuery = true)
+    List<String> lockStatuses(@Param("ids") java.util.Collection<UUID> ids);
+
     /** Users still waiting for the identity check, created before {@code cutoff}, oldest first. */
     @Query(
             "select u.id from User u where u.status = PENDING_VERIFICATION and u.createdAt <= :cutoff order by u.createdAt")
