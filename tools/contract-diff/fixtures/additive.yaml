@@ -1,5 +1,5 @@
-# Fixture for test.sh: base.yaml plus additive changes only (a new optional response field and a new
-# endpoint). oasdiff must accept it.
+# Fixture for test.sh: base.yaml plus additive changes only (a new optional response field, a new
+# endpoint, and a new value in a response enum). oasdiff must accept it.
 openapi: 3.1.0
 info:
   title: Breaking-change fixture
@@ -53,6 +53,10 @@ components:
           $ref: '../../../contracts/common/v1/common.yaml#/components/schemas/Money'
         nickname:
           type: [string, 'null']
+        status:
+          type: string
+          description: Clients must tolerate new values.
+          enum: [OPEN, CLOSED, ARCHIVED]
         createdAt:
           type: string
           format: date-time

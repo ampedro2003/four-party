@@ -38,3 +38,7 @@ components:
           $ref: '../../../contracts/common/v1/common.yaml#/components/schemas/Money'
         nickname:
           type: [string, 'null']
+        status:
+          type: string
+          description: Clients must tolerate new values.
+          enum: [OPEN, CLOSED]

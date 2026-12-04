@@ -7,9 +7,10 @@
 set -u
 
 cd "$(dirname "$0")/fixtures"
+levels=../severity-levels.txt # the same rules as check-breaking.sh
 status=0
 
-if output=$(oasdiff breaking base.yaml additive.yaml --fail-on ERR 2>&1); then
+if output=$(oasdiff breaking base.yaml additive.yaml --fail-on ERR --severity-levels "$levels" 2>&1); then
   echo "ok   additive change accepted"
 else
   echo "FAIL additive change was rejected:"
@@ -19,7 +20,7 @@ fi
 
 # expect_breaking <fixture> <oasdiff rule id> <what it changes>
 expect_breaking() {
-  output=$(oasdiff breaking base.yaml "$1" --fail-on ERR 2>&1)
+  output=$(oasdiff breaking base.yaml "$1" --fail-on ERR --severity-levels "$levels" 2>&1)
   code=$?
   if [ "$code" -ne 0 ] && printf '%s\n' "$output" | grep -q "$2"; then
     echo "ok   breaking change rejected: $3"

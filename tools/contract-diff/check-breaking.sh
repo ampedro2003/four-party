@@ -44,13 +44,17 @@ list_specs() {
   (cd "$1" && find contracts -path 'contracts/common' -prune -o -path 'contracts/*/v*/*.yaml' -print) | sort
 }
 
+# Where oasdiff's defaults are stricter than our rules: a new value in a response enum is additive
+# (docs/conventions.md: clients must tolerate unknown enum values), so it is a warning, not an error.
+levels="$root/tools/contract-diff/severity-levels.txt"
+
 status=0
 
 for spec in $(list_specs "$base_dir"); do
   if [ ! -f "$root/$spec" ]; then
     echo "x    $spec was deleted. A published major version stays; add v<N+1> next to it instead."
     status=1
-  elif oasdiff breaking "$base_dir/$spec" "$root/$spec" --fail-on ERR; then
+  elif oasdiff breaking "$base_dir/$spec" "$root/$spec" --fail-on ERR --severity-levels "$levels"; then
     echo "ok   $spec"
   else
     echo "x    $spec has breaking changes. Make them additive, or publish a new major version with an ADR."
