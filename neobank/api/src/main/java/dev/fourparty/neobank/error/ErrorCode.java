@@ -16,6 +16,7 @@ public enum ErrorCode {
     USER_CLOSED(HttpStatus.UNAUTHORIZED, "User is closed"),
     FORBIDDEN(HttpStatus.FORBIDDEN, "Forbidden"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "Not found"),
+    USER_NOT_FOUND(HttpStatus.NOT_FOUND, "User not found"),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed"),
     EMAIL_ALREADY_REGISTERED(HttpStatus.CONFLICT, "Email already registered"),
     USER_NOT_ACTIVE(HttpStatus.CONFLICT, "User status does not allow this"),
@@ -25,6 +26,7 @@ public enum ErrorCode {
     AMOUNT_OUT_OF_RANGE(HttpStatus.UNPROCESSABLE_CONTENT, "Amount out of range"),
     CURRENCY_MISMATCH(HttpStatus.UNPROCESSABLE_CONTENT, "Currency does not match the account"),
     INSUFFICIENT_FUNDS(HttpStatus.UNPROCESSABLE_CONTENT, "Insufficient funds"),
+    CANNOT_TRANSFER_TO_SELF(HttpStatus.UNPROCESSABLE_CONTENT, "Cannot transfer to yourself"),
     IDEMPOTENCY_KEY_REUSED(HttpStatus.UNPROCESSABLE_CONTENT, "Idempotency-Key reused for a different request"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
 

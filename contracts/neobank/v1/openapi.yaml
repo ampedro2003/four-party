@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Neobank API
-  version: 1.3.0
+  version: 1.4.0
   description: >-
     The API of the neobank (card issuer) for its customers: users, accounts and their ledger
     history.
@@ -136,6 +136,103 @@ paths:
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/users/lookup:
+    get:
+      operationId: lookUpUser
+      tags: [Users]
+      summary: Find someone to pay, by email.
+      description: >-
+        Finds a user who can receive a transfer: `ACTIVE`, with an `ACTIVE` account. Users who can't
+        (unknown, not yet verified, blocked, closed) are all simply not found. Returns only a public ID
+        and a display name (first name and last initial), never the email or other details. Like
+        signing up with a taken email, a match reveals that the email has an account; that is accepted
+        for a payments app, where finding people by email is the point.
+
+
+        Errors: `400 VALIDATION_FAILED` (email missing or blank), `401 UNAUTHORIZED`,
+        `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 USER_NOT_FOUND`.
+      parameters:
+        - name: email
+          in: query
+          required: true
+          description: Matched after trimming and lowercasing.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 254
+      responses:
+        '200':
+          description: The user found.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserLookup'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/transfers:
+    post:
+      operationId: createTransfer
+      tags: [Transactions]
+      summary: Send money to another user.
+      description: >-
+        Moves money from one of the caller's accounts to the recipient's account in the same currency,
+        at once and all or nothing. Between 1 and 1,000,000 minor units (0.01 to 10,000.00 EUR), in
+        the account's currency. The sender's balance must cover it. Both users and both accounts must
+        be `ACTIVE`. Find the recipient's ID with `GET /v1/users/lookup`.
+
+
+        If the response is lost or times out, retry with the same `Idempotency-Key`: the transfer
+        happens at most once, and a retry after success replays the original response.
+
+
+        Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`,
+        `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (the from account
+        isn't the caller's), `404 USER_NOT_FOUND` (no such recipient), `409 USER_NOT_ACTIVE` (the
+        caller or the recipient), `409 ACCOUNT_NOT_ACTIVE` (either account, or the recipient has no
+        account in this currency), `415 UNSUPPORTED_MEDIA_TYPE`, `422 AMOUNT_OUT_OF_RANGE`,
+        `422 CURRENCY_MISMATCH`, `422 CANNOT_TRANSFER_TO_SELF`, `422 INSUFFICIENT_FUNDS`,
+        `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRequest'
+      responses:
+        '201':
+          description: The transfer, as the sender's account history shows it.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
   /v1/users/me:
@@ -505,18 +602,73 @@ components:
           pattern: '^txn_'
         type:
           type: string
-          description: What happened. N1 has only TOP_UP. Clients must tolerate new values.
-          enum: [TOP_UP]
+          description: >-
+            What happened: TOP_UP, or TRANSFER between two users. Clients must tolerate new values.
+          enum: [TOP_UP, TRANSFER]
         description:
           type: string
-          description: Human-readable, for example "Top-up".
+          description: >-
+            Human-readable, for this account's point of view: for example "Top-up", "To Ana S." or
+            "From João M.".
         amount:
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         direction:
           type: string
           enum: [CREDIT, DEBIT]
+        counterparty:
+          $ref: '#/components/schemas/Counterparty'
+        note:
+          type: string
+          maxLength: 140
+          description: The sender's note on a transfer, shown to both sides. Absent if there is none.
         createdAt:
           $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+
+    Counterparty:
+      type: object
+      description: >-
+        The other user of a transfer: the recipient for the sender, the sender for the recipient.
+        Only on TRANSFER.
+      required: [userId, name]
+      additionalProperties: false
+      properties:
+        userId:
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^usr_'
+        name:
+          type: string
+          description: First name and last initial, for example "Ana S.".
+
+    UserLookup:
+      type: object
+      required: [id, name]
+      additionalProperties: false
+      properties:
+        id:
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^usr_'
+        name:
+          type: string
+          description: First name and last initial, for example "Ana S.".
+
+    TransferRequest:
+      type: object
+      required: [fromAccountId, toUserId, amount]
+      properties:
+        fromAccountId:
+          type: string
+          description: One of the caller's accounts (`acc_…`).
+        toUserId:
+          type: string
+          description: The recipient (`usr_…`), from `GET /v1/users/lookup`.
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        note:
+          type: string
+          maxLength: 140
+          description: Optional, shown to both sides. Trimmed, then at most 140 characters; a blank note is the same as none.
 
     UserStatus:
       type: string

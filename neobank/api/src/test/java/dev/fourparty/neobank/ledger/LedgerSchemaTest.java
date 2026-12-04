@@ -77,6 +77,24 @@ class LedgerSchemaTest {
     }
 
     @Test
+    void transferRowsAreCheckedAndAppendOnly() {
+        UUID other = PublicId.decode(
+                        PublicId.ACCOUNT,
+                        TestUsers.mainAccountId(new ApiClient(port), users.active(new ApiClient(port))))
+                .orElseThrow();
+        String insert =
+                "INSERT INTO transfers (transaction_id, from_account_id, to_account_id, note) VALUES (?, ?, ?, ?)";
+
+        assertThatThrownBy(() -> jdbc.update(insert, existingTransaction, account, other, ""))
+                .hasMessageContaining("transfers_note_length");
+        assertThatThrownBy(() -> jdbc.update(insert, existingTransaction, account, other, "x".repeat(141)))
+                .hasMessageContaining("transfers_note_length");
+        assertThatThrownBy(() -> jdbc.update(insert, existingTransaction, account, account, null))
+                .hasMessageContaining("transfers_not_to_same_account");
+        assertThatThrownBy(() -> jdbc.update("TRUNCATE transfers")).hasMessageContaining("append-only");
+    }
+
+    @Test
     void anUnbalancedTransactionCannotCommit() {
         // Each statement is fine on its own; the deferred trigger refuses the transaction at COMMIT.
         assertThatThrownBy(() -> inOneTransaction(() -> {
