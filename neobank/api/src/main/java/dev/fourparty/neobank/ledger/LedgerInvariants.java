@@ -56,6 +56,29 @@ public class LedgerInvariants {
         return jdbc.queryForList("SELECT id FROM accounts WHERE kind = 'CUSTOMER' AND balance_minor < 0", UUID.class);
     }
 
+    /**
+     * 5. Transfers whose record and money disagree: a TRANSFER ledger transaction without its transfers
+     * row, or whose entries aren't exactly "from account out, to account in" (two entries; zero-sum then
+     * makes the amounts equal); or a transfers row on a transaction that isn't a TRANSFER.
+     */
+    public List<UUID> transfersNotMatchingEntries() {
+        return jdbc.queryForList("""
+                SELECT t.id
+                FROM ledger_transactions t LEFT JOIN transfers tr ON tr.transaction_id = t.id
+                WHERE t.type = 'TRANSFER' AND (
+                    tr.transaction_id IS NULL
+                    OR (SELECT count(*) FROM ledger_entries e WHERE e.transaction_id = t.id) <> 2
+                    OR NOT EXISTS (SELECT 1 FROM ledger_entries e WHERE e.transaction_id = t.id
+                                   AND e.account_id = tr.from_account_id AND e.amount_minor < 0)
+                    OR NOT EXISTS (SELECT 1 FROM ledger_entries e WHERE e.transaction_id = t.id
+                                   AND e.account_id = tr.to_account_id AND e.amount_minor > 0))
+                UNION
+                SELECT tr.transaction_id
+                FROM transfers tr JOIN ledger_transactions t ON t.id = tr.transaction_id
+                WHERE t.type <> 'TRANSFER'
+                """, UUID.class);
+    }
+
     /** An internal account's balance: never cached, always the sum of its entries (ADR 0009). */
     public long internalBalance(String internalCode) {
         Long balance = jdbc.queryForObject("""

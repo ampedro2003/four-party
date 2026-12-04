@@ -1,5 +1,6 @@
 package dev.fourparty.neobank.ledger;
 
+import dev.fourparty.neobank.user.User;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -34,7 +35,10 @@ public class LedgerRepository {
         }
     }
 
-    /** An entry as an account's history shows it. */
+    /**
+     * An entry as an account's history shows it. For a transfer, also the other user (the recipient
+     * if this account sent it, the sender if it received it) and the note; otherwise those are null.
+     */
     public record HistoryEntry(
             UUID entryId,
             UUID transactionId,
@@ -42,7 +46,10 @@ public class LedgerRepository {
             String description,
             long amountMinor,
             String currency,
-            Instant createdAt) {}
+            Instant createdAt,
+            UUID counterpartyUserId,
+            String counterpartyName,
+            String note) {}
 
     public List<AccountRef> findAccounts(Collection<UUID> ids) {
         if (ids.isEmpty()) {
@@ -131,6 +138,18 @@ public class LedgerRepository {
                 Timestamp.from(now));
     }
 
+    /** What only a transfer has: which account sent, which received, and the note. Same transaction. */
+    public void insertTransfer(UUID transactionId, UUID fromAccountId, UUID toAccountId, String note, Instant now) {
+        jdbc.update(
+                "INSERT INTO transfers (transaction_id, from_account_id, to_account_id, note, created_at)"
+                        + " VALUES (?, ?, ?, ?, ?)",
+                transactionId,
+                fromAccountId,
+                toAccountId,
+                note,
+                Timestamp.from(now));
+    }
+
     // --- History.
 
     /** One account's entry in one transaction, as its history shows it. */
@@ -169,9 +188,21 @@ public class LedgerRepository {
                 limit);
     }
 
+    /**
+     * For a transfer, the counterparty is the owner of the transfer's <i>other</i> account: the to
+     * account when this entry is on the from account, and the other way round. Other transactions have
+     * no transfers row, so those columns are NULL. Both joins are on primary keys.
+     */
     private static final String HISTORY_SELECT = """
-            SELECT e.id AS entry_id, e.transaction_id, t.type, t.description, e.amount_minor, e.currency, e.created_at
-            FROM ledger_entries e JOIN ledger_transactions t ON t.id = e.transaction_id
+            SELECT e.id AS entry_id, e.transaction_id, t.type, t.description, e.amount_minor, e.currency, e.created_at,
+                   tr.note, cu.id AS counterparty_user_id,
+                   cu.first_name AS counterparty_first_name, cu.last_name AS counterparty_last_name
+            FROM ledger_entries e
+            JOIN ledger_transactions t ON t.id = e.transaction_id
+            LEFT JOIN transfers tr ON tr.transaction_id = e.transaction_id
+            LEFT JOIN accounts ca ON ca.id = CASE WHEN e.account_id = tr.from_account_id
+                                                  THEN tr.to_account_id ELSE tr.from_account_id END
+            LEFT JOIN users cu ON cu.id = ca.user_id
             """;
 
     private HistoryEntry historyEntry(ResultSet rs, int rowNum) throws SQLException {
@@ -182,6 +213,14 @@ public class LedgerRepository {
                 rs.getString("description"),
                 rs.getLong("amount_minor"),
                 rs.getString("currency"),
-                rs.getObject("created_at", OffsetDateTime.class).toInstant());
+                rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                rs.getObject("counterparty_user_id", UUID.class),
+                counterpartyName(rs),
+                rs.getString("note"));
+    }
+
+    private static String counterpartyName(ResultSet rs) throws SQLException {
+        String first = rs.getString("counterparty_first_name");
+        return first == null ? null : User.displayName(first, rs.getString("counterparty_last_name"));
     }
 }

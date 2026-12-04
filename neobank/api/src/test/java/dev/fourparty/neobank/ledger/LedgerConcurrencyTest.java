@@ -143,6 +143,86 @@ class LedgerConcurrencyTest {
         assertThat(invariants.balancesNotMatchingEntries()).isEmpty();
     }
 
+    /**
+     * Transfers A→B and B→A at the same moment lock the same two balance rows from opposite ends. Without
+     * the ascending-id order in LedgerService one would wait for the other forever and Postgres would kill
+     * it as a deadlock (a 500). With it, every transfer succeeds and no money appears or disappears.
+     */
+    @Test
+    void oppositeTransfersNeverDeadlockAndConserveMoney() throws Exception {
+        ApiClient api = new ApiClient(port);
+        TestUsers.CreatedUser a = users.active(api);
+        TestUsers.CreatedUser b = users.active(api);
+        String accountA = TestUsers.mainAccountId(api, a);
+        String accountB = TestUsers.mainAccountId(api, b);
+        TestUsers.topUp(api, a, accountA, 100_000, UUID.randomUUID().toString());
+        TestUsers.topUp(api, b, accountB, 100_000, UUID.randomUUID().toString());
+        int perDirection = 8;
+        int rounds = 5;
+
+        List<Callable<List<Integer>>> work = new ArrayList<>();
+        for (int t = 0; t < perDirection * 2; t++) {
+            boolean aToB = t % 2 == 0;
+            work.add(() -> {
+                List<Integer> statuses = new ArrayList<>();
+                for (int i = 0; i < rounds; i++) {
+                    statuses.add(
+                            transfer(api, aToB ? a : b, aToB ? accountA : accountB, aToB ? b : a, 100 + (aToB ? 1 : 0))
+                                    .statusCode());
+                }
+                return statuses;
+            });
+        }
+        List<Integer> statuses =
+                runTogether(work).stream().flatMap(List::stream).toList();
+
+        assertThat(statuses).containsOnly(201);
+        int each = perDirection * rounds;
+        // A sent 101 each time and received 100 each time; B the opposite.
+        assertThat(TestUsers.balance(api, a, accountA)).isEqualTo(100_000 - 101L * each + 100L * each);
+        assertThat(TestUsers.balance(api, b, accountB)).isEqualTo(100_000 - 100L * each + 101L * each);
+        assertThat(invariants.balancesNotMatchingEntries()).isEmpty();
+        assertThat(invariants.transfersNotMatchingEntries()).isEmpty();
+    }
+
+    /** Many transfers racing to drain one balance: exactly as many succeed as the money covers. */
+    @Test
+    void parallelTransfersNeverOverspend() throws Exception {
+        ApiClient api = new ApiClient(port);
+        TestUsers.CreatedUser sender = users.active(api);
+        TestUsers.CreatedUser recipient = users.active(api);
+        String from = TestUsers.mainAccountId(api, sender);
+        TestUsers.topUp(api, sender, from, 1_000, UUID.randomUUID().toString());
+
+        List<Callable<HttpResponse<String>>> work = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            work.add(() -> transfer(api, sender, from, recipient, 300));
+        }
+        List<HttpResponse<String>> responses = runTogether(work);
+
+        long ok = responses.stream().filter(r -> r.statusCode() == 201).count();
+        assertThat(ok).isEqualTo(3); // 3 × 300 fit in 1,000; a 4th would not
+        assertThat(responses)
+                .filteredOn(r -> r.statusCode() != 201)
+                .allSatisfy(r ->
+                        assertThat(ApiClient.json(r).get("code").asString()).isEqualTo("INSUFFICIENT_FUNDS"));
+        assertThat(TestUsers.balance(api, sender, from)).isEqualTo(100);
+        assertThat(TestUsers.balance(api, recipient, TestUsers.mainAccountId(api, recipient)))
+                .isEqualTo(900);
+        assertThat(invariants.transfersNotMatchingEntries()).isEmpty();
+        assertThat(invariants.negativeCustomerBalances()).isEmpty();
+        assertThat(invariants.balancesNotMatchingEntries()).isEmpty();
+    }
+
+    private static HttpResponse<String> transfer(
+            ApiClient api, TestUsers.CreatedUser sender, String from, TestUsers.CreatedUser to, long amountMinor) {
+        return api.post("/v1/transfers")
+                .bearer(sender.token())
+                .idempotencyKey(UUID.randomUUID().toString())
+                .body(TransferTest.body(from, to.publicId(), amountMinor, null))
+                .send();
+    }
+
     private static <T> List<T> runTogether(List<Callable<T>> work) throws Exception {
         CountDownLatch start = new CountDownLatch(1);
         List<T> results = new ArrayList<>();

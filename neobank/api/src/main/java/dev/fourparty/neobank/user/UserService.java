@@ -1,6 +1,7 @@
 package dev.fourparty.neobank.user;
 
 import dev.fourparty.neobank.account.AccountService;
+import dev.fourparty.neobank.account.AccountStatus;
 import dev.fourparty.neobank.error.ApiException;
 import dev.fourparty.neobank.error.ErrorCode;
 import dev.fourparty.neobank.error.Problem;
@@ -8,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import org.hibernate.exception.ConstraintViolationException;
@@ -72,6 +74,33 @@ public class UserService {
     public User get(UUID userId) {
         return users.findById(userId)
                 .orElseThrow(() -> new IllegalStateException("Authenticated user " + userId + " not found"));
+    }
+
+    /**
+     * Someone who can receive a transfer, by email: an ACTIVE user with at least one ACTIVE account.
+     * Anyone else (unknown, pending, rejected, blocked, closed, or with no usable account) is "not
+     * found", so the lookup reveals no more than whether a payable user has this email.
+     */
+    @Transactional(readOnly = true)
+    public User findPayableByEmail(String email) {
+        String normalized = email.trim().toLowerCase(Locale.ROOT);
+        return users.findByEmail(normalized)
+                .filter(user -> user.status() == UserStatus.ACTIVE)
+                .filter(user ->
+                        accounts.list(user.id()).stream().anyMatch(account -> account.status() == AccountStatus.ACTIVE))
+                .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND, "No user can be paid at this email."));
+    }
+
+    /**
+     * True if every one of these users exists and is ACTIVE, and keeps their status from changing until
+     * the caller's transaction ends (row locks FOR SHARE, see {@link UserRepository#lockStatuses}). For
+     * operations that must not race a block or a close, such as a transfer.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean lockWhileActive(java.util.Collection<UUID> userIds) {
+        List<String> statuses = users.lockStatuses(userIds);
+        return statuses.size() == new java.util.HashSet<>(userIds).size()
+                && statuses.stream().allMatch(UserStatus.ACTIVE.name()::equals);
     }
 
     /** For the per-request check that refuses BLOCKED and CLOSED users (ADR 0007). */

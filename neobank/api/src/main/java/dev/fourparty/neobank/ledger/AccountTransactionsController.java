@@ -56,18 +56,40 @@ public class AccountTransactionsController {
 
     /**
      * One ledger transaction as an account sees it. The amount is always positive; {@code direction}
-     * says which way it went (conventions §1: negative numbers never mean direction).
+     * says which way it went (conventions §1: negative numbers never mean direction). A transfer also
+     * names the other user and carries the note; for anything else those fields are left out.
      */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record TransactionResponse(
-            String id, String type, String description, Money amount, String direction, String createdAt) {
+            String id,
+            String type,
+            String description,
+            Money amount,
+            String direction,
+            Counterparty counterparty,
+            String note,
+            String createdAt) {
+
+        public record Counterparty(String userId, String name) {}
 
         static TransactionResponse from(LedgerRepository.HistoryEntry entry) {
+            boolean credit = entry.amountMinor() > 0;
+            Counterparty counterparty = entry.counterpartyUserId() == null
+                    ? null
+                    : new Counterparty(
+                            PublicId.encode(PublicId.USER, entry.counterpartyUserId()), entry.counterpartyName());
+            // A transfer's description depends on the side: "To Ana S." for the sender, "From João M."
+            // for the recipient. The ledger stores one neutral description for both.
+            String description =
+                    counterparty == null ? entry.description() : (credit ? "From " : "To ") + counterparty.name();
             return new TransactionResponse(
                     PublicId.encode(PublicId.TRANSACTION, entry.transactionId()),
                     entry.type(),
-                    entry.description(),
+                    description,
                     new Money(Math.abs(entry.amountMinor()), entry.currency()),
-                    entry.amountMinor() > 0 ? "CREDIT" : "DEBIT",
+                    credit ? "CREDIT" : "DEBIT",
+                    counterparty,
+                    entry.note(),
                     ApiTime.format(entry.createdAt()));
         }
     }

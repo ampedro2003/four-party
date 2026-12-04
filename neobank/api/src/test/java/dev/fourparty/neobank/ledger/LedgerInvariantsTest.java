@@ -62,6 +62,7 @@ class LedgerInvariantsTest {
         assertThat(invariants.balancesNotMatchingEntries()).isEmpty();
         assertThat(invariants.unbalancedTransactions()).isEmpty();
         assertThat(invariants.entriesInTheWrongCurrency()).isEmpty();
+        assertThat(invariants.transfersNotMatchingEntries()).isEmpty();
     }
 
     @Test
@@ -118,6 +119,40 @@ class LedgerInvariantsTest {
         corruptAndCheck(
                 jdbc -> jdbc.update("UPDATE accounts SET balance_minor = -1 WHERE id = ?", account),
                 () -> assertThat(invariants.negativeCustomerBalances()).contains(account));
+    }
+
+    @Test
+    void invariant5CatchesATransferWhoseRecordDisagreesWithItsMoney() {
+        UUID txn = aTransfer();
+        assertThat(invariants.transfersNotMatchingEntries()).doesNotContain(txn);
+
+        corruptAndCheck(
+                jdbc -> jdbc.update("DELETE FROM transfers WHERE transaction_id = ?", txn),
+                () -> assertThat(invariants.transfersNotMatchingEntries()).contains(txn));
+        corruptAndCheck(
+                jdbc -> jdbc.update(
+                        "UPDATE transfers SET from_account_id = to_account_id, to_account_id = from_account_id"
+                                + " WHERE transaction_id = ?",
+                        txn),
+                () -> assertThat(invariants.transfersNotMatchingEntries()).contains(txn));
+    }
+
+    /** A real transfer of 300 from the setUp account to a new user; returns its ledger transaction id. */
+    private UUID aTransfer() {
+        ApiClient api = new ApiClient(port);
+        TestUsers.CreatedUser recipient = users.active(api);
+        String owner = jdbc.queryForObject("SELECT user_id FROM accounts WHERE id = ?", String.class, account);
+        String token = TestUsers.logIn(
+                api, jdbc.queryForObject("SELECT email FROM users WHERE id = ?::uuid", String.class, owner));
+        var response = api.post("/v1/transfers")
+                .bearer(token)
+                .idempotencyKey(UUID.randomUUID().toString())
+                .body(TransferTest.body(PublicId.encode(PublicId.ACCOUNT, account), recipient.publicId(), 300, null))
+                .send();
+        assertThat(response.statusCode()).isEqualTo(201);
+        return PublicId.decode(
+                        PublicId.TRANSACTION, ApiClient.json(response).get("id").asString())
+                .orElseThrow();
     }
 
     /** Corrupts with the database's guarantees off, checks, and always rolls back. */

@@ -50,6 +50,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/users/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find someone to pay, by email.
+         * @description Finds a user who can receive a transfer: `ACTIVE`, with an `ACTIVE` account. Users who can't (unknown, not yet verified, blocked, closed) are all simply not found. Returns only a public ID and a display name (first name and last initial), never the email or other details. Like signing up with a taken email, a match reveals that the email has an account; that is accepted for a payments app, where finding people by email is the point.
+         *
+         *     Errors: `400 VALIDATION_FAILED` (email missing or blank), `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 USER_NOT_FOUND`.
+         */
+        get: operations["lookUpUser"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send money to another user.
+         * @description Moves money from one of the caller's accounts to the recipient's account in the same currency, at once and all or nothing. Between 1 and 1,000,000 minor units (0.01 to 10,000.00 EUR), in the account's currency. The sender's balance must cover it. Both users and both accounts must be `ACTIVE`. Find the recipient's ID with `GET /v1/users/lookup`.
+         *
+         *     If the response is lost or times out, retry with the same `Idempotency-Key`: the transfer happens at most once, and a retry after success replays the original response.
+         *
+         *     Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (the from account isn't the caller's), `404 USER_NOT_FOUND` (no such recipient), `409 USER_NOT_ACTIVE` (the caller or the recipient), `409 ACCOUNT_NOT_ACTIVE` (either account, or the recipient has no account in this currency), `415 UNSUPPORTED_MEDIA_TYPE`, `422 AMOUNT_OUT_OF_RANGE`, `422 CURRENCY_MISMATCH`, `422 CANNOT_TRANSFER_TO_SELF`, `422 INSUFFICIENT_FUNDS`, `422 IDEMPOTENCY_KEY_REUSED`.
+         */
+        post: operations["createTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users/me": {
         parameters: {
             query?: never;
@@ -256,16 +302,39 @@ export interface components {
         Transaction: {
             id: components["schemas"]["Id"];
             /**
-             * @description What happened. N1 has only TOP_UP. Clients must tolerate new values.
+             * @description What happened: TOP_UP, or TRANSFER between two users. Clients must tolerate new values.
              * @enum {string}
              */
-            type: "TOP_UP";
-            /** @description Human-readable, for example "Top-up". */
+            type: "TOP_UP" | "TRANSFER";
+            /** @description Human-readable, for this account's point of view: for example "Top-up", "To Ana S." or "From João M.". */
             description: string;
             amount: components["schemas"]["Money"];
             /** @enum {string} */
             direction: "CREDIT" | "DEBIT";
+            counterparty?: components["schemas"]["Counterparty"];
+            /** @description The sender's note on a transfer, shown to both sides. Absent if there is none. */
+            note?: string;
             createdAt: components["schemas"]["Timestamp"];
+        };
+        /** @description The other user of a transfer: the recipient for the sender, the sender for the recipient. Only on TRANSFER. */
+        Counterparty: {
+            userId: components["schemas"]["Id"];
+            /** @description First name and last initial, for example "Ana S.". */
+            name: string;
+        };
+        UserLookup: {
+            id: components["schemas"]["Id"];
+            /** @description First name and last initial, for example "Ana S.". */
+            name: string;
+        };
+        TransferRequest: {
+            /** @description One of the caller's accounts (`acc_…`). */
+            fromAccountId: string;
+            /** @description The recipient (`usr_…`), from `GET /v1/users/lookup`. */
+            toUserId: string;
+            amount: components["schemas"]["Money"];
+            /** @description Optional, shown to both sides. Trimmed, then at most 140 characters; a blank note is the same as none. */
+            note?: string;
         };
         /**
          * @description PENDING_VERIFICATION until the identity check decides; then ACTIVE or REJECTED. BLOCKED is set by the bank. CLOSED is final. Clients must tolerate new values.
@@ -417,6 +486,68 @@ export interface operations {
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             415: components["responses"]["Problem"];
+        };
+    };
+    lookUpUser: {
+        parameters: {
+            query: {
+                /** @description Matched after trimming and lowercasing. */
+                email: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The user found. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserLookup"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    createTransfer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferRequest"];
+            };
+        };
+        responses: {
+            /** @description The transfer, as the sender's account history shows it. */
+            201: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Transaction"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
         };
     };
     getMe: {
