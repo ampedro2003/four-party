@@ -29,15 +29,23 @@ export function useMe(options: { pollWhilePending?: boolean } = {}) {
   });
 }
 
-export function useAccounts() {
+/**
+ * How often Home refreshes balance and activity, so a card payment shows up as "Pending" within a
+ * second (N4 design). React Query stops while the page is in the background.
+ */
+export const LIVE_MS = 1000;
+
+export function useAccounts(options: { live?: boolean } = {}) {
   return useQuery({
     queryKey: keys.accounts,
     queryFn: () => call(api.GET("/v1/accounts")),
+    refetchInterval: options.live ? LIVE_MS : false,
   });
 }
 
-export function useTransactions(accountId: string | undefined) {
+export function useTransactions(accountId: string | undefined, options: { live?: boolean } = {}) {
   return useQuery({
+    refetchInterval: options.live ? LIVE_MS : false,
     queryKey: keys.transactions(accountId ?? "none"),
     queryFn: () =>
       call(

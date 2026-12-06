@@ -223,3 +223,21 @@ describe("statusOf", () => {
     expect(statusOf(base)).toBeUndefined();
   });
 });
+
+describe("Card payments in activity", () => {
+  const payment = (status: "PENDING" | "RELEASED") =>
+    ({
+      id: "txn_01JDQ7ZK3M8X4VYB2N6T9RCWHF",
+      type: "CARD_PAYMENT",
+      description: "Coffee Corner",
+      amount: { amountMinor: 350, currency: "EUR" },
+      direction: "DEBIT",
+      cardPayment: { cardId: "crd_01JDQ7ZK3M8X4VYB2N6T9RCWHF", last4: "4821", status },
+      createdAt: "2026-12-01T10:00:00.000Z",
+    }) as Transaction;
+
+  it("shows a held payment as Pending and a cancelled one as Released", () => {
+    expect(statusOf(payment("PENDING"))).toEqual({ kind: "pending", text: "Pending" });
+    expect(statusOf(payment("RELEASED"))).toEqual({ kind: "failed", text: "Released" });
+  });
+});

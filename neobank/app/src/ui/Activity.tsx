@@ -34,6 +34,12 @@ export function groupByDay(transactions: Transaction[], now = new Date()) {
 export function statusOf(
   transaction: Transaction,
 ): { kind: "pending" | "failed"; text: string } | undefined {
+  // A card payment is held until the merchant's bank collects it (N4); a released one gave the money
+  // back, which its own CARD_PAYMENT_REVERSAL row shows.
+  if (transaction.type === "CARD_PAYMENT") {
+    if (transaction.cardPayment?.status === "PENDING") return { kind: "pending", text: "Pending" };
+    if (transaction.cardPayment?.status === "RELEASED") return { kind: "failed", text: "Released" };
+  }
   const status = transaction.operation?.status;
   if (status === "PENDING" || status === "SUBMITTED")
     return { kind: "pending", text: "Processing" };
@@ -54,7 +60,10 @@ function iconFor(transaction: Transaction) {
     case "REVERSAL":
       return "bank";
     case "CARD_TOP_UP":
+    case "CARD_PAYMENT":
       return "card";
+    case "CARD_PAYMENT_REVERSAL":
+      return "arrowIn";
     default:
       return transaction.direction === "CREDIT" ? "arrowIn" : "card";
   }
@@ -85,6 +94,7 @@ export function ActivityList({ transactions }: { transactions: Transaction[] }) 
                     <span className={s.rowSub}>
                       {time.format(new Date(transaction.createdAt))}
                       {transaction.note ? ` · ${transaction.note}` : ""}
+                      {transaction.cardPayment ? ` · Card ••${transaction.cardPayment.last4}` : ""}
                     </span>
                     {status && (
                       <span
