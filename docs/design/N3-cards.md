@@ -81,6 +81,15 @@ The idempotency exception in conventions §6 grows from "a DELETE that only remo
   freeze toggle, limits (two amount fields), categories (toggles), cancel (with a confirmation).
 - "New card": name, then the card appears with a flip-in animation.
 
+Built as designed. Two details decided while building:
+
+- Reveal is a mutation in the app, not a cached query, so the number never sits in the query cache; it
+  lives only in the screen's state and is dropped after 30 seconds or on leaving.
+- Revealing is disabled while a card is frozen (a frozen card can't be used, so there is nothing to
+  copy it for). Freezing also hides revealed details at once.
+
+Screenshots: `docs/design/screenshots/n3/` (dark and light).
+
 ## Invariants
 
 N3 moves no money, so the ledger invariants don't change. New checks in tests: no card row has a PAN in

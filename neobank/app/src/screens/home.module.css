@@ -119,3 +119,12 @@
 .empty button {
   margin-top: var(--space-3);
 }
+
+/* Account details now sit under the balance label (N3: "Cards" took the Details action). */
+.detailsLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--c-on-brand);
+  text-decoration: none;
+}

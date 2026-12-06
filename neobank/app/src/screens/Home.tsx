@@ -26,7 +26,10 @@ export function Home({ user }: { user: User }) {
       </header>
 
       <section className={h.hero} aria-label="Balance">
-        <p className={ui.label}>Main · {main?.currency ?? "EUR"}</p>
+        <Link to="/account" className={[ui.label, h.detailsLink].join(" ")}>
+          Main · {main?.currency ?? "EUR"} · Details
+          <Icon name="chevron" size={14} />
+        </Link>
         {main ? <Balance money={main.balance} /> : <Skeleton width="60%" height="3.3rem" />}
         <nav className={h.actions} aria-label="Move money">
           <Link to="/add" className={h.action} aria-disabled={!main}>
@@ -47,11 +50,11 @@ export function Home({ user }: { user: User }) {
             </span>
             Withdraw
           </Link>
-          <Link to="/account" className={h.action}>
+          <Link to="/cards" className={h.action}>
             <span className={h.actionIcon}>
               <Icon name="card" />
             </span>
-            Details
+            Cards
           </Link>
         </nav>
       </section>
