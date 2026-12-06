@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Neobank API
-  version: 1.5.0
+  version: 1.6.0
   description: >-
     The API of the neobank (card issuer) for its customers: users, accounts and their ledger
     history.
@@ -50,10 +50,14 @@ tags:
     description: Money moving in and out of an account.
   - name: Bank accounts
     description: The caller's own accounts at other banks, to withdraw to.
+  - name: Funding cards
+    description: >-
+      The caller's debit cards at other banks, to top up from. Only the provider's token and display
+      data are kept, never the card number.
   - name: Operations
     description: >-
-      Movements that go through an outside party and finish later (withdrawals, incoming bank
-      transfers). They have a status; follow it with GET /v1/operations/{operationId}.
+      Movements that go through an outside party and finish later (card top-ups, withdrawals, incoming
+      bank transfers). They have a status; follow it with GET /v1/operations/{operationId}.
   - name: Sandbox
     description: >-
       Demo and test only. Disabled outside development, where these operations return 404.
@@ -350,6 +354,170 @@ paths:
         '404':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
+  /v1/funding-cards:
+    post:
+      operationId: linkFundingCard
+      tags: [Funding cards]
+      summary: Link a debit card at another bank.
+      description: >-
+        Links a Visa or Mastercard debit card to top up from. The number (spaces allowed) must have 13 to
+        19 digits and a valid Luhn check digit, the security code 3 or 4 digits, and the card must not have
+        expired. The number and security code go straight to the card provider and are never stored,
+        logged or returned: only the last four digits, brand and expiry are kept. At most 5 cards; the same
+        card only once.
+
+
+        Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`,
+        `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `409 CARD_ALREADY_LINKED`,
+        `415 UNSUPPORTED_MEDIA_TYPE`, `422 CARD_INVALID` (the number or code isn't valid, or the card's
+        bank refused it), `422 CARD_EXPIRED`, `422 CARD_NOT_SUPPORTED`, `422 TOO_MANY_FUNDING_CARDS`,
+        `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LinkFundingCardRequest'
+      responses:
+        '201':
+          description: The linked card.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FundingCard'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+    get:
+      operationId: listFundingCards
+      tags: [Funding cards]
+      summary: My linked cards.
+      description: >-
+        The caller's linked cards, oldest first, in one page (there are at most 5). Removed ones are left
+        out.
+
+
+        Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
+      responses:
+        '200':
+          description: The linked cards.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FundingCard'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/funding-cards/{fundingCardId}:
+    delete:
+      operationId: removeFundingCard
+      tags: [Funding cards]
+      summary: Remove a linked card.
+      description: >-
+        Stops using a card. Top-ups already being charged carry on. Removing one that is already removed
+        succeeds again, so retrying is safe without an Idempotency-Key.
+
+
+        Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`.
+      parameters:
+        - name: fundingCardId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: card_01JDQ7ZK3M8X4VYB2N6T9RCWHF
+      responses:
+        '204':
+          description: Removed.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/accounts/{accountId}/card-top-ups:
+    post:
+      operationId: topUpFromCard
+      tags: [Operations]
+      summary: Add money from one of my linked cards.
+      description: >-
+        Starts charging a linked card. Returns `202` with the operation, status `PENDING`; it becomes
+        `SUBMITTED`, then `COMPLETED`, when the money is added to the balance, or `FAILED` (for example
+        CARD_DECLINED or CARD_INSUFFICIENT_FUNDS), when nothing was charged and nothing is added. No
+        money moves before the charge is approved. Between 1 and 1,000,000 minor units, in the
+        account's currency. The user and the account must be `ACTIVE`.
+
+
+        If the response is lost or times out, retry with the same `Idempotency-Key`: the card is charged
+        at most once.
+
+
+        Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`,
+        `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (the account or
+        the card isn't the caller's, or the card was removed), `409 USER_NOT_ACTIVE`,
+        `409 ACCOUNT_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 AMOUNT_OUT_OF_RANGE`,
+        `422 CURRENCY_MISMATCH`, `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardTopUpRequest'
+      responses:
+        '202':
+          description: The top-up, accepted; the card is being charged.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
   /v1/accounts/{accountId}/withdrawals:
     post:
       operationId: withdraw
@@ -614,18 +782,19 @@ paths:
   /v1/accounts/{accountId}/top-ups:
     post:
       operationId: topUp
-      tags: [Transactions]
-      summary: Top up an account (mocked).
+      tags: [Sandbox]
+      summary: Top up an account (sandbox).
       description: >-
-        Adds money to one of the caller's accounts, as if it arrived from an external card or bank
-        (mocked: nothing is charged). Between 1 and 1,000,000 minor units per top-up (0.01 to
+        Sandbox only (404 when the sandbox is disabled; ADR 0017): adds money to one of the caller's
+        accounts out of nowhere, for demos and tests. Real money comes in with a card top-up or a bank transfer. Between 1 and 1,000,000 minor units per top-up (0.01 to
         10,000.00 EUR), in the account's currency. The user and the account must be `ACTIVE`.
 
 
         Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`,
-        `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`,
-        `409 USER_NOT_ACTIVE`, `409 ACCOUNT_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`,
-        `422 AMOUNT_OUT_OF_RANGE`, `422 CURRENCY_MISMATCH`, `422 IDEMPOTENCY_KEY_REUSED`.
+        `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (also when the
+        sandbox is disabled), `409 USER_NOT_ACTIVE`, `409 ACCOUNT_NOT_ACTIVE`,
+        `415 UNSUPPORTED_MEDIA_TYPE`, `422 AMOUNT_OUT_OF_RANGE`, `422 CURRENCY_MISMATCH`,
+        `422 IDEMPOTENCY_KEY_REUSED`.
       parameters:
         - $ref: '#/components/parameters/AccountId'
         - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
@@ -862,9 +1031,9 @@ components:
           description: >-
             What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account;
             REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a
-            completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank.
-            Clients must tolerate new values.
-          enum: [TOP_UP, TRANSFER, WITHDRAWAL, REVERSAL, WITHDRAWAL_RETURN, INCOMING_TRANSFER]
+            completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank;
+            CARD_TOP_UP, an approved charge on a linked card. Clients must tolerate new values.
+          enum: [TOP_UP, TRANSFER, WITHDRAWAL, REVERSAL, WITHDRAWAL_RETURN, INCOMING_TRANSFER, CARD_TOP_UP]
         description:
           type: string
           description: >-
@@ -889,7 +1058,7 @@ components:
     OperationRef:
       type: object
       description: >-
-        On a WITHDRAWAL or INCOMING_TRANSFER: the operation behind it, with its current status, so a
+        On a WITHDRAWAL, INCOMING_TRANSFER or CARD_TOP_UP: the operation behind it, with its current status, so a
         list can show "Processing" or "Returned" without fetching each operation.
       required: [id, status]
       additionalProperties: false
@@ -920,8 +1089,8 @@ components:
           pattern: '^op_'
         kind:
           type: string
-          description: WITHDRAWAL or INCOMING_TRANSFER. Clients must tolerate new values.
-          enum: [WITHDRAWAL, INCOMING_TRANSFER]
+          description: WITHDRAWAL, INCOMING_TRANSFER or CARD_TOP_UP. Clients must tolerate new values.
+          enum: [WITHDRAWAL, INCOMING_TRANSFER, CARD_TOP_UP]
         status:
           $ref: '#/components/schemas/OperationStatus'
         accountId:
@@ -933,13 +1102,18 @@ components:
           allOf:
             - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
           pattern: '^bac_'
+        fundingCardId:
+          description: On a card top-up, the card charged.
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^card_'
         amount:
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         failureCode:
           type: string
           description: >-
-            Why it FAILED or was RETURNED, for example ACCOUNT_INVALID, ACCOUNT_CLOSED or
-            RAIL_UNAVAILABLE. Clients must tolerate new values.
+            Why it FAILED or was RETURNED, for example ACCOUNT_INVALID, ACCOUNT_CLOSED, CARD_DECLINED,
+            CARD_INSUFFICIENT_FUNDS or RAIL_UNAVAILABLE. Clients must tolerate new values.
         createdAt:
           $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
         updatedAt:
@@ -965,6 +1139,70 @@ components:
           enum: [ACTIVE, REMOVED]
         createdAt:
           $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+
+    FundingCard:
+      type: object
+      required: [id, brand, last4, expMonth, expYear, status, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^card_'
+        brand:
+          type: string
+          description: VISA or MASTERCARD. Clients must tolerate new values.
+          enum: [VISA, MASTERCARD]
+        last4:
+          type: string
+          pattern: '^[0-9]{4}$'
+        expMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expYear:
+          type: integer
+          example: 2029
+        status:
+          type: string
+          description: ACTIVE or REMOVED. Clients must tolerate new values.
+          enum: [ACTIVE, REMOVED]
+        createdAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+
+    LinkFundingCardRequest:
+      type: object
+      required: [number, expMonth, expYear, cvv]
+      properties:
+        number:
+          type: string
+          maxLength: 23
+          description: The card number; spaces allowed. Never stored or returned.
+          example: 4242 4242 4242 4242
+        expMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expYear:
+          type: integer
+          minimum: 2000
+          maximum: 2100
+          description: Four digits.
+        cvv:
+          type: string
+          maxLength: 4
+          description: The 3- or 4-digit security code. Never stored.
+
+    CardTopUpRequest:
+      type: object
+      required: [fundingCardId, amount]
+      properties:
+        fundingCardId:
+          type: string
+          pattern: '^card_'
+          description: One of the caller's linked cards (`card_…`).
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
 
     LinkBankAccountRequest:
       type: object

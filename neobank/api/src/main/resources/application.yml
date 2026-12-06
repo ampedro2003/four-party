@@ -62,8 +62,13 @@ neobank:
     # "returned" IBAN (ending 0001) sends the money back.
     settle-delay: PT5S
     return-delay: PT10S
+  fake-card:
+    # The fake card provider (ADR 0015): how long a charge takes to be approved, and its key for card
+    # fingerprints (stands in for a secret only the provider has).
+    approve-delay: PT2S
+    fingerprint-secret: ${NEOBANK_FAKE_CARD_FINGERPRINT_SECRET:dev-only-fingerprint-secret}
   sandbox:
-    # Demo-only endpoints (POST /v1/sandbox/...). Set NEOBANK_SANDBOX_ENABLED=false anywhere real.
+    # Demo-only endpoints (POST /v1/sandbox/... and the N1 top-up, ADR 0017). Set NEOBANK_SANDBOX_ENABLED=false anywhere real.
     enabled: true
 
 management:

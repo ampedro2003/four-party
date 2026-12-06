@@ -26,6 +26,7 @@ import org.springframework.context.annotation.Import;
             // The fake bank answers at once; tests that need time to pass move its timestamps instead.
             "neobank.fake-bank.settle-delay=PT0S",
             "neobank.fake-bank.return-delay=PT0S",
+            "neobank.fake-card.approve-delay=PT0S",
             "neobank.operations.return-window=PT1H"
         })
 @Import(TestcontainersConfiguration.class)

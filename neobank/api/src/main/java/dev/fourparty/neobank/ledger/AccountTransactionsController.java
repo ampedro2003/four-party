@@ -14,6 +14,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -38,13 +39,19 @@ public class AccountTransactionsController {
     private final TransactionHistoryService history;
     private final IdempotentExecutor idempotency;
     private final JsonMapper json;
+    private final boolean sandboxEnabled;
 
     public AccountTransactionsController(
-            TopUpService topUps, TransactionHistoryService history, IdempotentExecutor idempotency, JsonMapper json) {
+            TopUpService topUps,
+            TransactionHistoryService history,
+            IdempotentExecutor idempotency,
+            JsonMapper json,
+            @Value("${neobank.sandbox.enabled}") boolean sandboxEnabled) {
         this.topUps = topUps;
         this.history = history;
         this.idempotency = idempotency;
         this.json = json;
+        this.sandboxEnabled = sandboxEnabled;
     }
 
     /** Request money: the shared Money shape. Range and currency are business rules, checked in the service. */
@@ -111,6 +118,10 @@ public class AccountTransactionsController {
             @PathVariable String accountId,
             @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody TopUpRequest request) {
+        // Since N2 this is a sandbox tool (money from nowhere); real money comes in by card or bank transfer.
+        if (!sandboxEnabled) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "Not found.");
+        }
         UUID userId = CurrentUser.id(jwt);
         UUID account = decodeAccountId(accountId);
         String path = "/v1/accounts/" + accountId + "/top-ups";

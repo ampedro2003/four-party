@@ -116,9 +116,21 @@ public class LedgerInvariants {
         Long expected = jdbc.queryForObject("""
                 SELECT coalesce(sum(CASE WHEN kind = 'WITHDRAWAL' THEN amount_minor ELSE -amount_minor END), 0)
                 FROM external_operations
-                WHERE status = 'COMPLETED' AND currency = ?
+                WHERE kind IN ('WITHDRAWAL', 'INCOMING_TRANSFER') AND status = 'COMPLETED' AND currency = ?
                 """, Long.class, currency);
         return internalBalance("EXTERNAL_BANK_" + currency) - (expected == null ? 0 : expected);
+    }
+
+    /**
+     * 10. What the card provider owes us must match the approved card top-ups: the internal account is
+     * debited x for each COMPLETED one, so its balance plus their sum is 0. Returns how far off it is.
+     */
+    public long cardProviderDifference(String currency) {
+        Long approved = jdbc.queryForObject("""
+                SELECT coalesce(sum(amount_minor), 0) FROM external_operations
+                WHERE kind = 'CARD_TOP_UP' AND status = 'COMPLETED' AND currency = ?
+                """, Long.class, currency);
+        return internalBalance("CARD_PROVIDER_" + currency) + (approved == null ? 0 : approved);
     }
 
     /** 9. Operations with the external bank for longer than {@code olderThan}: reported for a human (ADR 0014). */

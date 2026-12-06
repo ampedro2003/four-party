@@ -13,5 +13,7 @@ public enum TransactionType {
     /** Money from an external bank to the customer's IBAN. */
     INCOMING_TRANSFER,
     /** Undoes another transaction ({@code reverses_id}), for example a withdrawal the bank refused. */
-    REVERSAL
+    REVERSAL,
+    /** An approved charge on the customer's funding card: the card provider owes us, the customer gets it. */
+    CARD_TOP_UP
 }
