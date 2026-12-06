@@ -13,6 +13,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -23,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class UserService {
 
+    private final ApplicationEventPublisher events;
+
     /** bcrypt only looks at the first 72 bytes of a password; longer ones are refused, not truncated. */
     private static final int BCRYPT_MAX_BYTES = 72;
 
@@ -31,7 +34,13 @@ public class UserService {
     private final PasswordEncoder passwordEncoder;
     private final Clock clock;
 
-    public UserService(UserRepository users, AccountService accounts, PasswordEncoder passwordEncoder, Clock clock) {
+    public UserService(
+            UserRepository users,
+            AccountService accounts,
+            PasswordEncoder passwordEncoder,
+            Clock clock,
+            ApplicationEventPublisher events) {
+        this.events = events;
         this.users = users;
         this.accounts = accounts;
         this.passwordEncoder = passwordEncoder;
@@ -131,6 +140,8 @@ public class UserService {
             throw new ApiException(ErrorCode.USER_NOT_ACTIVE, "The user's status no longer allows closing.");
         }
         accounts.closeAllForUser(userId, now);
+        // Synchronous, in this transaction: listeners (cards) act before the commit or roll it all back.
+        events.publishEvent(new UserClosed(userId, now));
         return get(userId);
     }
 
