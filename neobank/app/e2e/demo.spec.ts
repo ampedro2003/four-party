@@ -6,7 +6,7 @@ import { expect, type Page, test } from "@playwright/test";
  * docs/design/screenshots/n1/ (used in the pull request and the README).
  */
 const PASSWORD = "correct horse battery";
-const SHOTS = "../../docs/design/screenshots/n1";
+const SHOTS = "../../docs/design/screenshots/n2";
 
 async function shot(page: Page, name: string) {
   if (!process.env.SCREENSHOTS) return;
@@ -45,19 +45,26 @@ test("sign up, get verified, top up, see balance and history", async ({ page }) 
   await expect(page.getByRole("region", { name: "Balance" })).toContainText("€0.00");
   await shot(page, "04-home-empty");
 
-  // Top up €50 with a preset.
-  await page.getByRole("button", { name: "Add money" }).first().click();
+  // Add a debit card and top up €50 from it with a preset (N2: the card is charged, then the money lands).
+  await page.getByRole("link", { name: "Add money" }).first().click();
+  await page.getByRole("button", { name: "Add a debit card" }).click();
+  await page.getByLabel("Card number").fill("4242 4242 4242 4242");
+  await page.getByLabel("Expiry").fill("12/30");
+  await page.getByLabel("Security code").fill("123");
+  await page.getByRole("button", { name: "Add card" }).click();
   await page.getByRole("button", { name: "€50" }).click();
   await shot(page, "05-add-money");
   await page.getByRole("button", { name: "Add €50.00" }).click();
-  await expect(page.getByText("€50.00 added")).toBeVisible();
+  await expect(page.getByText("€50.00 added")).toBeVisible({ timeout: 15_000 });
   await shot(page, "06-added");
   await page.getByRole("button", { name: "Done" }).click();
 
-  // And a custom amount with a comma, as many Europeans type it.
-  await page.getByRole("button", { name: "Add money" }).first().click();
+  // And a custom amount with a comma, as many Europeans type it, from the card now on file.
+  await page.getByRole("link", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: /Visa ••4242/ }).click();
   await page.getByLabel("Amount").fill("12,34");
   await page.getByRole("button", { name: "Add €12.34" }).click();
+  await expect(page.getByText("€12.34 added")).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "Done" }).click();
 
   await expect(page.getByRole("region", { name: "Balance" })).toContainText("€62.34");

@@ -1,13 +1,17 @@
 import { Navigate, Route, Routes } from "react-router";
+import type { Account, User } from "./api/client";
 import { ApiError } from "./api/client";
-import { useMe } from "./api/queries";
+import { useAccounts, useMe } from "./api/queries";
 import { AccountDetails } from "./screens/AccountDetails";
+import { AddMoney } from "./screens/AddMoney";
 import { Home } from "./screens/Home";
 import { LogIn } from "./screens/LogIn";
 import { Profile } from "./screens/Profile";
+import { SendMoney } from "./screens/SendMoney";
 import { SignUp } from "./screens/SignUp";
 import { Rejected, Verifying } from "./screens/Verifying";
 import { Welcome } from "./screens/Welcome";
+import { Withdraw } from "./screens/Withdraw";
 import { useToken } from "./session/session";
 import { Button, Notice, Screen, Skeleton, ui } from "./ui/components";
 
@@ -71,8 +75,46 @@ function SignedIn() {
           <Route path="/" element={<Home user={user} />} />
           <Route path="/account" element={<AccountDetails user={user} />} />
           <Route path="/profile" element={<Profile user={user} />} />
+          <Route
+            path="/send"
+            element={
+              <WithMainAccount>{(account) => <SendMoney account={account} />}</WithMainAccount>
+            }
+          />
+          <Route
+            path="/add"
+            element={
+              <WithMainAccount>{(account) => <AddMoney account={account} />}</WithMainAccount>
+            }
+          />
+          <Route
+            path="/withdraw"
+            element={
+              <WithMainAccount>
+                {(account) => <Withdraw account={account} user={user as User} />}
+              </WithMainAccount>
+            }
+          />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       );
   }
+}
+
+/** The money screens work on the main account; they wait for it (a skeleton) instead of guessing. */
+function WithMainAccount({ children }: { children: (account: Account) => React.ReactNode }) {
+  const accounts = useAccounts();
+  const main = accounts.data?.data[0];
+  if (!main) {
+    return (
+      <Screen label="Loading">
+        {accounts.isError ? (
+          <Notice>Couldn't load your account. Try again.</Notice>
+        ) : (
+          <Skeleton width="100%" height="160px" />
+        )}
+      </Screen>
+    );
+  }
+  return <>{children(main)}</>;
 }

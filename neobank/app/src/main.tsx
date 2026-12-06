@@ -1,4 +1,5 @@
 import "@fontsource-variable/inter";
+import "@fontsource-variable/space-grotesk";
 import "./ui/tokens.css";
 import "./ui/global.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

@@ -12,7 +12,20 @@ const MESSAGES: Record<string, string> = {
   EMAIL_ALREADY_REGISTERED: "This email already has an account. Log in instead.",
   USER_NOT_ACTIVE: "Your account isn't ready for this yet.",
   ACCOUNT_NOT_ACTIVE: "This account can't receive money right now.",
-  AMOUNT_OUT_OF_RANGE: "You can add between €0.01 and €10,000.00 at a time.",
+  AMOUNT_OUT_OF_RANGE: "Amounts go from €0.01 to €10,000.00 at a time.",
+  INSUFFICIENT_FUNDS: "You don't have enough in your balance for this.",
+  USER_NOT_FOUND: "No one on Cais has that email. Check it and try again.",
+  CANNOT_TRANSFER_TO_SELF: "That's you. Send to someone else.",
+  CARD_INVALID: "That card isn't valid. Check the number and security code.",
+  CARD_EXPIRED: "That card has expired.",
+  CARD_NOT_SUPPORTED: "Only Visa and Mastercard debit cards can be added.",
+  CARD_ALREADY_LINKED: "You've already added this card.",
+  TOO_MANY_FUNDING_CARDS: "You can add up to 5 cards. Remove one first.",
+  IBAN_INVALID: "That IBAN isn't valid. Check it and try again.",
+  IBAN_IS_CAIS: "That's a Cais account. Send money to them instead.",
+  BANK_ACCOUNT_ALREADY_LINKED: "You've already added this bank account.",
+  TOO_MANY_BANK_ACCOUNTS: "You can add up to 5 bank accounts. Remove one first.",
+  OPERATIONS_IN_PROGRESS: "Some money is still on its way. Try again when it has arrived.",
   CURRENCY_MISMATCH: "This account holds a different currency.",
   IDEMPOTENCY_KEY_REUSED:
     "An earlier request with these details may already have gone through. Check before trying again.",
@@ -20,7 +33,27 @@ const MESSAGES: Record<string, string> = {
 
 export const GENERIC_ERROR = "Something went wrong. Try again.";
 
+export function messageForCode(code: string): string {
+  return MESSAGES[code] ?? GENERIC_ERROR;
+}
+
 export function messageFor(error: unknown): string {
   if (error instanceof ApiError) return MESSAGES[error.code] ?? GENERIC_ERROR;
   return GENERIC_ERROR;
+}
+
+/** Why an operation FAILED or was RETURNED (its failureCode), in the user's words. */
+const FAILURES: Record<string, string> = {
+  CARD_DECLINED: "Your card's bank declined the payment.",
+  CARD_INSUFFICIENT_FUNDS: "Your card doesn't have enough money for this.",
+  CARD_INVALID: "Your card couldn't be charged.",
+  ACCOUNT_INVALID: "The other bank says that account doesn't exist.",
+  ACCOUNT_CLOSED: "The other bank sent it back: the account is closed.",
+  RAIL_UNAVAILABLE: "We couldn't reach the other bank. Nothing was taken.",
+};
+
+export function failureMessage(code: string | undefined): string {
+  return (
+    (code && FAILURES[code]) ?? "It didn't go through. Any money taken is back in your balance."
+  );
 }

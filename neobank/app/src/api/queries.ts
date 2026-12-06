@@ -6,7 +6,15 @@ export const keys = {
   me: ["me"] as const,
   accounts: ["accounts"] as const,
   transactions: (accountId: string) => ["transactions", accountId] as const,
+  fundingCards: ["funding-cards"] as const,
+  bankAccounts: ["bank-accounts"] as const,
+  operation: (id: string) => ["operation", id] as const,
 };
+
+/** Operations that are still moving: the screen keeps asking until they settle (N2 design, polling). */
+export function isSettled(status: string): boolean {
+  return status === "COMPLETED" || status === "FAILED" || status === "RETURNED";
+}
 
 export function useMe(options: { pollWhilePending?: boolean } = {}) {
   return useQuery({
@@ -62,5 +70,193 @@ export function useTopUp(accountId: string) {
         queryClient.invalidateQueries({ queryKey: keys.transactions(accountId) }),
       ]);
     },
+  });
+}
+
+export function useFundingCards() {
+  return useQuery({
+    queryKey: keys.fundingCards,
+    queryFn: () => call(api.GET("/v1/funding-cards")),
+  });
+}
+
+export function useBankAccounts() {
+  return useQuery({
+    queryKey: keys.bankAccounts,
+    queryFn: () => call(api.GET("/v1/bank-accounts")),
+  });
+}
+
+/**
+ * Follows an operation until it settles: every second while PENDING or SUBMITTED, then stops. When it
+ * settles, the balance and history are reloaded, because that is when money moved.
+ */
+export function useOperation(id: string | undefined, accountId: string) {
+  const queryClient = useQueryClient();
+  return useQuery({
+    queryKey: keys.operation(id ?? "none"),
+    queryFn: async () => {
+      const operation = await call(
+        api.GET("/v1/operations/{operationId}", { params: { path: { operationId: id ?? "" } } }),
+      );
+      if (isSettled(operation.status)) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: keys.accounts }),
+          queryClient.invalidateQueries({ queryKey: keys.transactions(accountId) }),
+        ]);
+      }
+      return operation;
+    },
+    enabled: id !== undefined,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status && isSettled(status) ? false : 1000;
+    },
+  });
+}
+
+/** Reloads what any money movement may have changed, after every attempt (success or not). */
+function useRefreshMoney(accountId: string) {
+  const queryClient = useQueryClient();
+  return async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: keys.accounts }),
+      queryClient.invalidateQueries({ queryKey: keys.transactions(accountId) }),
+    ]);
+  };
+}
+
+export function useLookUpUser() {
+  return useMutation({
+    mutationFn: (email: string) =>
+      call(api.GET("/v1/users/lookup", { params: { query: { email } } })),
+  });
+}
+
+export type TransferInput = {
+  toUserId: string;
+  amount: Money;
+  note?: string;
+  idempotencyKey: string;
+};
+
+export function useTransfer(accountId: string) {
+  const refresh = useRefreshMoney(accountId);
+  return useMutation({
+    mutationFn: ({ toUserId, amount, note, idempotencyKey }: TransferInput) =>
+      call(
+        api.POST("/v1/transfers", {
+          params: { header: { "Idempotency-Key": idempotencyKey } },
+          body: { fromAccountId: accountId, toUserId, amount, note: note || undefined },
+        }),
+      ),
+    onSettled: refresh,
+  });
+}
+
+export function useCardTopUp(accountId: string) {
+  return useMutation({
+    mutationFn: ({
+      fundingCardId,
+      amount,
+      idempotencyKey,
+    }: {
+      fundingCardId: string;
+      amount: Money;
+      idempotencyKey: string;
+    }) =>
+      call(
+        api.POST("/v1/accounts/{accountId}/card-top-ups", {
+          params: { path: { accountId }, header: { "Idempotency-Key": idempotencyKey } },
+          body: { fundingCardId, amount },
+        }),
+      ),
+  });
+}
+
+export function useWithdraw(accountId: string) {
+  const refresh = useRefreshMoney(accountId);
+  return useMutation({
+    mutationFn: ({
+      bankAccountId,
+      amount,
+      idempotencyKey,
+    }: {
+      bankAccountId: string;
+      amount: Money;
+      idempotencyKey: string;
+    }) =>
+      call(
+        api.POST("/v1/accounts/{accountId}/withdrawals", {
+          params: { path: { accountId }, header: { "Idempotency-Key": idempotencyKey } },
+          body: { bankAccountId, amount },
+        }),
+      ),
+    // The money leaves the balance at once (into "in transit"), so the balance must reload now.
+    onSettled: refresh,
+  });
+}
+
+export type CardInput = { number: string; expMonth: number; expYear: number; cvv: string };
+
+export function useLinkCard() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ card, idempotencyKey }: { card: CardInput; idempotencyKey: string }) =>
+      call(
+        api.POST("/v1/funding-cards", {
+          params: { header: { "Idempotency-Key": idempotencyKey } },
+          body: card,
+        }),
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.fundingCards }),
+  });
+}
+
+export function useLinkBankAccount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      iban,
+      holderName,
+      idempotencyKey,
+    }: {
+      iban: string;
+      holderName: string;
+      idempotencyKey: string;
+    }) =>
+      call(
+        api.POST("/v1/bank-accounts", {
+          params: { header: { "Idempotency-Key": idempotencyKey } },
+          body: { iban, holderName },
+        }),
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.bankAccounts }),
+  });
+}
+
+export function useRemoveFundingCard() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      call(
+        api.DELETE("/v1/funding-cards/{fundingCardId}", {
+          params: { path: { fundingCardId: id } },
+        }),
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.fundingCards }),
+  });
+}
+
+export function useRemoveBankAccount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      call(
+        api.DELETE("/v1/bank-accounts/{bankAccountId}", {
+          params: { path: { bankAccountId: id } },
+        }),
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.bankAccounts }),
   });
 }
