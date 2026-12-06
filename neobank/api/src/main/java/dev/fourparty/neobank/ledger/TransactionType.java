@@ -15,5 +15,9 @@ public enum TransactionType {
     /** Undoes another transaction ({@code reverses_id}), for example a withdrawal the bank refused. */
     REVERSAL,
     /** An approved charge on the customer's funding card: the card provider owes us, the customer gets it. */
-    CARD_TOP_UP
+    CARD_TOP_UP,
+    /** An approved card payment: the amount is held (customer → card holds) until clearing (ADR 0019). */
+    CARD_PAYMENT,
+    /** A card payment's hold released, after a reversal ({@code reverses_id} is the hold). */
+    CARD_PAYMENT_REVERSAL
 }

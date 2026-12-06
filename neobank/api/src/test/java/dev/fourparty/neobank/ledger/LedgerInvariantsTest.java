@@ -6,6 +6,7 @@ import dev.fourparty.neobank.ApiClient;
 import dev.fourparty.neobank.IntegrationTest;
 import dev.fourparty.neobank.TestUsers;
 import dev.fourparty.neobank.web.PublicId;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
@@ -68,11 +69,16 @@ class LedgerInvariantsTest {
     @Test
     void moneyIsNeverCreatedTheFundingAccountMirrorsAllCustomerMoney() {
         // Every transaction sums to zero, so all entries together sum to zero: what customers hold is
-        // exactly what the funding account is short.
+        // exactly what the bank's internal accounts together are short (funding, in transit, card
+        // holds, ...). Money held for a card payment left the customer but not the bank.
         Long customerMoney = jdbc.queryForObject(
                 "SELECT coalesce(sum(balance_minor), 0) FROM accounts WHERE kind = 'CUSTOMER'", Long.class);
+        List<String> internal = jdbc.queryForList(
+                "SELECT internal_code FROM accounts WHERE kind = 'INTERNAL' AND currency = 'EUR'", String.class);
+        long internalTotal =
+                internal.stream().mapToLong(invariants::internalBalance).sum();
 
-        assertThat(invariants.internalBalance("FUNDING_EUR")).isEqualTo(-customerMoney);
+        assertThat(internalTotal).isEqualTo(-customerMoney);
     }
 
     @Test

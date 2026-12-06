@@ -20,6 +20,10 @@ import tools.jackson.databind.json.JsonMapper;
 public final class ApiClient {
 
     private static final OpenApiContract CONTRACT = OpenApiContract.neobank();
+    /** The card network's issuer interface, which the neobank serves under /network (ADR 0020). */
+    public static final OpenApiContract NETWORK =
+            OpenApiContract.load(java.nio.file.Path.of("../../contracts/network/v1/issuer.yaml"));
+
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final HttpClient http =
@@ -57,6 +61,7 @@ public final class ApiClient {
         private final List<String> headers = new ArrayList<>();
         private String body;
         private boolean checkContract = true;
+        private OpenApiContract contract = CONTRACT;
 
         private Call(String method, String path) {
             this.method = method;
@@ -82,6 +87,12 @@ public final class ApiClient {
             return header("Content-Type", "application/json");
         }
 
+        /** Checks the response against another spec (for example {@link #NETWORK}). */
+        public Call against(OpenApiContract spec) {
+            this.contract = spec;
+            return this;
+        }
+
         /** For requests deliberately outside the contract: unknown paths, wrong methods, actuator. */
         public Call withoutContractCheck() {
             this.checkContract = false;
@@ -102,7 +113,7 @@ public final class ApiClient {
             try {
                 HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
                 if (checkContract) {
-                    CONTRACT.assertMatches(response);
+                    contract.assertMatches(response);
                 }
                 return response;
             } catch (IOException e) {

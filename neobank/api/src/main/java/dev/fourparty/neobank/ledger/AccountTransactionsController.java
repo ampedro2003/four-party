@@ -76,7 +76,15 @@ public class AccountTransactionsController {
             Counterparty counterparty,
             String note,
             OperationRef operation,
+            CardPayment cardPayment,
             String createdAt) {
+
+        /**
+         * On a CARD_PAYMENT or its CARD_PAYMENT_REVERSAL: the card, the merchant's category group and
+         * whether the money is still held (PENDING) or was given back (RELEASED).
+         */
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public record CardPayment(String cardId, String last4, String merchantCategory, String status) {}
 
         public record Counterparty(String userId, String name) {}
 
@@ -105,7 +113,20 @@ public class AccountTransactionsController {
                             ? null
                             : new OperationRef(
                                     PublicId.encode(PublicId.OPERATION, entry.operationId()), entry.operationStatus()),
+                    cardPayment(entry),
                     ApiTime.format(entry.createdAt()));
+        }
+
+        private static CardPayment cardPayment(LedgerRepository.HistoryEntry entry) {
+            if (entry.cardId() == null) {
+                return null;
+            }
+            var group = dev.fourparty.neobank.card.MerchantCategory.ofMcc(Integer.parseInt(entry.cardMcc()));
+            return new CardPayment(
+                    PublicId.encode(PublicId.ISSUED_CARD, entry.cardId()),
+                    entry.cardLast4(),
+                    group == null ? null : group.name(),
+                    entry.cardPaymentStatus().equals("APPROVED") ? "PENDING" : "RELEASED");
         }
     }
 

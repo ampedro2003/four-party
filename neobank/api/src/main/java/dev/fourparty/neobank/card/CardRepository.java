@@ -120,6 +120,17 @@ public class CardRepository {
                 .findFirst();
     }
 
+    /** By lookup hash, locked for the caller's transaction (N4: the authorizer). */
+    Optional<Card> lockByHash(String panHash) {
+        return jdbc
+                .query(
+                        "SELECT " + COLUMNS + " FROM cards WHERE pan_hash = ? FOR NO KEY UPDATE",
+                        CardRepository::card,
+                        panHash)
+                .stream()
+                .findFirst();
+    }
+
     Optional<byte[]> panCiphertext(UUID userId, UUID id) {
         return jdbc
                 .query(

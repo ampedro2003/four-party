@@ -1,0 +1,110 @@
+package dev.fourparty.neobank.authorization;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import java.time.Instant;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * The issuer interface of the card network's spec ({@code contracts/network/v1/issuer.yaml}, ADR 0020),
+ * mounted under {@code /network}. Called only by the network ({@link NetworkKeyFilter}).
+ */
+@RestController
+public class NetworkController {
+
+    private static final String MESSAGE_ID = "^[A-Za-z0-9_-]{1,64}$";
+
+    private final AuthorizationService authorizations;
+
+    public NetworkController(AuthorizationService authorizations) {
+        this.authorizations = authorizations;
+    }
+
+    public record Amount(
+            @NotNull @Positive Long amountMinor,
+            @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency) {}
+
+    public record Merchant(
+            @NotBlank @Size(max = 40) String name,
+            @NotNull @Pattern(regexp = "^[0-9]{4}$") String mcc,
+            @NotBlank @Size(max = 40) String city,
+            @NotNull @Pattern(regexp = "^[A-Z]{2}$") String country) {}
+
+    public record AuthorizationRequest(
+            @NotNull @Pattern(regexp = MESSAGE_ID) String messageId,
+            @NotNull @Pattern(regexp = "^[0-9]{6}$") String stan,
+            @NotNull @Pattern(regexp = "^[0-9A-Z]{12}$") String rrn,
+            @NotBlank @Size(max = 32) String acquirerId,
+            @NotNull @Pattern(regexp = "^[0-9]{12,19}$") String pan,
+            @NotNull @Min(1) @Max(12) Integer expMonth,
+            @NotNull @Min(2000) @Max(2099) Integer expYear,
+            @Pattern(regexp = "^[0-9]{3,4}$") String cvv,
+            @NotNull @Valid Amount amount,
+
+            @NotNull @Pattern(regexp = "^(CHIP|CONTACTLESS|ECOMMERCE)$")
+            String entryMode,
+
+            @NotNull @Valid Merchant merchant,
+            @NotNull Instant transmittedAt) {
+
+        @Override
+        public String toString() {
+            return "AuthorizationRequest[" + messageId + ", card <hidden>]";
+        }
+
+        AuthorizationMessage toMessage() {
+            return new AuthorizationMessage(
+                    messageId,
+                    stan,
+                    rrn,
+                    acquirerId,
+                    pan,
+                    expMonth,
+                    expYear,
+                    cvv,
+                    amount.amountMinor(),
+                    amount.currency(),
+                    entryMode,
+                    merchant.name(),
+                    merchant.mcc(),
+                    merchant.city(),
+                    merchant.country(),
+                    transmittedAt);
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record AuthorizationResponse(String messageId, String responseCode, String authorizationCode) {}
+
+    public record ReversalRequest(
+            @NotNull @Pattern(regexp = MESSAGE_ID) String messageId,
+            @NotNull @Pattern(regexp = MESSAGE_ID) String originalMessageId,
+
+            @NotBlank @Size(max = 32) String reason,
+
+            @NotNull Instant transmittedAt) {}
+
+    public record ReversalResponse(String messageId, String responseCode) {}
+
+    @PostMapping("/network/v1/authorizations")
+    public AuthorizationResponse authorize(@Valid @RequestBody AuthorizationRequest request) {
+        AuthorizationService.Answer answer = authorizations.authorize(request.toMessage());
+        return new AuthorizationResponse(answer.messageId(), answer.responseCode(), answer.authorizationCode());
+    }
+
+    @PostMapping("/network/v1/reversals")
+    public ReversalResponse reverse(@Valid @RequestBody ReversalRequest request) {
+        AuthorizationService.Answer answer =
+                authorizations.reverse(request.messageId(), request.originalMessageId(), request.reason());
+        return new ReversalResponse(answer.messageId(), answer.responseCode());
+    }
+}

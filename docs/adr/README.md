@@ -30,3 +30,6 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0016](0016-card-numbers-are-never-stored.md) | Never store funding card numbers; keep only a provider token and display data | Accepted |
 | [0017](0017-withdraw-the-mock-top-up-outside-the-sandbox.md) | Withdraw the mock top-up outside the sandbox within v1 | Accepted |
 | [0018](0018-issued-card-numbers-encrypted-cvv-derived.md) | Issued card numbers are encrypted at rest; the security code is derived, never stored | Accepted |
+| [0019](0019-card-holds-are-ledger-postings.md) | A card authorization hold is a ledger posting to an internal holds account | Accepted |
+| [0020](0020-network-messages-iso-8583-semantics-over-json.md) | Network messages carry ISO 8583 meaning over JSON and HTTP | Accepted |
+| [0021](0021-network-to-member-authentication.md) | Members and the network authenticate each other with per-member bearer keys | Accepted |
