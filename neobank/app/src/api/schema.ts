@@ -146,6 +146,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/funding-cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My linked cards.
+         * @description The caller's linked cards, oldest first, in one page (there are at most 5). Removed ones are left out.
+         *
+         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
+         */
+        get: operations["listFundingCards"];
+        put?: never;
+        /**
+         * Link a debit card at another bank.
+         * @description Links a Visa or Mastercard debit card to top up from. The number (spaces allowed) must have 13 to 19 digits and a valid Luhn check digit, the security code 3 or 4 digits, and the card must not have expired. The number and security code go straight to the card provider and are never stored, logged or returned: only the last four digits, brand and expiry are kept. At most 5 cards; the same card only once.
+         *
+         *     Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `409 CARD_ALREADY_LINKED`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 CARD_INVALID` (the number or code isn't valid, or the card's bank refused it), `422 CARD_EXPIRED`, `422 CARD_NOT_SUPPORTED`, `422 TOO_MANY_FUNDING_CARDS`, `422 IDEMPOTENCY_KEY_REUSED`.
+         */
+        post: operations["linkFundingCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/funding-cards/{fundingCardId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a linked card.
+         * @description Stops using a card. Top-ups already being charged carry on. Removing one that is already removed succeeds again, so retrying is safe without an Idempotency-Key.
+         *
+         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`.
+         */
+        delete: operations["removeFundingCard"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/accounts/{accountId}/card-top-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add money from one of my linked cards.
+         * @description Starts charging a linked card. Returns `202` with the operation, status `PENDING`; it becomes `SUBMITTED`, then `COMPLETED`, when the money is added to the balance, or `FAILED` (for example CARD_DECLINED or CARD_INSUFFICIENT_FUNDS), when nothing was charged and nothing is added. No money moves before the charge is approved. Between 1 and 1,000,000 minor units, in the account's currency. The user and the account must be `ACTIVE`.
+         *
+         *     If the response is lost or times out, retry with the same `Idempotency-Key`: the card is charged at most once.
+         *
+         *     Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (the account or the card isn't the caller's, or the card was removed), `409 USER_NOT_ACTIVE`, `409 ACCOUNT_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 AMOUNT_OUT_OF_RANGE`, `422 CURRENCY_MISMATCH`, `422 IDEMPOTENCY_KEY_REUSED`.
+         */
+        post: operations["topUpFromCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/accounts/{accountId}/withdrawals": {
         parameters: {
             query?: never;
@@ -310,10 +384,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Top up an account (mocked).
-         * @description Adds money to one of the caller's accounts, as if it arrived from an external card or bank (mocked: nothing is charged). Between 1 and 1,000,000 minor units per top-up (0.01 to 10,000.00 EUR), in the account's currency. The user and the account must be `ACTIVE`.
+         * Top up an account (sandbox).
+         * @description Sandbox only (404 when the sandbox is disabled; ADR 0017): adds money to one of the caller's accounts out of nowhere, for demos and tests. Real money comes in with a card top-up or a bank transfer. Between 1 and 1,000,000 minor units per top-up (0.01 to 10,000.00 EUR), in the account's currency. The user and the account must be `ACTIVE`.
          *
-         *     Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`, `409 USER_NOT_ACTIVE`, `409 ACCOUNT_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 AMOUNT_OUT_OF_RANGE`, `422 CURRENCY_MISMATCH`, `422 IDEMPOTENCY_KEY_REUSED`.
+         *     Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (also when the sandbox is disabled), `409 USER_NOT_ACTIVE`, `409 ACCOUNT_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 AMOUNT_OUT_OF_RANGE`, `422 CURRENCY_MISMATCH`, `422 IDEMPOTENCY_KEY_REUSED`.
          */
         post: operations["topUp"];
         delete?: never;
@@ -420,10 +494,10 @@ export interface components {
         Transaction: {
             id: components["schemas"]["Id"];
             /**
-             * @description What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account; REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank. Clients must tolerate new values.
+             * @description What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account; REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank; CARD_TOP_UP, an approved charge on a linked card. Clients must tolerate new values.
              * @enum {string}
              */
-            type: "TOP_UP" | "TRANSFER" | "WITHDRAWAL" | "REVERSAL" | "WITHDRAWAL_RETURN" | "INCOMING_TRANSFER";
+            type: "TOP_UP" | "TRANSFER" | "WITHDRAWAL" | "REVERSAL" | "WITHDRAWAL_RETURN" | "INCOMING_TRANSFER" | "CARD_TOP_UP";
             /** @description Human-readable, for this account's point of view: for example "Top-up", "To Ana S." or "From João M.". */
             description: string;
             amount: components["schemas"]["Money"];
@@ -435,7 +509,7 @@ export interface components {
             operation?: components["schemas"]["OperationRef"];
             createdAt: components["schemas"]["Timestamp"];
         };
-        /** @description On a WITHDRAWAL or INCOMING_TRANSFER: the operation behind it, with its current status, so a list can show "Processing" or "Returned" without fetching each operation. */
+        /** @description On a WITHDRAWAL, INCOMING_TRANSFER or CARD_TOP_UP: the operation behind it, with its current status, so a list can show "Processing" or "Returned" without fetching each operation. */
         OperationRef: {
             id: components["schemas"]["Id"];
             status: components["schemas"]["OperationStatus"];
@@ -448,16 +522,18 @@ export interface components {
         Operation: {
             id: components["schemas"]["Id"];
             /**
-             * @description WITHDRAWAL or INCOMING_TRANSFER. Clients must tolerate new values.
+             * @description WITHDRAWAL, INCOMING_TRANSFER or CARD_TOP_UP. Clients must tolerate new values.
              * @enum {string}
              */
-            kind: "WITHDRAWAL" | "INCOMING_TRANSFER";
+            kind: "WITHDRAWAL" | "INCOMING_TRANSFER" | "CARD_TOP_UP";
             status: components["schemas"]["OperationStatus"];
             accountId: components["schemas"]["Id"];
             /** @description On a withdrawal, where it goes. */
             bankAccountId?: components["schemas"]["Id"];
+            /** @description On a card top-up, the card charged. */
+            fundingCardId?: components["schemas"]["Id"];
             amount: components["schemas"]["Money"];
-            /** @description Why it FAILED or was RETURNED, for example ACCOUNT_INVALID, ACCOUNT_CLOSED or RAIL_UNAVAILABLE. Clients must tolerate new values. */
+            /** @description Why it FAILED or was RETURNED, for example ACCOUNT_INVALID, ACCOUNT_CLOSED, CARD_DECLINED, CARD_INSUFFICIENT_FUNDS or RAIL_UNAVAILABLE. Clients must tolerate new values. */
             failureCode?: string;
             createdAt: components["schemas"]["Timestamp"];
             updatedAt: components["schemas"]["Timestamp"];
@@ -473,6 +549,41 @@ export interface components {
              */
             status: "ACTIVE" | "REMOVED";
             createdAt: components["schemas"]["Timestamp"];
+        };
+        FundingCard: {
+            id: components["schemas"]["Id"];
+            /**
+             * @description VISA or MASTERCARD. Clients must tolerate new values.
+             * @enum {string}
+             */
+            brand: "VISA" | "MASTERCARD";
+            last4: string;
+            expMonth: number;
+            /** @example 2029 */
+            expYear: number;
+            /**
+             * @description ACTIVE or REMOVED. Clients must tolerate new values.
+             * @enum {string}
+             */
+            status: "ACTIVE" | "REMOVED";
+            createdAt: components["schemas"]["Timestamp"];
+        };
+        LinkFundingCardRequest: {
+            /**
+             * @description The card number; spaces allowed. Never stored or returned.
+             * @example 4242 4242 4242 4242
+             */
+            number: string;
+            expMonth: number;
+            /** @description Four digits. */
+            expYear: number;
+            /** @description The 3- or 4-digit security code. Never stored. */
+            cvv: string;
+        };
+        CardTopUpRequest: {
+            /** @description One of the caller's linked cards (`card_…`). */
+            fundingCardId: string;
+            amount: components["schemas"]["Money"];
         };
         LinkBankAccountRequest: {
             /** @description Spaces allowed; they are removed. */
@@ -804,6 +915,126 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+        };
+    };
+    listFundingCards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The linked cards. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["FundingCard"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    linkFundingCard: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkFundingCardRequest"];
+            };
+        };
+        responses: {
+            /** @description The linked card. */
+            201: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundingCard"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    removeFundingCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example card_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                fundingCardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    topUpFromCard: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @example acc_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardTopUpRequest"];
+            };
+        };
+        responses: {
+            /** @description The top-up, accepted; the card is being charged. */
+            202: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
         };
     };
     withdraw: {

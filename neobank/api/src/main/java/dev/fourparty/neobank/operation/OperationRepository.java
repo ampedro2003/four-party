@@ -34,6 +34,7 @@ public class OperationRepository {
             long amountMinor,
             String currency,
             UUID bankAccountId,
+            UUID fundingCardId,
             String railReference,
             String failureCode,
             UUID transactionId,
@@ -69,6 +70,42 @@ public class OperationRepository {
                 Timestamp.from(now),
                 Timestamp.from(now),
                 Timestamp.from(now));
+    }
+
+    /** A new card top-up, due for the worker at once. No posting yet: money moves only when approved. */
+    public UUID insertCardTopUp(
+            UUID userId, UUID accountId, long amountMinor, String currency, UUID fundingCardId, Instant now) {
+        return jdbc.queryForObject(
+                """
+                INSERT INTO external_operations
+                    (kind, status, user_id, account_id, amount_minor, currency, funding_card_id,
+                     next_attempt_at, created_at, updated_at)
+                VALUES ('CARD_TOP_UP', 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?)
+                RETURNING id
+                """,
+                UUID.class,
+                userId,
+                accountId,
+                amountMinor,
+                currency,
+                fundingCardId,
+                Timestamp.from(now),
+                Timestamp.from(now),
+                Timestamp.from(now));
+    }
+
+    /** The card a top-up charges: its provider token and display data (also after the card was removed). */
+    public record Card(String token, String brand, String last4) {
+        public String label() {
+            return (brand.equals("VISA") ? "Visa" : "Mastercard") + " ••" + last4;
+        }
+    }
+
+    public Card card(UUID fundingCardId) {
+        return jdbc.queryForObject(
+                "SELECT token, brand, last4 FROM funding_cards WHERE id = ?",
+                (rs, rowNum) -> new Card(rs.getString("token"), rs.getString("brand"), rs.getString("last4")),
+                fundingCardId);
     }
 
     /**
@@ -145,16 +182,31 @@ public class OperationRepository {
             String failureCode,
             Instant nextAttemptAt,
             Instant now) {
+        return transition(id, from, to, railReference, failureCode, null, nextAttemptAt, now);
+    }
+
+    /** As above, also recording the posting that moved the money ({@code transactionId}, when not null). */
+    public int transition(
+            UUID id,
+            String from,
+            String to,
+            String railReference,
+            String failureCode,
+            UUID transactionId,
+            Instant nextAttemptAt,
+            Instant now) {
         return jdbc.update(
                 """
                 UPDATE external_operations
                 SET status = ?, rail_reference = coalesce(?, rail_reference), failure_code = ?,
+                    transaction_id = coalesce(?, transaction_id),
                     next_attempt_at = ?, locked_until = NULL, updated_at = ?
                 WHERE id = ? AND status = ?
                 """,
                 to,
                 railReference,
                 failureCode,
+                transactionId,
                 nextAttemptAt == null ? null : Timestamp.from(nextAttemptAt),
                 Timestamp.from(now),
                 id,
@@ -217,6 +269,7 @@ public class OperationRepository {
                 rs.getLong("amount_minor"),
                 rs.getString("currency"),
                 rs.getObject("bank_account_id", UUID.class),
+                rs.getObject("funding_card_id", UUID.class),
                 rs.getString("rail_reference"),
                 rs.getString("failure_code"),
                 rs.getObject("transaction_id", UUID.class),

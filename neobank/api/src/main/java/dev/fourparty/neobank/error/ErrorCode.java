@@ -22,6 +22,7 @@ public enum ErrorCode {
     USER_NOT_ACTIVE(HttpStatus.CONFLICT, "User status does not allow this"),
     ACCOUNT_NOT_ACTIVE(HttpStatus.CONFLICT, "Account status does not allow this"),
     BANK_ACCOUNT_ALREADY_LINKED(HttpStatus.CONFLICT, "Bank account already linked"),
+    CARD_ALREADY_LINKED(HttpStatus.CONFLICT, "Card already linked"),
     OPERATIONS_IN_PROGRESS(HttpStatus.CONFLICT, "Money is still on its way"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
     BALANCE_NOT_ZERO(HttpStatus.UNPROCESSABLE_CONTENT, "Balance is not zero"),
@@ -31,6 +32,10 @@ public enum ErrorCode {
     IBAN_INVALID(HttpStatus.UNPROCESSABLE_CONTENT, "Invalid IBAN"),
     IBAN_IS_CAIS(HttpStatus.UNPROCESSABLE_CONTENT, "IBAN belongs to Cais"),
     TOO_MANY_BANK_ACCOUNTS(HttpStatus.UNPROCESSABLE_CONTENT, "Too many bank accounts"),
+    TOO_MANY_FUNDING_CARDS(HttpStatus.UNPROCESSABLE_CONTENT, "Too many cards"),
+    CARD_INVALID(HttpStatus.UNPROCESSABLE_CONTENT, "Card not valid"),
+    CARD_EXPIRED(HttpStatus.UNPROCESSABLE_CONTENT, "Card expired"),
+    CARD_NOT_SUPPORTED(HttpStatus.UNPROCESSABLE_CONTENT, "Card not supported"),
     CANNOT_TRANSFER_TO_SELF(HttpStatus.UNPROCESSABLE_CONTENT, "Cannot transfer to yourself"),
     IDEMPOTENCY_KEY_REUSED(HttpStatus.UNPROCESSABLE_CONTENT, "Idempotency-Key reused for a different request"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");

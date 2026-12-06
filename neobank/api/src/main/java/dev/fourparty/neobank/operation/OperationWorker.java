@@ -8,6 +8,7 @@ import dev.fourparty.neobank.ledger.LedgerService;
 import dev.fourparty.neobank.ledger.Posting;
 import dev.fourparty.neobank.ledger.TransactionType;
 import dev.fourparty.neobank.operation.OperationRepository.Operation;
+import dev.fourparty.neobank.rail.CardProvider;
 import dev.fourparty.neobank.rail.ExternalBank;
 import dev.fourparty.neobank.rail.ExternalBank.OutgoingTransfer;
 import java.time.Clock;
@@ -44,6 +45,15 @@ import org.springframework.transaction.support.TransactionTemplate;
  * COMPLETED --bank returns-->   RETURNED    WITHDRAWAL_RETURN: external bank -x, customer +x
  * </pre>
  *
+ * Card top-up states and their postings (no money moves before approval):
+ *
+ * <pre>
+ * PENDING   --provider accepts--> SUBMITTED  (no posting)
+ * PENDING   --declined-->         FAILED     (no posting)
+ * SUBMITTED --approved-->         COMPLETED  CARD_TOP_UP: card provider -x, customer +x
+ * SUBMITTED --declined-->         FAILED     (no posting)
+ * </pre>
+ *
  * Money back to the customer is a forced credit (ADR 0010): the bank owes it whatever the account's state,
  * so a FROZEN account still gets it. A CLOSED one can't, which is why an account can't be closed while
  * an operation is still being worked on.
@@ -55,8 +65,11 @@ public class OperationWorker {
 
     static final String EXTERNAL_BANK = "EXTERNAL_BANK_";
 
+    static final String CARD_PROVIDER = "CARD_PROVIDER_";
+
     private final OperationRepository operations;
     private final ExternalBank bank;
+    private final CardProvider cards;
     private final LedgerService ledgerService;
     private final LedgerRepository ledger;
     private final AccountService accounts;
@@ -67,6 +80,7 @@ public class OperationWorker {
     public OperationWorker(
             OperationRepository operations,
             ExternalBank bank,
+            CardProvider cards,
             LedgerService ledgerService,
             LedgerRepository ledger,
             AccountService accounts,
@@ -75,6 +89,7 @@ public class OperationWorker {
             Clock clock) {
         this.operations = operations;
         this.bank = bank;
+        this.cards = cards;
         this.ledgerService = ledgerService;
         this.ledger = ledger;
         this.accounts = accounts;
@@ -102,11 +117,15 @@ public class OperationWorker {
     }
 
     private void advance(Operation op) {
+        String key = op.id().toString();
+        if ("CARD_TOP_UP".equals(op.kind())) {
+            advanceTopUp(op, key);
+            return;
+        }
         if (!"WITHDRAWAL".equals(op.kind())) {
             operations.reschedule(op, null); // nothing to do for other kinds
             return;
         }
-        String key = op.id().toString();
         switch (op.status()) {
             case "PENDING" -> submit(op, key);
             case "SUBMITTED" ->
@@ -225,6 +244,86 @@ public class OperationWorker {
                     List.of(
                             Posting.forcedDebit(internal(EXTERNAL_BANK, op), op.amountMinor(), op.currency()),
                             Posting.forcedCredit(op.accountId(), op.amountMinor(), op.currency())));
+        });
+    }
+
+    // --- Card top-ups
+
+    private void advanceTopUp(Operation op, String key) {
+        switch (op.status()) {
+            case "PENDING" -> charge(op, key);
+            case "SUBMITTED" -> {
+                CardProvider.Charge charge = cards.charge(key)
+                        .orElseThrow(() -> new IllegalStateException(
+                                "The card provider has no record of a charge it accepted: " + key));
+                switch (charge.state()) {
+                    case PENDING -> operations.reschedule(op, nextPoll(op));
+                    case DECLINED -> declineTopUp(op, "SUBMITTED", charge.failureCode());
+                    case APPROVED -> approveTopUp(op);
+                }
+            }
+            default -> operations.reschedule(op, null);
+        }
+    }
+
+    /** PENDING: charge the card (again; the provider answers a known key with the first result). */
+    private void charge(Operation op, String key) {
+        boolean tooOld = clock.instant().isAfter(op.createdAt().plus(properties.giveUpAfter()));
+        if (tooOld && cards.cancel(key)) {
+            // The card is never charged under this key. Keep the real reason if the provider had declined it.
+            String reason = cards.charge(key)
+                    .map(CardProvider.Charge::failureCode)
+                    .filter(code -> code != null && !code.equals("CANCELLED"))
+                    .orElse("RAIL_UNAVAILABLE");
+            declineTopUp(op, "PENDING", reason);
+            return;
+        }
+        CardProvider.ChargeResult result =
+                cards.charge(key, operations.card(op.fundingCardId()).token(), op.amountMinor(), op.currency());
+        switch (result) {
+            case CardProvider.ChargeResult.Accepted accepted -> {
+                if (operations.transition(
+                                op.id(),
+                                "PENDING",
+                                "SUBMITTED",
+                                accepted.reference(),
+                                null,
+                                nextPoll(op),
+                                clock.instant())
+                        == 0) {
+                    log.error("Operation {}: charge accepted but the operation had already moved on", op.id());
+                }
+            }
+            case CardProvider.ChargeResult.Declined declined -> declineTopUp(op, "PENDING", declined.failureCode());
+        }
+    }
+
+    /** Nothing was charged, so nothing moves: only the status. */
+    private void declineTopUp(Operation op, String from, String failureCode) {
+        if (operations.transition(op.id(), from, "FAILED", null, failureCode, null, clock.instant()) == 0) {
+            log.warn("Operation {}: declined, but another worker had already moved it", op.id());
+        }
+    }
+
+    /**
+     * Approved: post the money and complete, in one transaction. The posting comes first because the
+     * operation must name it (a CHECK: a completed top-up has its posting); if the guarded transition then
+     * changes nothing, another worker already did it and this posting is rolled back. The customer's side is
+     * a forced credit: the card was charged, so the money is theirs even if the account was frozen since.
+     */
+    private void approveTopUp(Operation op) {
+        transaction.executeWithoutResult(status -> {
+            UUID transactionId = ledgerService.post(
+                    TransactionType.CARD_TOP_UP,
+                    "From " + operations.card(op.fundingCardId()).label(),
+                    List.of(
+                            Posting.forcedDebit(internal(CARD_PROVIDER, op), op.amountMinor(), op.currency()),
+                            Posting.forcedCredit(op.accountId(), op.amountMinor(), op.currency())));
+            if (operations.transition(
+                            op.id(), "SUBMITTED", "COMPLETED", null, null, transactionId, null, clock.instant())
+                    == 0) {
+                status.setRollbackOnly();
+            }
         });
     }
 

@@ -30,11 +30,14 @@ import tools.jackson.databind.json.JsonMapper;
 public class OperationController {
 
     private final WithdrawalService withdrawals;
+    private final CardTopUpService topUps;
     private final IdempotentExecutor idempotency;
     private final JsonMapper json;
 
-    public OperationController(WithdrawalService withdrawals, IdempotentExecutor idempotency, JsonMapper json) {
+    public OperationController(
+            WithdrawalService withdrawals, CardTopUpService topUps, IdempotentExecutor idempotency, JsonMapper json) {
         this.withdrawals = withdrawals;
+        this.topUps = topUps;
         this.idempotency = idempotency;
         this.json = json;
     }
@@ -46,6 +49,9 @@ public class OperationController {
     public record WithdrawalRequest(
             @NotNull String bankAccountId, @NotNull @Valid AmountRequest amount) {}
 
+    public record CardTopUpRequest(
+            @NotNull String fundingCardId, @NotNull @Valid AmountRequest amount) {}
+
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record OperationResponse(
             String id,
@@ -53,6 +59,7 @@ public class OperationController {
             String status,
             String accountId,
             String bankAccountId,
+            String fundingCardId,
             Money amount,
             String failureCode,
             String createdAt,
@@ -65,6 +72,7 @@ public class OperationController {
                     op.status(),
                     PublicId.encode(PublicId.ACCOUNT, op.accountId()),
                     op.bankAccountId() == null ? null : PublicId.encode(PublicId.BANK_ACCOUNT, op.bankAccountId()),
+                    op.fundingCardId() == null ? null : PublicId.encode(PublicId.FUNDING_CARD, op.fundingCardId()),
                     new Money(op.amountMinor(), op.currency()),
                     op.failureCode(),
                     ApiTime.format(op.createdAt()),
@@ -94,6 +102,33 @@ public class OperationController {
                                 userId,
                                 account,
                                 bankAccount,
+                                request.amount().amountMinor(),
+                                request.amount().currency())))
+                .toResponseEntity();
+    }
+
+    @PostMapping("/v1/accounts/{accountId}/card-top-ups")
+    public ResponseEntity<String> topUpFromCard(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String accountId,
+            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody CardTopUpRequest request) {
+        UUID userId = CurrentUser.id(jwt);
+        UUID account = PublicId.decode(PublicId.ACCOUNT, accountId)
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "No such account."));
+        UUID card = PublicId.decode(PublicId.FUNDING_CARD, request.fundingCardId())
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "No such card."));
+        String hash = RequestFingerprint.of(json, "POST", "/v1/accounts/" + accountId + "/card-top-ups", request);
+        return idempotency
+                .execute(
+                        userId,
+                        idempotencyKey,
+                        hash,
+                        HttpStatus.ACCEPTED.value(),
+                        () -> OperationResponse.from(topUps.topUp(
+                                userId,
+                                account,
+                                card,
                                 request.amount().amountMinor(),
                                 request.amount().currency())))
                 .toResponseEntity();
