@@ -39,6 +39,10 @@ public final class ApiClient {
         return new Call("GET", path);
     }
 
+    public Call delete(String path) {
+        return new Call("DELETE", path);
+    }
+
     public static JsonNode json(HttpResponse<String> response) {
         return JSON.readTree(response.body());
     }

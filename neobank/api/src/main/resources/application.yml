@@ -47,6 +47,24 @@ neobank:
     poll-interval: PT2S
     batch-size: 100
     scheduler-enabled: true
+  operations:
+    # The worker that drives withdrawals and incoming transfers (ADR 0014).
+    poll-interval: PT1S
+    batch-size: 50
+    lease: PT30S
+    max-backoff: PT1M
+    give-up-after: PT10M
+    # Real banks can return a transfer for weeks; the demo watches for two minutes.
+    return-window: PT2M
+    scheduler-enabled: true
+  fake-bank:
+    # The fake external bank (ADR 0015): how long a withdrawal takes, and how long until a magic
+    # "returned" IBAN (ending 0001) sends the money back.
+    settle-delay: PT5S
+    return-delay: PT10S
+  sandbox:
+    # Demo-only endpoints (POST /v1/sandbox/...). Set NEOBANK_SANDBOX_ENABLED=false anywhere real.
+    enabled: true
 
 management:
   endpoints:

@@ -22,4 +22,14 @@ public final class ProductBoundaryFixtures {
     public static class UsesOnlyTheNeobank {
         private final Clock clock = Clock.systemUTC();
     }
+
+    /** Breaks ADR 0015: talks to the fake bank's class instead of the ExternalBank interface. */
+    public static class UsesTheFakeBankDirectly {
+        dev.fourparty.neobank.rail.fake.FakeExternalBank bank;
+    }
+
+    /** Fine: knows only the interface. */
+    public static class UsesTheRailInterface {
+        dev.fourparty.neobank.rail.ExternalBank bank;
+    }
 }

@@ -45,6 +45,12 @@ public class AccountService {
                 .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "No such account."));
     }
 
+    /** The customer account with this IBAN, in any status. */
+    @Transactional(readOnly = true)
+    public java.util.Optional<Account> findByIban(String iban) {
+        return accounts.findCustomerAccountByIban(iban);
+    }
+
     /**
      * Closes all the user's accounts, as part of closing the user (same transaction, MANDATORY). Every
      * ACTIVE account with a zero balance is closed in one guarded update; if any account is still open
@@ -60,6 +66,14 @@ public class AccountService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void closeAllForUser(UUID userId, Instant now) {
         accounts.closeEmptyActiveAccounts(userId, now);
+        // Money still on its way (a withdrawal not yet settled, or settled but still returnable) could
+        // need to come back into the account; a closed account couldn't take it. Checked after the
+        // close's UPDATE, which waited for any withdrawal touching the account, so none is missed.
+        if (accounts.hasOperationsInProgress(userId)) {
+            throw new ApiException(
+                    ErrorCode.OPERATIONS_IN_PROGRESS,
+                    "Money is still on its way to or from an account; try again once it has arrived.");
+        }
         List<Account> stillOpen = accounts.findOpenCustomerAccounts(userId);
         if (stillOpen.isEmpty()) {
             return;

@@ -49,7 +49,9 @@ public class LedgerRepository {
             Instant createdAt,
             UUID counterpartyUserId,
             String counterpartyName,
-            String note) {}
+            String note,
+            UUID operationId,
+            String operationStatus) {}
 
     public List<AccountRef> findAccounts(Collection<UUID> ids) {
         if (ids.isEmpty()) {
@@ -90,6 +92,14 @@ public class LedgerRepository {
                 """, amountMinor, Timestamp.from(now), accountId);
     }
 
+    /** Forced credit (refunds, returns): any customer account that isn't CLOSED. Returns 0 if it is. */
+    public int forceCredit(UUID accountId, long amountMinor, Instant now) {
+        return jdbc.update("""
+                UPDATE accounts SET balance_minor = balance_minor + ?, updated_at = ?
+                WHERE id = ? AND kind = 'CUSTOMER' AND status <> 'CLOSED'
+                """, amountMinor, Timestamp.from(now), accountId);
+    }
+
     /**
      * Voluntary debit (ADR 0010): only if the balance covers it. Returns 0 if the account isn't ACTIVE
      * or holds less than {@code amountMinor}.
@@ -114,12 +124,14 @@ public class LedgerRepository {
 
     // --- Ledger rows (append-only; the database refuses UPDATE and DELETE).
 
-    public UUID insertTransaction(TransactionType type, String description, Instant now) {
+    public UUID insertTransaction(TransactionType type, String description, UUID reversesId, Instant now) {
         UUID id = jdbc.queryForObject(
-                "INSERT INTO ledger_transactions (type, description, created_at) VALUES (?, ?, ?) RETURNING id",
+                "INSERT INTO ledger_transactions (type, description, reverses_id, created_at)"
+                        + " VALUES (?, ?, ?, ?) RETURNING id",
                 UUID.class,
                 type.name(),
                 description,
+                reversesId,
                 Timestamp.from(now));
         if (id == null) {
             throw new IllegalStateException("INSERT ... RETURNING returned no id");
@@ -196,13 +208,15 @@ public class LedgerRepository {
     private static final String HISTORY_SELECT = """
             SELECT e.id AS entry_id, e.transaction_id, t.type, t.description, e.amount_minor, e.currency, e.created_at,
                    tr.note, cu.id AS counterparty_user_id,
-                   cu.first_name AS counterparty_first_name, cu.last_name AS counterparty_last_name
+                   cu.first_name AS counterparty_first_name, cu.last_name AS counterparty_last_name,
+                   op.id AS operation_id, op.status AS operation_status
             FROM ledger_entries e
             JOIN ledger_transactions t ON t.id = e.transaction_id
             LEFT JOIN transfers tr ON tr.transaction_id = e.transaction_id
             LEFT JOIN accounts ca ON ca.id = CASE WHEN e.account_id = tr.from_account_id
                                                   THEN tr.to_account_id ELSE tr.from_account_id END
             LEFT JOIN users cu ON cu.id = ca.user_id
+            LEFT JOIN external_operations op ON op.transaction_id = e.transaction_id
             """;
 
     private HistoryEntry historyEntry(ResultSet rs, int rowNum) throws SQLException {
@@ -216,7 +230,9 @@ public class LedgerRepository {
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getObject("counterparty_user_id", UUID.class),
                 counterpartyName(rs),
-                rs.getString("note"));
+                rs.getString("note"),
+                rs.getObject("operation_id", UUID.class),
+                rs.getString("operation_status"));
     }
 
     private static String counterpartyName(ResultSet rs) throws SQLException {

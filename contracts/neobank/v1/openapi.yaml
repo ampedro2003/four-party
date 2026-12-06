@@ -4,14 +4,14 @@
 openapi: 3.1.0
 info:
   title: Neobank API
-  version: 1.4.0
+  version: 1.5.0
   description: >-
     The API of the neobank (card issuer) for its customers: users, accounts and their ledger
     history.
 
 
     Public IDs are prefixed strings (conventions §2): `usr_` user, `acc_` account,
-    `txn_` ledger transaction.
+    `txn_` ledger transaction, `op_` external operation, `bac_` linked bank account.
 
 
     Authentication: `POST /v1/sessions` returns a JWT, valid for 24 hours; every other operation
@@ -48,6 +48,15 @@ tags:
     description: The caller's accounts and balances.
   - name: Transactions
     description: Money moving in and out of an account.
+  - name: Bank accounts
+    description: The caller's own accounts at other banks, to withdraw to.
+  - name: Operations
+    description: >-
+      Movements that go through an outside party and finish later (withdrawals, incoming bank
+      transfers). They have a status; follow it with GET /v1/operations/{operationId}.
+  - name: Sandbox
+    description: >-
+      Demo and test only. Disabled outside development, where these operations return 404.
 
 paths:
   /v1/users:
@@ -235,6 +244,252 @@ paths:
         '422':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
+  /v1/bank-accounts:
+    post:
+      operationId: linkBankAccount
+      tags: [Bank accounts]
+      summary: Link one of my accounts at another bank.
+      description: >-
+        Links an account at another bank, in the caller's own name, to withdraw to. The IBAN is
+        checked for format and its mod-97 check digits; whether the account really exists is only known
+        when money is sent to it. Spaces are removed and letters upper-cased. Cais IBANs are refused
+        (send a transfer instead). At most 5 linked accounts; the same IBAN only once.
+
+
+        Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`,
+        `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `409 BANK_ACCOUNT_ALREADY_LINKED`,
+        `415 UNSUPPORTED_MEDIA_TYPE`, `422 IBAN_INVALID`, `422 IBAN_IS_CAIS`,
+        `422 TOO_MANY_BANK_ACCOUNTS`, `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LinkBankAccountRequest'
+      responses:
+        '201':
+          description: The linked bank account.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankAccount'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+    get:
+      operationId: listBankAccounts
+      tags: [Bank accounts]
+      summary: My linked bank accounts.
+      description: >-
+        The caller's linked bank accounts, oldest first, in one page (there are at most 5). Removed ones
+        are left out.
+
+
+        Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
+      responses:
+        '200':
+          description: The linked bank accounts.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BankAccount'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/bank-accounts/{bankAccountId}:
+    delete:
+      operationId: removeBankAccount
+      tags: [Bank accounts]
+      summary: Remove a linked bank account.
+      description: >-
+        Stops using a linked bank account. Withdrawals already on their way to it carry on. Removing
+        one that is already removed succeeds again, so retrying is safe without an Idempotency-Key.
+
+
+        Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`.
+      parameters:
+        - name: bankAccountId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: bac_01JDQ7ZK3M8X4VYB2N6T9RCWHF
+      responses:
+        '204':
+          description: Removed.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/accounts/{accountId}/withdrawals:
+    post:
+      operationId: withdraw
+      tags: [Operations]
+      summary: Send money to one of my linked bank accounts.
+      description: >-
+        Takes the amount out of the account's balance at once and starts sending it to the linked bank
+        account. Returns `202` with the operation, status `PENDING`; it becomes `SUBMITTED`, then
+        `COMPLETED` (or `FAILED`, with the money back in the balance). A completed withdrawal can still be
+        `RETURNED` by the receiving bank, which also gives the money back. Between 1 and 1,000,000 minor
+        units, in the account's currency; the balance must cover it. The user and the account must be
+        `ACTIVE`.
+
+
+        If the response is lost or times out, retry with the same `Idempotency-Key`: the withdrawal
+        happens at most once.
+
+
+        Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`,
+        `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (the account or
+        the bank account isn't the caller's, or the bank account was removed), `409 USER_NOT_ACTIVE`,
+        `409 ACCOUNT_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 AMOUNT_OUT_OF_RANGE`,
+        `422 CURRENCY_MISMATCH`, `422 INSUFFICIENT_FUNDS`, `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WithdrawalRequest'
+      responses:
+        '202':
+          description: The withdrawal, accepted and on its way.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/operations/{operationId}:
+    get:
+      operationId: getOperation
+      tags: [Operations]
+      summary: Follow an operation.
+      description: >-
+        One of the caller's operations, with its current status.
+
+
+        Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`.
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: op_01JDQ7ZK3M8X4VYB2N6T9RCWHF
+      responses:
+        '200':
+          description: The operation.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/sandbox/incoming-transfers:
+    post:
+      operationId: simulateIncomingTransfer
+      tags: [Sandbox]
+      summary: Pretend someone at another bank sends money to an IBAN.
+      description: >-
+        Demo and test only. The external bank queues a transfer to the IBAN; the neobank receives it a
+        moment later like any incoming transfer, and it appears in the account's history as
+        `INCOMING_TRANSFER`. An IBAN that isn't an active Cais account in that currency is returned to
+        the sender (nothing appears anywhere). The same `Idempotency-Key` from the same caller queues
+        one transfer only and returns its reference again.
+
+
+        Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`,
+        `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (sandbox disabled),
+        `415 UNSUPPORTED_MEDIA_TYPE`, `422 IBAN_INVALID`, `422 AMOUNT_OUT_OF_RANGE`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IncomingTransferRequest'
+      responses:
+        '202':
+          description: Queued at the external bank.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reference]
+                additionalProperties: false
+                properties:
+                  reference:
+                    type: string
+                    description: The external bank's reference for the transfer.
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
   /v1/users/me:
     get:
       operationId: getMe
@@ -269,6 +524,8 @@ paths:
         `401 USER_CLOSED` (also returned to a retry after a successful close),
         `409 USER_NOT_ACTIVE` (the status changed while the request ran),
         `409 ACCOUNT_NOT_ACTIVE` (an account is frozen by the bank),
+        `409 OPERATIONS_IN_PROGRESS` (a withdrawal is still on its way, or completed recently enough to
+        be returned; try again later),
         `422 BALANCE_NOT_ZERO` (every account must be empty), `422 IDEMPOTENCY_KEY_REUSED`.
 
 
@@ -603,8 +860,11 @@ components:
         type:
           type: string
           description: >-
-            What happened: TOP_UP, or TRANSFER between two users. Clients must tolerate new values.
-          enum: [TOP_UP, TRANSFER]
+            What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account;
+            REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a
+            completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank.
+            Clients must tolerate new values.
+          enum: [TOP_UP, TRANSFER, WITHDRAWAL, REVERSAL, WITHDRAWAL_RETURN, INCOMING_TRANSFER]
         description:
           type: string
           description: >-
@@ -621,8 +881,126 @@ components:
           type: string
           maxLength: 140
           description: The sender's note on a transfer, shown to both sides. Absent if there is none.
+        operation:
+          $ref: '#/components/schemas/OperationRef'
         createdAt:
           $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+
+    OperationRef:
+      type: object
+      description: >-
+        On a WITHDRAWAL or INCOMING_TRANSFER: the operation behind it, with its current status, so a
+        list can show "Processing" or "Returned" without fetching each operation.
+      required: [id, status]
+      additionalProperties: false
+      properties:
+        id:
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^op_'
+        status:
+          $ref: '#/components/schemas/OperationStatus'
+
+    OperationStatus:
+      type: string
+      description: >-
+        PENDING (recorded, not yet with the other bank), SUBMITTED (with the other bank), COMPLETED,
+        FAILED (refused; any money taken is back), RETURNED (completed, then sent back; the money is
+        back). Clients must tolerate new values.
+      enum: [PENDING, SUBMITTED, COMPLETED, FAILED, RETURNED]
+
+    Operation:
+      type: object
+      required: [id, kind, status, accountId, amount, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id:
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^op_'
+        kind:
+          type: string
+          description: WITHDRAWAL or INCOMING_TRANSFER. Clients must tolerate new values.
+          enum: [WITHDRAWAL, INCOMING_TRANSFER]
+        status:
+          $ref: '#/components/schemas/OperationStatus'
+        accountId:
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^acc_'
+        bankAccountId:
+          description: On a withdrawal, where it goes.
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^bac_'
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        failureCode:
+          type: string
+          description: >-
+            Why it FAILED or was RETURNED, for example ACCOUNT_INVALID, ACCOUNT_CLOSED or
+            RAIL_UNAVAILABLE. Clients must tolerate new values.
+        createdAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+        updatedAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+
+    BankAccount:
+      type: object
+      required: [id, iban, holderName, status, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^bac_'
+        iban:
+          type: string
+          description: Without spaces, upper case.
+        holderName:
+          type: string
+        status:
+          type: string
+          description: ACTIVE or REMOVED. Clients must tolerate new values.
+          enum: [ACTIVE, REMOVED]
+        createdAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+
+    LinkBankAccountRequest:
+      type: object
+      required: [iban, holderName]
+      properties:
+        iban:
+          type: string
+          maxLength: 50
+          description: Spaces allowed; they are removed.
+        holderName:
+          type: string
+          maxLength: 100
+          description: The account holder as the bank knows them. Trimmed; 1 to 100 characters.
+
+    WithdrawalRequest:
+      type: object
+      required: [bankAccountId, amount]
+      properties:
+        bankAccountId:
+          type: string
+          description: One of the caller's linked bank accounts (`bac_…`).
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+
+    IncomingTransferRequest:
+      type: object
+      required: [iban, senderName, amount]
+      properties:
+        iban:
+          type: string
+          maxLength: 50
+        senderName:
+          type: string
+          maxLength: 100
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
 
     Counterparty:
       type: object

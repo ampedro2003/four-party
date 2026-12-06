@@ -79,6 +79,56 @@ public class LedgerInvariants {
                 """, UUID.class);
     }
 
+    /**
+     * 6. Withdrawals whose refund doesn't match their status: a FAILED one must have exactly one REVERSAL
+     * of its debit, and any other status none.
+     */
+    public List<UUID> withdrawalRefundsNotMatchingStatus() {
+        return jdbc.queryForList("""
+                SELECT op.id
+                FROM external_operations op
+                WHERE op.kind = 'WITHDRAWAL'
+                  AND (SELECT count(*) FROM ledger_transactions r
+                       WHERE r.reverses_id = op.transaction_id AND r.type = 'REVERSAL')
+                      <> CASE WHEN op.status = 'FAILED' THEN 1 ELSE 0 END
+                """, UUID.class);
+    }
+
+    /**
+     * 7. Money "in transit" must be exactly the withdrawals still on their way (PENDING or SUBMITTED), per
+     * currency: each request moved +x in, and settling or refunding moved it out again. Returns how far
+     * off it is (0 when it holds).
+     */
+    public long inTransitDifference(String currency) {
+        Long open = jdbc.queryForObject("""
+                SELECT coalesce(sum(amount_minor), 0) FROM external_operations
+                WHERE kind = 'WITHDRAWAL' AND status IN ('PENDING', 'SUBMITTED') AND currency = ?
+                """, Long.class, currency);
+        return internalBalance("BANK_OUT_IN_TRANSIT_" + currency) - (open == null ? 0 : open);
+    }
+
+    /**
+     * 8. Our money at the external bank must match what the operations say happened there: +x for every
+     * withdrawal that settled and stayed (COMPLETED; a RETURNED one came back, net zero), −x for every
+     * incoming transfer. Returns how far off it is (0 when it holds).
+     */
+    public long externalBankDifference(String currency) {
+        Long expected = jdbc.queryForObject("""
+                SELECT coalesce(sum(CASE WHEN kind = 'WITHDRAWAL' THEN amount_minor ELSE -amount_minor END), 0)
+                FROM external_operations
+                WHERE status = 'COMPLETED' AND currency = ?
+                """, Long.class, currency);
+        return internalBalance("EXTERNAL_BANK_" + currency) - (expected == null ? 0 : expected);
+    }
+
+    /** 9. Operations with the external bank for longer than {@code olderThan}: reported for a human (ADR 0014). */
+    public List<UUID> stuckSubmittedOperations(java.time.Duration olderThan) {
+        return jdbc.queryForList(
+                "SELECT id FROM external_operations WHERE status = 'SUBMITTED' AND updated_at < now() - ?::interval",
+                UUID.class,
+                olderThan.toSeconds() + " seconds");
+    }
+
     /** An internal account's balance: never cached, always the sum of its entries (ADR 0009). */
     public long internalBalance(String internalCode) {
         Long balance = jdbc.queryForObject("""

@@ -47,6 +47,12 @@ public class LedgerService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public UUID post(TransactionType type, String description, List<Posting> postings) {
+        return post(type, description, null, postings);
+    }
+
+    /** As above, for a transaction that corrects another one ({@code reverses_id}, ADR 0009). */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public UUID post(TransactionType type, String description, UUID reversesId, List<Posting> postings) {
         requireBalanced(postings);
         Map<UUID, LedgerRepository.AccountRef> accounts = loadAndCheckAccounts(postings);
         Instant now = clock.instant();
@@ -56,7 +62,7 @@ public class LedgerService {
                 .sorted(Comparator.comparing(Posting::accountId))
                 .forEach(posting -> applyToBalance(posting, now));
 
-        UUID transactionId = ledger.insertTransaction(type, description, now);
+        UUID transactionId = ledger.insertTransaction(type, description, reversesId, now);
         for (Posting posting : postings) {
             ledger.insertEntry(transactionId, posting, now);
         }
@@ -107,6 +113,7 @@ public class LedgerService {
         long amount = Math.abs(posting.amountMinor());
         int updated = switch (posting.rule()) {
             case CREDIT -> ledger.credit(posting.accountId(), amount, now);
+            case FORCED_CREDIT -> ledger.forceCredit(posting.accountId(), amount, now);
             case VOLUNTARY_DEBIT -> ledger.debitIfSufficient(posting.accountId(), amount, now);
             case FORCED_DEBIT -> ledger.forceDebit(posting.accountId(), amount, now);
         };

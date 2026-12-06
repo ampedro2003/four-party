@@ -96,6 +96,124 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/bank-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My linked bank accounts.
+         * @description The caller's linked bank accounts, oldest first, in one page (there are at most 5). Removed ones are left out.
+         *
+         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
+         */
+        get: operations["listBankAccounts"];
+        put?: never;
+        /**
+         * Link one of my accounts at another bank.
+         * @description Links an account at another bank, in the caller's own name, to withdraw to. The IBAN is checked for format and its mod-97 check digits; whether the account really exists is only known when money is sent to it. Spaces are removed and letters upper-cased. Cais IBANs are refused (send a transfer instead). At most 5 linked accounts; the same IBAN only once.
+         *
+         *     Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `409 BANK_ACCOUNT_ALREADY_LINKED`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 IBAN_INVALID`, `422 IBAN_IS_CAIS`, `422 TOO_MANY_BANK_ACCOUNTS`, `422 IDEMPOTENCY_KEY_REUSED`.
+         */
+        post: operations["linkBankAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bank-accounts/{bankAccountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a linked bank account.
+         * @description Stops using a linked bank account. Withdrawals already on their way to it carry on. Removing one that is already removed succeeds again, so retrying is safe without an Idempotency-Key.
+         *
+         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`.
+         */
+        delete: operations["removeBankAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/accounts/{accountId}/withdrawals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send money to one of my linked bank accounts.
+         * @description Takes the amount out of the account's balance at once and starts sending it to the linked bank account. Returns `202` with the operation, status `PENDING`; it becomes `SUBMITTED`, then `COMPLETED` (or `FAILED`, with the money back in the balance). A completed withdrawal can still be `RETURNED` by the receiving bank, which also gives the money back. Between 1 and 1,000,000 minor units, in the account's currency; the balance must cover it. The user and the account must be `ACTIVE`.
+         *
+         *     If the response is lost or times out, retry with the same `Idempotency-Key`: the withdrawal happens at most once.
+         *
+         *     Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (the account or the bank account isn't the caller's, or the bank account was removed), `409 USER_NOT_ACTIVE`, `409 ACCOUNT_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 AMOUNT_OUT_OF_RANGE`, `422 CURRENCY_MISMATCH`, `422 INSUFFICIENT_FUNDS`, `422 IDEMPOTENCY_KEY_REUSED`.
+         */
+        post: operations["withdraw"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/operations/{operationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Follow an operation.
+         * @description One of the caller's operations, with its current status.
+         *
+         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`.
+         */
+        get: operations["getOperation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandbox/incoming-transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pretend someone at another bank sends money to an IBAN.
+         * @description Demo and test only. The external bank queues a transfer to the IBAN; the neobank receives it a moment later like any incoming transfer, and it appears in the account's history as `INCOMING_TRANSFER`. An IBAN that isn't an active Cais account in that currency is returned to the sender (nothing appears anywhere). The same `Idempotency-Key` from the same caller queues one transfer only and returns its reference again.
+         *
+         *     Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (sandbox disabled), `415 UNSUPPORTED_MEDIA_TYPE`, `422 IBAN_INVALID`, `422 AMOUNT_OUT_OF_RANGE`.
+         */
+        post: operations["simulateIncomingTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users/me": {
         parameters: {
             query?: never;
@@ -129,7 +247,7 @@ export interface paths {
          * Close my user.
          * @description Closes the calling user. Allowed from `ACTIVE`, `PENDING_VERIFICATION` and `REJECTED`. `CLOSED` is final: the email stays taken and the user can no longer log in.
          *
-         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED` (key longer than 255 characters), `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED` (also returned to a retry after a successful close), `409 USER_NOT_ACTIVE` (the status changed while the request ran), `409 ACCOUNT_NOT_ACTIVE` (an account is frozen by the bank), `422 BALANCE_NOT_ZERO` (every account must be empty), `422 IDEMPOTENCY_KEY_REUSED`.
+         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED` (key longer than 255 characters), `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED` (also returned to a retry after a successful close), `409 USER_NOT_ACTIVE` (the status changed while the request ran), `409 ACCOUNT_NOT_ACTIVE` (an account is frozen by the bank), `409 OPERATIONS_IN_PROGRESS` (a withdrawal is still on its way, or completed recently enough to be returned; try again later), `422 BALANCE_NOT_ZERO` (every account must be empty), `422 IDEMPOTENCY_KEY_REUSED`.
          *
          *     Closing the user closes all their accounts in the same operation; if any account can't be closed, nothing is closed.
          */
@@ -302,10 +420,10 @@ export interface components {
         Transaction: {
             id: components["schemas"]["Id"];
             /**
-             * @description What happened: TOP_UP, or TRANSFER between two users. Clients must tolerate new values.
+             * @description What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account; REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank. Clients must tolerate new values.
              * @enum {string}
              */
-            type: "TOP_UP" | "TRANSFER";
+            type: "TOP_UP" | "TRANSFER" | "WITHDRAWAL" | "REVERSAL" | "WITHDRAWAL_RETURN" | "INCOMING_TRANSFER";
             /** @description Human-readable, for this account's point of view: for example "Top-up", "To Ana S." or "From João M.". */
             description: string;
             amount: components["schemas"]["Money"];
@@ -314,7 +432,63 @@ export interface components {
             counterparty?: components["schemas"]["Counterparty"];
             /** @description The sender's note on a transfer, shown to both sides. Absent if there is none. */
             note?: string;
+            operation?: components["schemas"]["OperationRef"];
             createdAt: components["schemas"]["Timestamp"];
+        };
+        /** @description On a WITHDRAWAL or INCOMING_TRANSFER: the operation behind it, with its current status, so a list can show "Processing" or "Returned" without fetching each operation. */
+        OperationRef: {
+            id: components["schemas"]["Id"];
+            status: components["schemas"]["OperationStatus"];
+        };
+        /**
+         * @description PENDING (recorded, not yet with the other bank), SUBMITTED (with the other bank), COMPLETED, FAILED (refused; any money taken is back), RETURNED (completed, then sent back; the money is back). Clients must tolerate new values.
+         * @enum {string}
+         */
+        OperationStatus: "PENDING" | "SUBMITTED" | "COMPLETED" | "FAILED" | "RETURNED";
+        Operation: {
+            id: components["schemas"]["Id"];
+            /**
+             * @description WITHDRAWAL or INCOMING_TRANSFER. Clients must tolerate new values.
+             * @enum {string}
+             */
+            kind: "WITHDRAWAL" | "INCOMING_TRANSFER";
+            status: components["schemas"]["OperationStatus"];
+            accountId: components["schemas"]["Id"];
+            /** @description On a withdrawal, where it goes. */
+            bankAccountId?: components["schemas"]["Id"];
+            amount: components["schemas"]["Money"];
+            /** @description Why it FAILED or was RETURNED, for example ACCOUNT_INVALID, ACCOUNT_CLOSED or RAIL_UNAVAILABLE. Clients must tolerate new values. */
+            failureCode?: string;
+            createdAt: components["schemas"]["Timestamp"];
+            updatedAt: components["schemas"]["Timestamp"];
+        };
+        BankAccount: {
+            id: components["schemas"]["Id"];
+            /** @description Without spaces, upper case. */
+            iban: string;
+            holderName: string;
+            /**
+             * @description ACTIVE or REMOVED. Clients must tolerate new values.
+             * @enum {string}
+             */
+            status: "ACTIVE" | "REMOVED";
+            createdAt: components["schemas"]["Timestamp"];
+        };
+        LinkBankAccountRequest: {
+            /** @description Spaces allowed; they are removed. */
+            iban: string;
+            /** @description The account holder as the bank knows them. Trimmed; 1 to 100 characters. */
+            holderName: string;
+        };
+        WithdrawalRequest: {
+            /** @description One of the caller's linked bank accounts (`bac_…`). */
+            bankAccountId: string;
+            amount: components["schemas"]["Money"];
+        };
+        IncomingTransferRequest: {
+            iban: string;
+            senderName: string;
+            amount: components["schemas"]["Money"];
         };
         /** @description The other user of a transfer: the recipient for the sender, the sender for the recipient. Only on TRANSFER. */
         Counterparty: {
@@ -546,6 +720,188 @@ export interface operations {
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    listBankAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The linked bank accounts. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["BankAccount"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    linkBankAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkBankAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description The linked bank account. */
+            201: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BankAccount"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    removeBankAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example bac_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                bankAccountId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    withdraw: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @example acc_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WithdrawalRequest"];
+            };
+        };
+        responses: {
+            /** @description The withdrawal, accepted and on its way. */
+            202: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    getOperation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example op_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                operationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The operation. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    simulateIncomingTransfer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IncomingTransferRequest"];
+            };
+        };
+        responses: {
+            /** @description Queued at the external bank. */
+            202: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The external bank's reference for the transfer. */
+                        reference: string;
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             415: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
         };

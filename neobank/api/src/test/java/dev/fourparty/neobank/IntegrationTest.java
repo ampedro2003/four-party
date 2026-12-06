@@ -20,7 +20,13 @@ import org.springframework.context.annotation.Import;
             "logging.level.org.hibernate.SQL=debug",
             "logging.level.org.springframework.jdbc.core.JdbcTemplate=debug",
             // Tests call VerificationJob directly instead of waiting for the scheduler.
-            "neobank.verification.scheduler-enabled=false"
+            "neobank.verification.scheduler-enabled=false",
+            // Likewise the operations worker: tests call OperationWorker.runOnce() when they want a step.
+            "neobank.operations.scheduler-enabled=false",
+            // The fake bank answers at once; tests that need time to pass move its timestamps instead.
+            "neobank.fake-bank.settle-delay=PT0S",
+            "neobank.fake-bank.return-delay=PT0S",
+            "neobank.operations.return-window=PT1H"
         })
 @Import(TestcontainersConfiguration.class)
 public @interface IntegrationTest {}
