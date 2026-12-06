@@ -28,7 +28,7 @@ Status values: `todo`, `in progress`, `done`.
 | N1 | Code quality setup (ADR 0006), CI workflow; accounts and ledger: users (mocked login), double-entry ledger, idempotency, mocked top-up; app shell, home, balance, history | done |
 | N2 | Money in and out: mocked external cards and banks, withdrawals, transfers between users | done |
 | N3 | Cards: issue virtual cards (BIN, Luhn, CVV), freeze, limits, merchant-category blocks | done |
-| N4 | Card authorization: issuer side of the network spec, holds, response codes, reversals, live "Pending" in the app | in progress |
+| N4 | Card authorization: issuer side of the network spec, holds, response codes, reversals, live "Pending" in the app | done |
 | N5 | Clearing and settlement: match clearing to holds, partial captures, hold expiry, pay and reconcile with the network | todo |
 | N6 | Disputes: raise and track a dispute in the app | todo |
 | N7 | Multi-currency and FX | todo |
@@ -38,7 +38,7 @@ Status values: `todo`, `in progress`, `done`.
 
 | Stage | What | Status |
 |---|---|---|
-| C1 | Code quality setup (ADR 0006), CI workflow; members and BIN registry | todo |
+| C1 | Code quality setup (ADR 0006), CI workflow; members and BIN registry | in progress |
 | C2 | Authorization routing: ISO 8583-style messages, routing by BIN, timeouts, stand-in | todo |
 | C3 | Clearing: accept batches from acquirers, deliver per issuer | todo |
 | C4 | Settlement and fees: net positions, interchange, scheme fees, reports | todo |

@@ -28,4 +28,13 @@ of each other, as long as both follow its spec. Backend only, in `network/api/` 
 
 ## Commands
 
-Added in C1.
+From `network/api/` (Postgres from `platform/compose/compose.yaml`, service `network-db` on 5442):
+
+- `./mvnw spring-boot:run`: starts on port 8081. Development members `cais` (issuer, BIN 489537)
+  and `stub-acquirer` are registered on start (`network.bootstrap.enabled`).
+- `./mvnw verify`: Error Prone, every test (Testcontainers needs Docker), ArchUnit, and responses
+  checked against `contracts/network/v1/*.yaml`.
+- `./mvnw spotless:apply`: formatting, before every commit.
+
+Stack notes: JdbcTemplate only, no JPA (C1 design). The operator API needs
+`Authorization: Bearer <network.operator.key>`.

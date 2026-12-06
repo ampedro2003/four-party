@@ -1,0 +1,163 @@
+package dev.fourparty.network.registry;
+
+import dev.fourparty.network.error.ApiException;
+import dev.fourparty.network.error.ErrorCode;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** The member registry (C1 design; ADR 0022). Every write sets a stated value, so retries are safe. */
+@Service
+public class RegistryService {
+
+    private final RegistryRepository registry;
+    private final MemberSecrets secrets;
+    private final Clock clock;
+
+    public RegistryService(RegistryRepository registry, MemberSecrets secrets, Clock clock) {
+        this.registry = registry;
+        this.secrets = secrets;
+        this.clock = clock;
+    }
+
+    /** What a PUT did: the member now, whether it was created, and the acquirer key if one was issued. */
+    public record PutResult(Member member, boolean created, String issuedKey) {}
+
+    public record PutMember(String name, String role, String endpoint, String outboundKey) {
+        @Override
+        public String toString() {
+            return "PutMember[" + name + ", " + role + ", " + endpoint + ", outboundKey <hidden>]";
+        }
+    }
+
+    @Transactional
+    public PutResult put(String code, PutMember request) {
+        Instant now = clock.instant();
+        Optional<Member> existing = registry.lock(code);
+        if (existing.isEmpty()) {
+            Optional<PutResult> created = create(code, request, now);
+            if (created.isPresent()) {
+                return created.get();
+            }
+            // A concurrent PUT created it between our read and insert: carry on as an update.
+            existing = registry.lock(code);
+        }
+        Member member = existing.orElseThrow();
+        if (!member.role().equals(request.role())) {
+            throw new ApiException(ErrorCode.ROLE_CHANGE, "A member's role can't change; register a new code.");
+        }
+        if (member.isIssuer()) {
+            requireEndpoint(request.endpoint());
+            byte[] key = request.outboundKey() == null ? null : secrets.encrypt(request.outboundKey(), member.id());
+            registry.updateIssuer(member.id(), request.name(), request.endpoint(), key, now);
+        } else {
+            registry.updateName(member.id(), request.name(), now);
+        }
+        return new PutResult(registry.find(code).orElseThrow(), false, null);
+    }
+
+    private Optional<PutResult> create(String code, PutMember request, Instant now) {
+        UUID id = UUID.randomUUID();
+        if (request.role().equals("ISSUER")) {
+            requireEndpoint(request.endpoint());
+            if (request.outboundKey() == null) {
+                throw new ApiException(ErrorCode.VALIDATION_FAILED, "An issuer needs an outboundKey.");
+            }
+            boolean inserted = registry.insertIssuer(
+                    id, code, request.name(), request.endpoint(), secrets.encrypt(request.outboundKey(), id), now);
+            return inserted
+                    ? Optional.of(new PutResult(registry.find(code).orElseThrow(), true, null))
+                    : Optional.empty();
+        }
+        if (request.endpoint() != null || request.outboundKey() != null) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, "endpoint and outboundKey are for issuers only.");
+        }
+        String key = secrets.newKey();
+        boolean inserted = registry.insertAcquirer(id, code, request.name(), MemberSecrets.sha256(key), now);
+        return inserted ? Optional.of(new PutResult(registry.find(code).orElseThrow(), true, key)) : Optional.empty();
+    }
+
+    private static void requireEndpoint(String endpoint) {
+        if (endpoint == null || !(endpoint.startsWith("http://") || endpoint.startsWith("https://"))) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, "An issuer needs an http(s) endpoint.");
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<Member> list() {
+        return registry.findAll();
+    }
+
+    @Transactional(readOnly = true)
+    public Member get(String code) {
+        return registry.find(code).orElseThrow(RegistryService::notFound);
+    }
+
+    @Transactional
+    public Member setStatus(String code, String status) {
+        Member member = registry.lock(code).orElseThrow(RegistryService::notFound);
+        registry.setStatus(member.id(), status, clock.instant());
+        return registry.find(code).orElseThrow();
+    }
+
+    /** A new key for an acquirer; the old one stops working when this commits. */
+    @Transactional
+    public String rotateKey(String code) {
+        Member member = registry.lock(code).orElseThrow(RegistryService::notFound);
+        if (member.isIssuer()) {
+            throw new ApiException(ErrorCode.NOT_AN_ACQUIRER, "Only acquirers have a key issued by the network.");
+        }
+        String key = secrets.newKey();
+        registry.setInboundKey(member.id(), MemberSecrets.sha256(key), clock.instant());
+        return key;
+    }
+
+    /** Development bootstrap only: sets an acquirer's key to a configured value. */
+    @Transactional
+    void setAcquirerKey(String code, String key) {
+        Member member = registry.lock(code).orElseThrow(RegistryService::notFound);
+        registry.setInboundKey(member.id(), MemberSecrets.sha256(key), clock.instant());
+    }
+
+    public record PutBinResult(BinRange bin, boolean created) {}
+
+    @Transactional
+    public PutBinResult putBin(String code, String prefix) {
+        Member member = registry.lock(code).orElseThrow(RegistryService::notFound);
+        if (!member.isIssuer()) {
+            throw new ApiException(ErrorCode.NOT_AN_ISSUER, "Only issuers own BINs.");
+        }
+        if (registry.insertBin(member.id(), prefix, clock.instant())) {
+            return new PutBinResult(registry.findBin(prefix).orElseThrow(), true);
+        }
+        Optional<BinRange> same = registry.findBin(prefix);
+        if (same.isPresent()) {
+            if (same.get().issuerCode().equals(code)) {
+                return new PutBinResult(same.get(), false);
+            }
+            throw new ApiException(ErrorCode.BIN_TAKEN, "Another issuer owns " + prefix + ".");
+        }
+        throw new ApiException(ErrorCode.BIN_OVERLAPS, prefix + " overlaps a BIN already registered.");
+    }
+
+    @Transactional
+    public void deleteBin(String code, String prefix) {
+        Member member = registry.lock(code).orElseThrow(RegistryService::notFound);
+        registry.deleteBin(member.id(), prefix);
+    }
+
+    /** Which issuer owns card numbers starting with these 6-11 digits (C2 routes by it). */
+    @Transactional(readOnly = true)
+    public BinRange route(String digits) {
+        return registry.route(digits)
+                .orElseThrow(() -> new ApiException(ErrorCode.NO_ROUTE, "No issuer owns these card numbers."));
+    }
+
+    private static ApiException notFound() {
+        return new ApiException(ErrorCode.NOT_FOUND, "No such member.");
+    }
+}
