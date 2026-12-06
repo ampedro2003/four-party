@@ -119,9 +119,11 @@ class SessionTest {
     void refusesATamperedToken() {
         TestUsers.CreatedUser user = users.pending(api);
         String token = user.token();
-        // Flip one character of the signature (the part after the last dot).
-        char last = token.charAt(token.length() - 1);
-        String tampered = token.substring(0, token.length() - 1) + (last == 'A' ? 'B' : 'A');
+        // Change one character in the middle of the signature (the part after the last dot). Not the last
+        // character: in base64url its low bits are padding, so some changes there decode to the same bytes.
+        int at = token.lastIndexOf('.') + 10;
+        char c = token.charAt(at);
+        String tampered = token.substring(0, at) + (c == 'A' ? 'B' : 'A') + token.substring(at + 1);
 
         HttpResponse<String> response = api.get("/v1/users/me").bearer(tampered).send();
 
