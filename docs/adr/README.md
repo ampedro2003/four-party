@@ -33,3 +33,4 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0019](0019-card-holds-are-ledger-postings.md) | A card authorization hold is a ledger posting to an internal holds account | Accepted |
 | [0020](0020-network-messages-iso-8583-semantics-over-json.md) | Network messages carry ISO 8583 meaning over JSON and HTTP | Accepted |
 | [0021](0021-network-to-member-authentication.md) | Members and the network authenticate each other with per-member bearer keys | Accepted |
+| [0022](0022-network-member-registry-and-member-keys.md) | The network's member registry: prefix BIN ranges, and how member keys are kept | Accepted |

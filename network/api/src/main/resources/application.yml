@@ -1,0 +1,34 @@
+spring:
+  application:
+    name: network
+  datasource:
+    # The network-db service from platform/compose/compose.yaml. Development-only credentials;
+    # elsewhere they come from SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD.
+    url: jdbc:postgresql://localhost:5442/network
+    username: network
+    password: network
+  jackson:
+    # Absent optional fields are omitted, not sent as null (conventions §4).
+    default-property-inclusion: non_null
+
+server:
+  port: 8081
+
+logging:
+  pattern:
+    # Every log line carries the request's Request-Id (see RequestIdFilter).
+    level: "%5p [%X{requestId:-}]"
+
+network:
+  operator:
+    # The operator API's bearer key (C1 design). Development value only.
+    key: ${NETWORK_OPERATOR_KEY:dev-operator-key-change-me}
+  secrets:
+    # AES-256 key (base64, 32 bytes) for issuers' outbound keys at rest (ADR 0022). Development only.
+    member-key-encryption-key: ${NETWORK_MEMBER_KEY_ENCRYPTION_KEY:q2Hc0n0r2l8Cz8dJ0m2b3v6l4k1W9yT7xR5eP3aS1fU=}
+  bootstrap:
+    # Development members (C1 design): the neobank as issuer `cais`, and a stub acquirer.
+    enabled: true
+    issuer-endpoint: ${NETWORK_CAIS_ENDPOINT:http://localhost:8080/network}
+    issuer-outbound-key: ${NETWORK_CAIS_KEY:dev-network-key-change-me}
+    acquirer-key: ${NETWORK_STUB_ACQUIRER_KEY:dev-acquirer-key-change-me}

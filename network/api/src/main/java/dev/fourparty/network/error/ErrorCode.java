@@ -1,0 +1,45 @@
+package dev.fourparty.network.error;
+
+import org.springframework.http.HttpStatus;
+
+/**
+ * Every error the API returns: the stable machine-readable {@code code} (clients branch on it), its HTTP
+ * status and a short human title (conventions §5). Documented per operation in the spec.
+ */
+public enum ErrorCode {
+    VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "Validation failed"),
+    MALFORMED_REQUEST(HttpStatus.BAD_REQUEST, "Malformed request"),
+    UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "Authentication required"),
+    NOT_FOUND(HttpStatus.NOT_FOUND, "Not found"),
+    NO_ROUTE(HttpStatus.NOT_FOUND, "No issuer for this card number"),
+    METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed"),
+    ROLE_CHANGE(HttpStatus.CONFLICT, "A member's role can't change"),
+    NOT_AN_ISSUER(HttpStatus.CONFLICT, "Member is not an issuer"),
+    NOT_AN_ACQUIRER(HttpStatus.CONFLICT, "Member is not an acquirer"),
+    BIN_TAKEN(HttpStatus.CONFLICT, "BIN belongs to another issuer"),
+    BIN_OVERLAPS(HttpStatus.CONFLICT, "BIN overlaps another"),
+    UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
+    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
+
+    private final HttpStatus status;
+    private final String title;
+
+    ErrorCode(HttpStatus status, String title) {
+        this.status = status;
+        this.title = title;
+    }
+
+    public HttpStatus status() {
+        return status;
+    }
+
+    public String title() {
+        return title;
+    }
+
+    /** The RFC 9457 {@code type} URI, for example {@code https://problems.four-party.example/user-closed}. */
+    public String typeUri() {
+        return "https://problems.four-party.example/"
+                + name().toLowerCase(java.util.Locale.ROOT).replace('_', '-');
+    }
+}
