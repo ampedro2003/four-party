@@ -8,6 +8,13 @@ public enum PostingRule {
     /** Money in. Needs an ACTIVE account. */
     CREDIT,
     /**
+     * Money in that the bank owes the customer whatever state their account is in: a refund of a
+     * withdrawal the external bank refused, or a returned withdrawal. Allowed on ACTIVE or FROZEN
+     * accounts (a freeze stops money leaving, not money coming back); refused only on CLOSED ones,
+     * which closing prevents while such money can still arrive.
+     */
+    FORCED_CREDIT,
+    /**
      * Money out that the customer asked for (transfer, withdrawal, card authorization): needs an ACTIVE
      * account and enough balance, checked atomically in the UPDATE. Zero rows = insufficient funds.
      */

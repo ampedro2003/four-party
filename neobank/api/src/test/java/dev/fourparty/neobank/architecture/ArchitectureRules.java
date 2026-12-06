@@ -47,6 +47,20 @@ public final class ArchitectureRules {
             .allowEmptyShould(true)
             .because("products integrate only through contracts/ (ADR 0002)");
 
+    /**
+     * ADR 0015: the fake external bank stands for a system outside the neobank. Nothing reaches it except
+     * through the {@code rail} interfaces, so swapping it for a real client changes no other code, and
+     * nothing can quietly read its tables through it.
+     */
+    public static final ArchRule FAKES_ONLY_THROUGH_RAIL_INTERFACES = noClasses()
+            .that()
+            .resideOutsideOfPackage("dev.fourparty.neobank.rail.fake..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAPackage("dev.fourparty.neobank.rail.fake..")
+            .allowEmptyShould(true)
+            .because("the fakes are an outside system, reached only through the rail interfaces (ADR 0015)");
+
     /** Controllers do HTTP only; persistence goes through a service (new-endpoint skill). */
     public static final ArchRule CONTROLLERS_DO_NOT_TOUCH_PERSISTENCE = noClasses()
             .that()

@@ -34,6 +34,24 @@ class ArchitectureRulesTest {
     }
 
     @Test
+    void catchesCodeThatReachesIntoTheFakeBank() {
+        JavaClasses classes =
+                new ClassFileImporter().importClasses(ProductBoundaryFixtures.UsesTheFakeBankDirectly.class);
+
+        assertThatThrownBy(() -> ArchitectureRules.FAKES_ONLY_THROUGH_RAIL_INTERFACES.check(classes))
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("FakeExternalBank");
+    }
+
+    @Test
+    void allowsCodeThatUsesTheRailInterface() {
+        JavaClasses classes = new ClassFileImporter().importClasses(ProductBoundaryFixtures.UsesTheRailInterface.class);
+
+        assertThatCode(() -> ArchitectureRules.FAKES_ONLY_THROUGH_RAIL_INTERFACES.check(classes))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
     void catchesAControllerThatQueriesTheDatabase() {
         JavaClasses classes = new ClassFileImporter().importClasses(LayeringAndMoneyFixtures.ControllerUsingJdbc.class);
 

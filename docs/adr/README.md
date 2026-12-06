@@ -25,3 +25,6 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0011](0011-neobank-concurrency-and-idempotency.md) | Neobank concurrency and idempotency | Accepted |
 | [0012](0012-validate-responses-against-the-spec.md) | Validate real responses against the spec with the Atlassian OpenAPI validator | Accepted |
 | [0013](0013-neobank-app-frontend-stack.md) | Neobank app: Vite, React, generated API types, plain CSS tokens | Accepted |
+| [0014](0014-asynchronous-external-operations.md) | External money movements as guarded state machines driven by a polling worker | Accepted |
+| [0015](0015-in-process-fakes-for-external-rails.md) | Fake the external bank and card provider in-process, driven by magic values | Accepted |
+| [0016](0016-card-numbers-are-never-stored.md) | Never store funding card numbers; keep only a provider token and display data | Accepted |

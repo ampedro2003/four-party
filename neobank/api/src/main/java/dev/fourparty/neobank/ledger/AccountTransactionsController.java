@@ -68,9 +68,13 @@ public class AccountTransactionsController {
             String direction,
             Counterparty counterparty,
             String note,
+            OperationRef operation,
             String createdAt) {
 
         public record Counterparty(String userId, String name) {}
+
+        /** The external operation this transaction started (a withdrawal) or completed (incoming). */
+        public record OperationRef(String id, String status) {}
 
         static TransactionResponse from(LedgerRepository.HistoryEntry entry) {
             boolean credit = entry.amountMinor() > 0;
@@ -90,6 +94,10 @@ public class AccountTransactionsController {
                     credit ? "CREDIT" : "DEBIT",
                     counterparty,
                     entry.note(),
+                    entry.operationId() == null
+                            ? null
+                            : new OperationRef(
+                                    PublicId.encode(PublicId.OPERATION, entry.operationId()), entry.operationStatus()),
                     ApiTime.format(entry.createdAt()));
         }
     }

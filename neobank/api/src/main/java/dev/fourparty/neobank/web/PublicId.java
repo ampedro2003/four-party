@@ -18,6 +18,8 @@ public final class PublicId {
     public static final String USER = "usr";
     public static final String ACCOUNT = "acc";
     public static final String TRANSACTION = "txn";
+    public static final String OPERATION = "op";
+    public static final String BANK_ACCOUNT = "bac";
 
     private static final String ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     private static final int LENGTH = 26;

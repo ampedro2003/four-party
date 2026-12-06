@@ -13,7 +13,8 @@ public record Posting(UUID accountId, long amountMinor, String currency, Posting
             throw new IllegalArgumentException("A posting amount is never zero");
         }
         boolean positive = amountMinor > 0;
-        if (positive != (rule == PostingRule.CREDIT)) {
+        boolean creditRule = rule == PostingRule.CREDIT || rule == PostingRule.FORCED_CREDIT;
+        if (positive != creditRule) {
             throw new IllegalArgumentException("Credits are positive and debits negative: " + rule + " " + amountMinor);
         }
     }
@@ -21,6 +22,10 @@ public record Posting(UUID accountId, long amountMinor, String currency, Posting
     /** The factories take a positive amount and apply the sign, so callers never negate by hand. */
     public static Posting credit(UUID accountId, long amountMinor, String currency) {
         return new Posting(accountId, positive(amountMinor), currency, PostingRule.CREDIT);
+    }
+
+    public static Posting forcedCredit(UUID accountId, long amountMinor, String currency) {
+        return new Posting(accountId, positive(amountMinor), currency, PostingRule.FORCED_CREDIT);
     }
 
     public static Posting voluntaryDebit(UUID accountId, long amountMinor, String currency) {

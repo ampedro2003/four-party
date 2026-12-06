@@ -55,6 +55,28 @@ public final class Iban {
         return String.format("%02d", 98 - remainder);
     }
 
+    /**
+     * True for a well-formed IBAN of any country (ISO 13616): two letters, two check digits, then 11 to
+     * 30 letters or digits, and the whole leaves remainder 1 mod 97 once rearranged. Expects the compact
+     * form (no spaces), upper case; see {@link #normalize}. Country-specific lengths are not checked.
+     */
+    public static boolean isValid(String iban) {
+        if (iban == null || !iban.matches("[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}")) {
+            return false;
+        }
+        String rearranged = iban.substring(4) + iban.substring(0, 4);
+        StringBuilder digits = new StringBuilder();
+        for (char c : rearranged.toCharArray()) {
+            digits.append(Character.isLetter(c) ? String.valueOf(c - 'A' + 10) : String.valueOf(c));
+        }
+        return new BigInteger(digits.toString()).mod(NINETY_SEVEN).intValue() == 1;
+    }
+
+    /** What people type, as stored: spaces removed, upper case. {@code "pt50 0002 …"} → {@code "PT500002…"}. */
+    public static String normalize(String iban) {
+        return iban == null ? null : iban.replaceAll("\\s", "").toUpperCase(java.util.Locale.ROOT);
+    }
+
     /** For display: {@code PT50 0002 0123 1234 5678 9015 4}. The API and database store it ungrouped. */
     public static String grouped(String iban) {
         return iban.replaceAll("(.{4})(?!$)", "$1 ");
