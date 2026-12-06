@@ -8,11 +8,11 @@ import { expect, type Page, test } from "@playwright/test";
 const PASSWORD = "correct horse battery";
 const SHOTS = "../../docs/design/screenshots/n2";
 
-async function shot(page: Page, name: string) {
+async function shot(page: Page, name: string, dir = SHOTS) {
   if (!process.env.SCREENSHOTS) return;
   const theme = test.info().project.name;
   await page.waitForTimeout(700); // let sheets and count-ups settle
-  await page.screenshot({ path: `${SHOTS}/${name}-${theme}.png` });
+  await page.screenshot({ path: `${dir}/${name}-${theme}.png` });
 }
 
 async function signUp(page: Page, email: string, lastName: string) {
@@ -90,6 +90,47 @@ test("sign up, get verified, top up, see balance and history", async ({ page }) 
   await shot(page, "10-login");
   await page.getByRole("button", { name: "Log in" }).click();
   await expect(page.getByRole("region", { name: "Balance" })).toContainText("€62.34");
+});
+
+test("N3: issue a card, reveal it, freeze it, set limits and block a category", async ({
+  page,
+}) => {
+  const N3 = "../../docs/design/screenshots/n3";
+  const email = `e2e-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
+  await signUp(page, email, "Costa");
+  await expect(page.getByText("Recent activity")).toBeVisible({ timeout: 30_000 });
+
+  await page.getByRole("link", { name: "Cards" }).click();
+  await expect(page.getByText("No cards yet")).toBeVisible();
+  await page.getByRole("button", { name: "New card" }).click();
+  await page.getByLabel("Name").fill("Online shopping");
+  await page.getByRole("button", { name: "Create card" }).click();
+
+  // The new card opens: reveal its details.
+  await expect(page.getByRole("button", { name: "Show details" })).toBeVisible();
+  await shot(page, "01-card", N3);
+  await page.getByRole("button", { name: "Show details" }).click();
+  await expect(page.getByText(/^4895 37\d{2} \d{4} \d{4}$/)).toBeVisible();
+  await shot(page, "02-revealed", N3);
+  await page.getByRole("button", { name: "Hide details" }).click();
+
+  await page.getByRole("button", { name: "Freeze card" }).click();
+  await expect(page.getByRole("button", { name: "Unfreeze card" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show details" })).toBeDisabled();
+
+  await page.getByLabel("Per payment (€)").fill("250");
+  await page.getByRole("button", { name: "Save limits" }).click();
+  await expect(page.getByText("Now €250.00 per payment")).toBeVisible();
+  await page.getByRole("button", { name: "Gambling" }).click();
+  await expect(page.getByRole("button", { name: "Gambling" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await shot(page, "03-frozen-settings", N3);
+
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByText("Frozen")).toBeVisible();
+  await shot(page, "04-cards", N3);
 });
 
 test("a user the identity check rejects is told so", async ({ page }) => {

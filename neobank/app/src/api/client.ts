@@ -9,6 +9,10 @@ export type Operation = components["schemas"]["Operation"];
 export type FundingCard = components["schemas"]["FundingCard"];
 export type BankAccount = components["schemas"]["BankAccount"];
 export type UserLookup = components["schemas"]["UserLookup"];
+export type IssuedCard = components["schemas"]["Card"];
+export type RevealedCard = components["schemas"]["RevealedCard"];
+export type MerchantCategory = components["schemas"]["MerchantCategory"];
+export type UpdateCard = components["schemas"]["UpdateCardRequest"];
 export type Problem = {
   code: string;
   title: string;

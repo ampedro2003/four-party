@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Money } from "../money/money";
-import { api, call } from "./client";
+import { api, call, type UpdateCard } from "./client";
 
 export const keys = {
   me: ["me"] as const,
@@ -9,6 +9,7 @@ export const keys = {
   fundingCards: ["funding-cards"] as const,
   bankAccounts: ["bank-accounts"] as const,
   operation: (id: string) => ["operation", id] as const,
+  cards: ["cards"] as const,
 };
 
 /** Operations that are still moving: the screen keeps asking until they settle (N2 design, polling). */
@@ -258,5 +259,56 @@ export function useRemoveBankAccount() {
         }),
       ),
     onSettled: () => queryClient.invalidateQueries({ queryKey: keys.bankAccounts }),
+  });
+}
+
+/** Issued cards (N3): active and frozen; cancelled ones aren't listed. */
+export function useCards() {
+  return useQuery({
+    queryKey: keys.cards,
+    queryFn: () => call(api.GET("/v1/cards")),
+  });
+}
+
+export function useIssueCard() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ name, idempotencyKey }: { name: string; idempotencyKey: string }) =>
+      call(
+        api.POST("/v1/cards", {
+          params: { header: { "Idempotency-Key": idempotencyKey } },
+          body: { name },
+        }),
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.cards }),
+  });
+}
+
+/** Sets values (status, name, limits, categories): repeating it is harmless, so it needs no key. */
+export function useUpdateCard(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UpdateCard) =>
+      call(api.PATCH("/v1/cards/{cardId}", { params: { path: { cardId: id } }, body })),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.cards }),
+  });
+}
+
+export function useCancelCard(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => call(api.DELETE("/v1/cards/{cardId}", { params: { path: { cardId: id } } })),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.cards }),
+  });
+}
+
+/**
+ * The full number and security code. A mutation, not a query, on purpose: nothing is cached, and the
+ * screen drops the answer after 30 seconds (ADR 0018, N3 design).
+ */
+export function useRevealCard(id: string) {
+  return useMutation({
+    mutationFn: () =>
+      call(api.GET("/v1/cards/{cardId}/details", { params: { path: { cardId: id } } })),
   });
 }

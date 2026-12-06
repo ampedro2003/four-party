@@ -4,6 +4,7 @@ import { ApiError } from "./api/client";
 import { useAccounts, useMe } from "./api/queries";
 import { AccountDetails } from "./screens/AccountDetails";
 import { AddMoney } from "./screens/AddMoney";
+import { CardDetails, Cards } from "./screens/Cards";
 import { Home } from "./screens/Home";
 import { LogIn } from "./screens/LogIn";
 import { Profile } from "./screens/Profile";
@@ -74,6 +75,8 @@ function SignedIn() {
         <Routes>
           <Route path="/" element={<Home user={user} />} />
           <Route path="/account" element={<AccountDetails user={user} />} />
+          <Route path="/cards" element={<Cards />} />
+          <Route path="/cards/:cardId" element={<CardDetails />} />
           <Route path="/profile" element={<Profile user={user} />} />
           <Route
             path="/send"
