@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Neobank API
-  version: 1.7.0
+  version: 1.8.0
   description: >-
     The API of the neobank (card issuer) for its customers: users, accounts and their ledger
     history.
@@ -906,7 +906,7 @@ paths:
         `409 USER_NOT_ACTIVE` (the status changed while the request ran),
         `409 ACCOUNT_NOT_ACTIVE` (an account is frozen by the bank),
         `409 OPERATIONS_IN_PROGRESS` (a withdrawal is still on its way, or completed recently enough to
-        be returned; try again later),
+        be returned, or a card payment is still pending; try again later),
         `422 BALANCE_NOT_ZERO` (every account must be empty), `422 IDEMPOTENCY_KEY_REUSED`.
 
 
@@ -1253,8 +1253,11 @@ components:
             What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account;
             REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a
             completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank;
-            CARD_TOP_UP, an approved charge on a linked card. Clients must tolerate new values.
-          enum: [TOP_UP, TRANSFER, WITHDRAWAL, REVERSAL, WITHDRAWAL_RETURN, INCOMING_TRANSFER, CARD_TOP_UP]
+            CARD_TOP_UP, an approved charge on a linked card; CARD_PAYMENT, a payment with one of the
+            user's cards (held until the merchant's bank collects it); CARD_PAYMENT_REVERSAL, a card
+            payment's money given back after it was cancelled. Clients must tolerate new values.
+          enum: [TOP_UP, TRANSFER, WITHDRAWAL, REVERSAL, WITHDRAWAL_RETURN, INCOMING_TRANSFER, CARD_TOP_UP,
+                 CARD_PAYMENT, CARD_PAYMENT_REVERSAL]
         description:
           type: string
           description: >-
@@ -1273,8 +1276,33 @@ components:
           description: The sender's note on a transfer, shown to both sides. Absent if there is none.
         operation:
           $ref: '#/components/schemas/OperationRef'
+        cardPayment:
+          $ref: '#/components/schemas/CardPaymentRef'
         createdAt:
           $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+
+    CardPaymentRef:
+      type: object
+      description: >-
+        On a CARD_PAYMENT or CARD_PAYMENT_REVERSAL: the card used, the merchant's category group (absent
+        if it's in none) and the payment's state. PENDING: the money is held until the merchant's bank
+        collects it. RELEASED: the payment was cancelled and the money given back. Clients must
+        tolerate new statuses.
+      required: [cardId, last4, status]
+      additionalProperties: false
+      properties:
+        cardId:
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^crd_'
+        last4:
+          type: string
+          pattern: '^[0-9]{4}$'
+        merchantCategory:
+          $ref: '#/components/schemas/MerchantCategory'
+        status:
+          type: string
+          enum: [PENDING, RELEASED]
 
     OperationRef:
       type: object

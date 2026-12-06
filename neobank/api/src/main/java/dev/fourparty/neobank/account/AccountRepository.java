@@ -27,13 +27,15 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
     /**
      * True while money for one of the user's accounts is still on its way: an external operation the
-     * worker is still watching ({@code next_attempt_at} set). Read after the guarded close, so a
-     * withdrawal committed a moment earlier is seen.
+     * worker is still watching ({@code next_attempt_at} set), or a card payment still held (N4: its
+     * release would need an open account). Read after the guarded close, so a withdrawal or payment
+     * committed a moment earlier is seen.
      */
-    @Query(
-            value =
-                    "select exists (select 1 from external_operations where user_id = :userId and next_attempt_at is not null)",
-            nativeQuery = true)
+    @Query(value = """
+                    select exists (select 1 from external_operations where user_id = :userId and next_attempt_at is not null)
+                        or exists (select 1 from card_authorizations ca join accounts a on a.id = ca.account_id
+                                   where a.user_id = :userId and ca.status = 'APPROVED')
+                    """, nativeQuery = true)
     boolean hasOperationsInProgress(@Param("userId") UUID userId);
 
     /** The next 11-digit account number for an IBAN. A sequence never hands out a number twice. */

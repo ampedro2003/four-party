@@ -13,6 +13,10 @@ overrides:
   - files: ["../../contracts/common/**/*.yaml"]
     rules:
       oas3-unused-component: off
+  # The network's protocol is idempotent by messageId, not by header (ADR 0020).
+  - files: ["../../contracts/network/**/*.yaml"]
+    rules:
+      fp-post-idempotency-key: off
 
 rules:
   # Recommended rules that don't fit a mocked, internal project.

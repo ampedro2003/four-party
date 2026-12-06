@@ -405,7 +405,7 @@ export interface paths {
          * Close my user.
          * @description Closes the calling user. Allowed from `ACTIVE`, `PENDING_VERIFICATION` and `REJECTED`. `CLOSED` is final: the email stays taken and the user can no longer log in.
          *
-         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED` (key longer than 255 characters), `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED` (also returned to a retry after a successful close), `409 USER_NOT_ACTIVE` (the status changed while the request ran), `409 ACCOUNT_NOT_ACTIVE` (an account is frozen by the bank), `409 OPERATIONS_IN_PROGRESS` (a withdrawal is still on its way, or completed recently enough to be returned; try again later), `422 BALANCE_NOT_ZERO` (every account must be empty), `422 IDEMPOTENCY_KEY_REUSED`.
+         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED` (key longer than 255 characters), `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED` (also returned to a retry after a successful close), `409 USER_NOT_ACTIVE` (the status changed while the request ran), `409 ACCOUNT_NOT_ACTIVE` (an account is frozen by the bank), `409 OPERATIONS_IN_PROGRESS` (a withdrawal is still on its way, or completed recently enough to be returned, or a card payment is still pending; try again later), `422 BALANCE_NOT_ZERO` (every account must be empty), `422 IDEMPOTENCY_KEY_REUSED`.
          *
          *     Closing the user closes all their accounts in the same operation; if any account can't be closed, nothing is closed.
          */
@@ -578,10 +578,10 @@ export interface components {
         Transaction: {
             id: components["schemas"]["Id"];
             /**
-             * @description What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account; REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank; CARD_TOP_UP, an approved charge on a linked card. Clients must tolerate new values.
+             * @description What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account; REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank; CARD_TOP_UP, an approved charge on a linked card; CARD_PAYMENT, a payment with one of the user's cards (held until the merchant's bank collects it); CARD_PAYMENT_REVERSAL, a card payment's money given back after it was cancelled. Clients must tolerate new values.
              * @enum {string}
              */
-            type: "TOP_UP" | "TRANSFER" | "WITHDRAWAL" | "REVERSAL" | "WITHDRAWAL_RETURN" | "INCOMING_TRANSFER" | "CARD_TOP_UP";
+            type: "TOP_UP" | "TRANSFER" | "WITHDRAWAL" | "REVERSAL" | "WITHDRAWAL_RETURN" | "INCOMING_TRANSFER" | "CARD_TOP_UP" | "CARD_PAYMENT" | "CARD_PAYMENT_REVERSAL";
             /** @description Human-readable, for this account's point of view: for example "Top-up", "To Ana S." or "From João M.". */
             description: string;
             amount: components["schemas"]["Money"];
@@ -591,7 +591,16 @@ export interface components {
             /** @description The sender's note on a transfer, shown to both sides. Absent if there is none. */
             note?: string;
             operation?: components["schemas"]["OperationRef"];
+            cardPayment?: components["schemas"]["CardPaymentRef"];
             createdAt: components["schemas"]["Timestamp"];
+        };
+        /** @description On a CARD_PAYMENT or CARD_PAYMENT_REVERSAL: the card used, the merchant's category group (absent if it's in none) and the payment's state. PENDING: the money is held until the merchant's bank collects it. RELEASED: the payment was cancelled and the money given back. Clients must tolerate new statuses. */
+        CardPaymentRef: {
+            cardId: components["schemas"]["Id"];
+            last4: string;
+            merchantCategory?: components["schemas"]["MerchantCategory"];
+            /** @enum {string} */
+            status: "PENDING" | "RELEASED";
         };
         /** @description On a WITHDRAWAL, INCOMING_TRANSFER or CARD_TOP_UP: the operation behind it, with its current status, so a list can show "Processing" or "Returned" without fetching each operation. */
         OperationRef: {

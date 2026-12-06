@@ -51,7 +51,11 @@ public class LedgerRepository {
             String counterpartyName,
             String note,
             UUID operationId,
-            String operationStatus) {}
+            String operationStatus,
+            UUID cardId,
+            String cardLast4,
+            String cardMcc,
+            String cardPaymentStatus) {}
 
     public List<AccountRef> findAccounts(Collection<UUID> ids) {
         if (ids.isEmpty()) {
@@ -209,7 +213,9 @@ public class LedgerRepository {
             SELECT e.id AS entry_id, e.transaction_id, t.type, t.description, e.amount_minor, e.currency, e.created_at,
                    tr.note, cu.id AS counterparty_user_id,
                    cu.first_name AS counterparty_first_name, cu.last_name AS counterparty_last_name,
-                   op.id AS operation_id, op.status AS operation_status
+                   op.id AS operation_id, op.status AS operation_status,
+                   coalesce(ah.card_id, ar.card_id) AS card_id, crd.last4 AS card_last4,
+                   coalesce(ah.mcc, ar.mcc) AS card_mcc, coalesce(ah.status, ar.status) AS card_payment_status
             FROM ledger_entries e
             JOIN ledger_transactions t ON t.id = e.transaction_id
             LEFT JOIN transfers tr ON tr.transaction_id = e.transaction_id
@@ -217,6 +223,9 @@ public class LedgerRepository {
                                                   THEN tr.to_account_id ELSE tr.from_account_id END
             LEFT JOIN users cu ON cu.id = ca.user_id
             LEFT JOIN external_operations op ON op.transaction_id = e.transaction_id
+            LEFT JOIN card_authorizations ah ON ah.hold_transaction_id = e.transaction_id
+            LEFT JOIN card_authorizations ar ON ar.release_transaction_id = e.transaction_id
+            LEFT JOIN cards crd ON crd.id = coalesce(ah.card_id, ar.card_id)
             """;
 
     private HistoryEntry historyEntry(ResultSet rs, int rowNum) throws SQLException {
@@ -232,7 +241,11 @@ public class LedgerRepository {
                 counterpartyName(rs),
                 rs.getString("note"),
                 rs.getObject("operation_id", UUID.class),
-                rs.getString("operation_status"));
+                rs.getString("operation_status"),
+                rs.getObject("card_id", UUID.class),
+                rs.getString("card_last4"),
+                rs.getString("card_mcc"),
+                rs.getString("card_payment_status"));
     }
 
     private static String counterpartyName(ResultSet rs) throws SQLException {

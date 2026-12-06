@@ -1,0 +1,233 @@
+# The card network's issuer interface: what every issuer must implement. Owned by the network
+# (authored in N4 on its behalf, ADR 0020); change it with the contract-change skill.
+openapi: 3.1.0
+info:
+  title: Card network — issuer interface
+  version: 1.0.0
+  description: >-
+    The messages the network sends to an issuing member, with ISO 8583 meaning over JSON (ADR 0020).
+
+
+    **Every business answer is HTTP 200** with a `responseCode`, approvals and declines alike. An HTTP
+    error means the message was not processed; the network treats it like a timeout and, for an
+    authorization, follows up with a reversal.
+
+
+    **`messageId` is the idempotency key** (no `Idempotency-Key` header). Resending a message with
+    the same `messageId` and content returns the original answer; the same `messageId` with different
+    content is answered `94`.
+
+
+    **Reversals** name the authorization's `messageId` in `originalMessageId`. They may arrive before
+    that authorization, and may repeat. The issuer records them either way, and declines (`05`) an
+    authorization that arrives after its reversal.
+
+
+    Response codes: `00` approved, `05` do not honour, `14` invalid card number, `51` insufficient
+    funds, `54` expired card, `57` transaction not permitted to the cardholder, `61` exceeds the
+    amount limit, `62` restricted card, `82` wrong security code, `94` duplicate transmission.
+    Networks must tolerate new codes and treat unknown ones as declines. An issuer that can't decide
+    answers with an HTTP error, not a code: the network then reverses.
+
+
+    Authentication: `Authorization: Bearer <key>`, the key the issuer registered with the network
+    (ADR 0021).
+
+servers:
+  - url: /network
+    description: Where an issuer mounts this interface (the neobank serves it under /network).
+
+security:
+  - networkKey: []
+
+tags:
+  - name: Authorization
+    description: Approving or declining card payments and releasing holds.
+
+paths:
+  /v1/authorizations:
+    post:
+      operationId: authorize
+      tags: [Authorization]
+      summary: Ask the issuer to approve a card payment.
+      description: >-
+        The issuer checks the card and the cardholder's funds and, if it approves, reserves the amount
+        (a hold) until clearing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthorizationRequest'
+      responses:
+        '200':
+          description: The issuer's decision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthorizationResponse'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/reversals:
+    post:
+      operationId: reverse
+      tags: [Authorization]
+      summary: Cancel an authorization and release its hold.
+      description: >-
+        Sent when the network didn't get the issuer's answer in time, or when the merchant cancels.
+        Always answered `00` once recorded, whether or not the original authorization was seen.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReversalRequest'
+      responses:
+        '200':
+          description: Recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReversalResponse'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+components:
+  securitySchemes:
+    networkKey:
+      type: http
+      scheme: bearer
+
+  schemas:
+    MessageId:
+      type: string
+      description: Unique per message from the network; the idempotency key.
+      minLength: 1
+      maxLength: 64
+      pattern: '^[A-Za-z0-9_-]+$'
+
+    ResponseCode:
+      type: string
+      description: ISO 8583 response code (see the description at the top).
+      pattern: '^[0-9A-Z]{2}$'
+      example: '00'
+
+    Merchant:
+      type: object
+      required: [name, mcc, city, country]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 40
+        mcc:
+          type: string
+          description: Merchant category code (ISO 18245).
+          pattern: '^[0-9]{4}$'
+        city:
+          type: string
+          maxLength: 40
+        country:
+          type: string
+          description: ISO 3166-1 alpha-2.
+          pattern: '^[A-Z]{2}$'
+
+    AuthorizationRequest:
+      type: object
+      required: [messageId, stan, rrn, acquirerId, pan, expMonth, expYear, amount, entryMode, merchant, transmittedAt]
+      additionalProperties: false
+      properties:
+        messageId:
+          $ref: '#/components/schemas/MessageId'
+        stan:
+          type: string
+          description: System trace audit number (field 11).
+          pattern: '^[0-9]{6}$'
+        rrn:
+          type: string
+          description: Retrieval reference number (field 37); ties clearing to this authorization.
+          pattern: '^[0-9A-Z]{12}$'
+        acquirerId:
+          type: string
+          description: The acquiring member's id in the network's registry.
+          maxLength: 32
+        pan:
+          type: string
+          pattern: '^[0-9]{12,19}$'
+        expMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expYear:
+          type: integer
+          minimum: 2000
+          maximum: 2099
+        cvv:
+          type: string
+          description: >-
+            Required on card-not-present payments (ECOMMERCE). Usually absent otherwise; if present it
+            is verified all the same.
+          pattern: '^[0-9]{3,4}$'
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        entryMode:
+          type: string
+          description: >-
+            How the card was read. The network adds values only with a new minor version and notice to
+            members; an issuer may refuse a value it doesn't know with HTTP 400.
+          enum: [CHIP, CONTACTLESS, ECOMMERCE]
+        merchant:
+          $ref: '#/components/schemas/Merchant'
+        transmittedAt:
+          type: string
+          format: date-time
+
+    AuthorizationResponse:
+      type: object
+      required: [messageId, responseCode]
+      additionalProperties: false
+      properties:
+        messageId:
+          $ref: '#/components/schemas/MessageId'
+        responseCode:
+          $ref: '#/components/schemas/ResponseCode'
+        authorizationCode:
+          type: string
+          description: Present when approved (`00`).
+          pattern: '^[0-9A-Z]{6}$'
+
+    ReversalRequest:
+      type: object
+      required: [messageId, originalMessageId, reason, transmittedAt]
+      additionalProperties: false
+      properties:
+        messageId:
+          $ref: '#/components/schemas/MessageId'
+        originalMessageId:
+          $ref: '#/components/schemas/MessageId'
+        reason:
+          type: string
+          description: >-
+            TIMEOUT or CANCELLED today. Issuers must accept any value: a reversal is never refused for
+            its reason.
+          minLength: 1
+          maxLength: 32
+          examples: [TIMEOUT, CANCELLED]
+        transmittedAt:
+          type: string
+          format: date-time
+
+    ReversalResponse:
+      type: object
+      required: [messageId, responseCode]
+      additionalProperties: false
+      properties:
+        messageId:
+          $ref: '#/components/schemas/MessageId'
+        responseCode:
+          $ref: '#/components/schemas/ResponseCode'

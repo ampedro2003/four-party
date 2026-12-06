@@ -133,6 +133,40 @@ public class LedgerInvariants {
         return internalBalance("CARD_PROVIDER_" + currency) + (approved == null ? 0 : approved);
     }
 
+    /**
+     * 11. The card holds account holds exactly the APPROVED (not yet cleared or released) authorizations
+     * (ADR 0019). Returns how far off it is.
+     */
+    public long cardHoldsDifference(String currency) {
+        Long held = jdbc.queryForObject("""
+                SELECT coalesce(sum(amount_minor), 0) FROM card_authorizations
+                WHERE status = 'APPROVED' AND currency = ?
+                """, Long.class, currency);
+        return internalBalance("CARD_HOLDS_" + currency) - (held == null ? 0 : held);
+    }
+
+    /**
+     * 12. Every approved or reversed authorization's hold is a CARD_PAYMENT taking exactly its amount
+     * from its account; every reversed one's release is a CARD_PAYMENT_REVERSAL of that hold giving it
+     * back. Returns the authorizations that don't match.
+     */
+    public List<UUID> authorizationsNotMatchingLedger() {
+        return jdbc.queryForList("""
+                SELECT a.id FROM card_authorizations a
+                WHERE a.status <> 'DECLINED' AND NOT EXISTS (
+                    SELECT 1 FROM ledger_transactions t JOIN ledger_entries e ON e.transaction_id = t.id
+                    WHERE t.id = a.hold_transaction_id AND t.type = 'CARD_PAYMENT'
+                      AND e.account_id = a.account_id AND e.amount_minor = -a.amount_minor)
+                UNION
+                SELECT a.id FROM card_authorizations a
+                WHERE a.status = 'REVERSED' AND NOT EXISTS (
+                    SELECT 1 FROM ledger_transactions t JOIN ledger_entries e ON e.transaction_id = t.id
+                    WHERE t.id = a.release_transaction_id AND t.type = 'CARD_PAYMENT_REVERSAL'
+                      AND t.reverses_id = a.hold_transaction_id
+                      AND e.account_id = a.account_id AND e.amount_minor = a.amount_minor)
+                """, UUID.class);
+    }
+
     /** 9. Operations with the external bank for longer than {@code olderThan}: reported for a human (ADR 0014). */
     public List<UUID> stuckSubmittedOperations(java.time.Duration olderThan) {
         return jdbc.queryForList(
