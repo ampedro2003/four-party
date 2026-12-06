@@ -133,6 +133,79 @@ test("N3: issue a card, reveal it, freeze it, set limits and block a category", 
   await shot(page, "04-cards", N3);
 });
 
+test("N4: a card payment shows as Pending within a second, then Released after a reversal", async ({
+  page,
+  request,
+}) => {
+  const N4 = "../../docs/design/screenshots/n4";
+  const email = `e2e-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
+  await signUp(page, email, "Rocha");
+  await expect(page.getByText("Recent activity")).toBeVisible({ timeout: 30_000 });
+
+  // Money to spend: €50 from a debit card.
+  await page.getByRole("link", { name: "Add money" }).first().click();
+  await page.getByRole("button", { name: "Add a debit card" }).click();
+  await page.getByLabel("Card number").fill("4242 4242 4242 4242");
+  await page.getByLabel("Expiry").fill("12/30");
+  await page.getByLabel("Security code").fill("123");
+  await page.getByRole("button", { name: "Add card" }).click();
+  await page.getByRole("button", { name: "€50" }).click();
+  await page.getByRole("button", { name: "Add €50.00" }).click();
+  await expect(page.getByText("€50.00 added")).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Done" }).click();
+
+  // A card, and its number (as a merchant's terminal would read it).
+  await page.getByRole("link", { name: "Cards" }).click();
+  await page.getByRole("button", { name: "New card" }).click();
+  await page.getByLabel("Name").fill("Everyday");
+  await page.getByRole("button", { name: "Create card" }).click();
+  await page.getByRole("button", { name: "Show details" }).click();
+  const number = (await page.getByText(/^4895 /).textContent())?.replaceAll(" ", "") ?? "";
+  const expiry = (await page.getByText(/^\d{2}\/\d{2}$/).textContent()) ?? "";
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByText("Recent activity")).toBeVisible();
+
+  // The stub network authorizes €3.50 at a café (what C2 will do for real).
+  const messageId = `e2e-${Date.now()}`;
+  const send = (path: string, data: object) =>
+    request.post(`http://localhost:8080/network/v1/${path}`, {
+      headers: { Authorization: "Bearer dev-network-key-change-me" },
+      data,
+    });
+  const answer = await send("authorizations", {
+    messageId,
+    stan: "000123",
+    rrn: "E2E000000123",
+    acquirerId: "stub-acquirer",
+    pan: number,
+    expMonth: Number(expiry.slice(0, 2)),
+    expYear: 2000 + Number(expiry.slice(3)),
+    amount: { amountMinor: 350, currency: "EUR" },
+    entryMode: "CONTACTLESS",
+    merchant: { name: "Coffee Corner", mcc: "5814", city: "Lisboa", country: "PT" },
+    transmittedAt: new Date().toISOString(),
+  });
+  expect((await answer.json()).responseCode).toBe("00");
+
+  // Home refreshes by itself: no reload.
+  await expect(page.getByText("Coffee Corner")).toBeVisible({ timeout: 2_500 });
+  await expect(page.getByText("Pending")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Balance" })).toContainText("€46.50");
+  await shot(page, "01-pending", N4);
+
+  // The network lost the reply and reverses: the hold is released.
+  await send("reversals", {
+    messageId: `rev-${messageId}`,
+    originalMessageId: messageId,
+    reason: "TIMEOUT",
+    transmittedAt: new Date().toISOString(),
+  });
+  await expect(page.getByText("Released: Coffee Corner")).toBeVisible({ timeout: 2_500 });
+  await expect(page.getByRole("region", { name: "Balance" })).toContainText("€50.00");
+  await shot(page, "02-released", N4);
+});
+
 test("a user the identity check rejects is told so", async ({ page }) => {
   const email = `e2e-reject-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
   await signUp(page, email, "Reject"); // the demo last name the mocked check always rejects

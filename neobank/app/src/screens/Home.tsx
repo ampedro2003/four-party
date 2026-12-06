@@ -11,9 +11,9 @@ export function initials(user: User): string {
 }
 
 export function Home({ user }: { user: User }) {
-  const accounts = useAccounts();
+  const accounts = useAccounts({ live: true });
   const main = accounts.data?.data[0];
-  const activity = useTransactions(main?.id);
+  const activity = useTransactions(main?.id, { live: true });
 
   return (
     <Screen label="Home">
