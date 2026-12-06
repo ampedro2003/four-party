@@ -27,9 +27,24 @@
   --c-positive: #4ade9a;
   --c-danger: #ff6b6b;
   --c-danger-soft: rgb(255 107 107 / 0.12);
+  --c-warning: #f5b94a;
+  --c-warning-soft: rgb(245 185 74 / 0.14);
+  --c-positive-soft: rgb(74 222 154 / 0.14);
+
+  /* Brand: the Cais gradient (balance card, logo mark, success moments) */
+  --brand-1: #3d7bff;
+  --brand-2: #8b5cf6;
+  --brand-3: #22d3ee;
+  --gradient-brand: linear-gradient(135deg, var(--brand-1) 0%, var(--brand-2) 60%, #c084fc 100%);
+  --gradient-glow: radial-gradient(60% 50% at 50% 0%, rgb(61 123 255 / 0.18), transparent 70%);
+  --shadow-card: 0 20px 40px -20px rgb(61 123 255 / 0.55), 0 8px 16px -12px rgb(0 0 0 / 0.5);
+  --c-on-brand: #ffffff;
+  --c-on-brand-secondary: rgb(255 255 255 / 0.75);
 
   /* Type */
   --font: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Balances, titles and the wordmark: a geometric display face with character (N2-app design). */
+  --font-display: "Space Grotesk Variable", var(--font);
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-md: 1rem;
@@ -62,6 +77,9 @@
   --duration-base: 220ms;
   --duration-sheet: 320ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --duration-enter: 360ms;
+  --stagger: 40ms;
 }
 
 @media (prefers-color-scheme: light) {
@@ -84,6 +102,11 @@
     --c-positive: #0c8f5f;
     --c-danger: #d33a3a;
     --c-danger-soft: rgb(211 58 58 / 0.08);
+    --c-warning: #b7791f;
+    --c-warning-soft: rgb(183 121 31 / 0.12);
+    --c-positive-soft: rgb(12 143 95 / 0.1);
+    --gradient-glow: radial-gradient(60% 50% at 50% 0%, rgb(47 107 255 / 0.12), transparent 70%);
+    --shadow-card: 0 20px 40px -20px rgb(47 107 255 / 0.45), 0 8px 16px -12px rgb(14 17 22 / 0.2);
   }
 }
 
@@ -92,5 +115,7 @@
     --duration-fast: 0ms;
     --duration-base: 0ms;
     --duration-sheet: 0ms;
+    --duration-enter: 0ms;
+    --stagger: 0ms;
   }
 }

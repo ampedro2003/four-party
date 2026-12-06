@@ -5,6 +5,10 @@ import type { components, paths } from "./schema";
 export type User = components["schemas"]["User"];
 export type Account = components["schemas"]["Account"];
 export type Transaction = components["schemas"]["Transaction"];
+export type Operation = components["schemas"]["Operation"];
+export type FundingCard = components["schemas"]["FundingCard"];
+export type BankAccount = components["schemas"]["BankAccount"];
+export type UserLookup = components["schemas"]["UserLookup"];
 export type Problem = {
   code: string;
   title: string;
@@ -61,7 +65,10 @@ export async function call<T>(request: Promise<Result<T>>): Promise<T> {
   } catch {
     throw new ApiError(0, null); // network failure: the request may or may not have arrived
   }
-  if (result.response.ok && result.data !== undefined) return result.data;
+  // A 204 (a DELETE) has no body: it succeeded all the same.
+  if (result.response.ok && (result.data !== undefined || result.response.status === 204)) {
+    return result.data as T;
+  }
   throw new ApiError(result.response.status, (result.error as Problem | undefined) ?? null);
 }
 

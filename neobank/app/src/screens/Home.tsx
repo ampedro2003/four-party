@@ -1,11 +1,9 @@
-import { useState } from "react";
 import { Link } from "react-router";
 import type { User } from "../api/client";
 import { useAccounts, useTransactions } from "../api/queries";
 import { ActivityList } from "../ui/Activity";
 import { Balance } from "../ui/Amount";
-import { Button, Icon, Logo, Notice, Screen, Skeleton, ui } from "../ui/components";
-import { AddMoneySheet } from "./AddMoneySheet";
+import { EmptyIllustration, Icon, Logo, Notice, Screen, Skeleton, ui } from "../ui/components";
 import h from "./home.module.css";
 
 export function initials(user: User): string {
@@ -16,7 +14,6 @@ export function Home({ user }: { user: User }) {
   const accounts = useAccounts();
   const main = accounts.data?.data[0];
   const activity = useTransactions(main?.id);
-  const [adding, setAdding] = useState(false);
 
   return (
     <Screen label="Home">
@@ -31,25 +28,32 @@ export function Home({ user }: { user: User }) {
       <section className={h.hero} aria-label="Balance">
         <p className={ui.label}>Main · {main?.currency ?? "EUR"}</p>
         {main ? <Balance money={main.balance} /> : <Skeleton width="60%" height="3.3rem" />}
-        <div className={h.actions}>
-          <button
-            type="button"
-            className={h.action}
-            onClick={() => setAdding(true)}
-            disabled={!main}
-          >
+        <nav className={h.actions} aria-label="Move money">
+          <Link to="/add" className={h.action} aria-disabled={!main}>
             <span className={h.actionIcon}>
               <Icon name="plus" />
             </span>
-            Add money
-          </button>
+            Add
+          </Link>
+          <Link to="/send" className={h.action}>
+            <span className={h.actionIcon}>
+              <Icon name="send" />
+            </span>
+            Send
+          </Link>
+          <Link to="/withdraw" className={h.action}>
+            <span className={h.actionIcon}>
+              <Icon name="arrowOut" />
+            </span>
+            Withdraw
+          </Link>
           <Link to="/account" className={h.action}>
             <span className={h.actionIcon}>
               <Icon name="card" />
             </span>
             Details
           </Link>
-        </div>
+        </nav>
       </section>
 
       <section aria-label="Recent activity" className={ui.stack}>
@@ -63,25 +67,19 @@ export function Home({ user }: { user: User }) {
           </div>
         ) : activity.data.data.length === 0 ? (
           <div className={h.empty}>
+            <EmptyIllustration />
             <p>Add money to get started</p>
-            <p className={ui.hint}>Top-ups show up here the moment they land.</p>
-            <Button variant="primary" full={false} onClick={() => setAdding(true)}>
+            <p className={ui.hint}>
+              From a card or a bank transfer. It shows up here the moment it lands.
+            </p>
+            <Link to="/add" className={[ui.button, ui.primary].join(" ")}>
               Add money
-            </Button>
+            </Link>
           </div>
         ) : (
           <ActivityList transactions={activity.data.data} />
         )}
       </section>
-
-      {main && (
-        <AddMoneySheet
-          open={adding}
-          onOpenChange={setAdding}
-          accountId={main.id}
-          currency={main.currency}
-        />
-      )}
     </Screen>
   );
 }
