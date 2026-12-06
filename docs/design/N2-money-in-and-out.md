@@ -116,8 +116,8 @@ still being worked on or watched for a return.
   answer is lost, the worker asks again with the same key: it can never charge a card or send a
   withdrawal twice.
 - Retries back off (1 s, 2 s, 4 s … capped at 1 minute). After a time limit (10 minutes in dev) a
-  `PENDING` operation becomes `FAILED` with `RAIL_UNAVAILABLE`, **only if the rail confirms it has no
-  record of it** (if it has one, the worker carries on as if the send had been accepted); a `SUBMITTED`
+  `PENDING` operation becomes `FAILED` with `RAIL_UNAVAILABLE`, **only if the rail confirms a cancel of
+  its key** (nothing was or will be done under it; see "Review follow-ups (PR 2)"); a `SUBMITTED`
   one is never failed by us, because the rail may have done it: it is flagged for a human instead
   (an invariant query lists `SUBMITTED` operations older than an hour).
 
@@ -299,3 +299,27 @@ N2 is done when the demo works end to end and every PR's tests pass in CI.
 - Deferred, written down: a `SUBMITTED` operation the bank has no record of, or a refund to a closed
   account, retries with backoff forever. The close guard and the rail contract make both impossible,
   and invariant 9 reports operations stuck in `SUBMITTED`; a dead-letter state comes with real rails.
+
+### Decisions made while building PR 3 (card top-ups)
+
+- **Tokenize before the idempotency transaction.** `POST /v1/funding-cards` validates, then calls
+  `CardProvider.tokenize` outside any transaction (ADR 0011), then stores the token inside the
+  idempotency transaction. A replay tokenizes again and stores nothing new; the provider keeps an unused
+  token, which costs nothing. The idempotency hash covers the provider's **fingerprint** and expiry
+  instead of the number, so the same key with a different card is still `IDEMPOTENCY_KEY_REUSED`.
+- **Duplicate cards are found by the provider's fingerprint** (partial unique index per user among active
+  cards), as real providers offer. The fake's fingerprint is an HMAC with a provider-only secret, so it
+  can't be reversed by trying every card number.
+- **The fake provider keeps only the last four digits** (its magic values live there), so the database
+  holds no card number anywhere; a test scans every table for it.
+- **Card ending 9995 declines later, 0002 at once,** so both the `PENDING → FAILED` and
+  `SUBMITTED → FAILED` paths are exercised. Only Visa and Mastercard are accepted (`CARD_NOT_SUPPORTED`).
+- **The approved top-up is a forced credit**: the card was charged, so the money is the customer's even if
+  the account was frozen meanwhile. The request itself needs an `ACTIVE` account.
+- **`transaction_id` is nullable**, with a CHECK: a card top-up has its posting exactly when `COMPLETED`;
+  every other kind always has one. On approval the posting is written first, then the guarded
+  transition names it; if the transition changes nothing, the posting is rolled back.
+- **Giving up on a card top-up uses `CardProvider.cancel`,** like withdrawals.
+- **Invariant 10:** `CARD_PROVIDER_EUR` balance plus the sum of completed card top-ups is zero.
+  Invariant 8 now counts only withdrawals and incoming transfers.
+- **The N1 top-up** is tagged `sandbox` and returns `404` when `neobank.sandbox.enabled` is off.
