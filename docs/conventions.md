@@ -92,13 +92,17 @@ unique string (a UUID is recommended), 1–255 characters. 🔍 Every `POST` dec
 - Keys are kept for at least **24 hours**.
 - The key record is written **in the same database transaction** as the effect. Either both commit or
   neither does.
+- **Exception: a `DELETE` that only removes the caller's own resource** (unlinking a card or a bank
+  account) takes no key. It is naturally idempotent: repeating it, or deleting something already
+  removed, returns the same `204`. The spec says so on the operation.
 
 Messages between the network and its members follow the same idea with the network's own message
 identifiers instead of a header; that is defined in the network spec (C2).
 
 ## 7. Retries and timeouts
 
-- Clients retry only idempotent requests: those with an `Idempotency-Key`, plus `GET`.
+- Clients retry only idempotent requests: those with an `Idempotency-Key`, plus `GET` and the
+  naturally idempotent `DELETE`s of §6.
 - Retry on timeouts, `5xx`, `429` and `409 IDEMPOTENCY_KEY_IN_PROGRESS`; never on other `4xx`.
 - Back off exponentially with jitter, and honour `Retry-After`.
 - **A timeout means "unknown", not "failed".** Retrying with the same key is how a client finds out

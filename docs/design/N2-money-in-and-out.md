@@ -98,7 +98,12 @@ PENDING ──submit──▶ SUBMITTED ──outcome──▶ COMPLETED ──(
 | request (→ `PENDING`) | none | `WITHDRAWAL`: customer −x (voluntary), `BANK_OUT_IN_TRANSIT_EUR` +x |
 | → `COMPLETED` | `CARD_TOP_UP`: `CARD_PROVIDER_EUR` −x, customer +x | `WITHDRAWAL_SETTLED`: in transit −x, `EXTERNAL_BANK_EUR` +x (internal accounts only) |
 | → `FAILED` | none | `REVERSAL` of the request posting (`reverses_id` set): customer +x |
-| → `RETURNED` (after `COMPLETED`) | — | `WITHDRAWAL_RETURN`: `EXTERNAL_BANK_EUR` −x, customer +x (a credit, never blocked) |
+| → `RETURNED` (after `COMPLETED`) | — | `WITHDRAWAL_RETURN`: `EXTERNAL_BANK_EUR` −x, customer +x |
+
+Money coming back (a refund or a return) is a **forced credit**, a new posting rule: the bank owes it
+whatever the account's state, so it posts on an `ACTIVE` or `FROZEN` account. Only a `CLOSED` account
+refuses it, and closing is refused (`409 OPERATIONS_IN_PROGRESS`) while any of the user's operations is
+still being worked on or watched for a return.
 
 ### The worker
 
@@ -111,7 +116,8 @@ PENDING ──submit──▶ SUBMITTED ──outcome──▶ COMPLETED ──(
   answer is lost, the worker asks again with the same key: it can never charge a card or send a
   withdrawal twice.
 - Retries back off (1 s, 2 s, 4 s … capped at 1 minute). After a time limit (10 minutes in dev) a
-  `PENDING` operation the rail never accepted becomes `FAILED` with `RAIL_UNAVAILABLE`; a `SUBMITTED`
+  `PENDING` operation becomes `FAILED` with `RAIL_UNAVAILABLE`, **only if the rail confirms it has no
+  record of it** (if it has one, the worker carries on as if the send had been accepted); a `SUBMITTED`
   one is never failed by us, because the rail may have done it: it is flagged for a human instead
   (an invariant query lists `SUBMITTED` operations older than an hour).
 
@@ -142,7 +148,9 @@ separate system that happens to share a process.
 | IBAN ending `0002` | Withdrawal rejected at submission (`ACCOUNT_INVALID`) |
 | Any other valid IBAN | Completed after ~5 s |
 
-All numbers must still pass Luhn / IBAN mod-97 validation; invalid ones are refused by our own API
+The IBAN suffixes are the last four characters of any country's IBAN. They work with IBANs whose last
+digits are a free account number (German ones, for example); a Portuguese IBAN ends in national check
+digits, which can never be 01. All numbers must still pass Luhn / IBAN mod-97 validation; invalid ones are refused by our own API
 (`400`) before reaching the fake.
 
 ## Funding cards (ADR candidate C)
@@ -166,7 +174,10 @@ All numbers must still pass Luhn / IBAN mod-97 validation; invalid ones are refu
 - `POST /v1/bank-accounts`, `GET /v1/bank-accounts`, `DELETE /v1/bank-accounts/{id}`.
 - `POST /v1/accounts/{id}/withdrawals` with `bankAccountId`, `amount` → `202` with the operation;
   `INSUFFICIENT_FUNDS` at once if the balance is short.
-- `GET /v1/operations/{id}` and `GET /v1/operations?status=…` so the app can follow progress.
+- `GET /v1/operations/{id}` so the app can follow progress. A list (`GET /v1/operations`) waits until
+  a screen needs it; history already carries each operation's status.
+- A completed withdrawal is watched for a return for a window (`neobank.operations.return-window`, two
+  minutes in dev; weeks in reality), then no longer.
 
 ## Incoming bank transfers
 
@@ -220,10 +231,10 @@ card top-ups instead.
 | `POST /v1/funding-cards` | required | `201` card |
 | `GET /v1/funding-cards`, `DELETE /v1/funding-cards/{id}` | `DELETE`: not needed | |
 | `POST /v1/bank-accounts` | required | `201` bank account |
-| `GET /v1/bank-accounts`, `DELETE /v1/bank-accounts/{id}` | | |
+| `GET /v1/bank-accounts`, `DELETE /v1/bank-accounts/{id}` | `DELETE`: not needed (naturally idempotent, conventions §6) | |
 | `POST /v1/accounts/{id}/card-top-ups` | required | `202` operation |
 | `POST /v1/accounts/{id}/withdrawals` | required | `202` operation |
-| `GET /v1/operations`, `GET /v1/operations/{id}` | | |
+| `GET /v1/operations/{id}` | | |
 | `POST /v1/sandbox/incoming-transfers` | required | `202` |
 
 New error codes: `USER_NOT_FOUND`, `CANNOT_TRANSFER_TO_SELF`, `CARD_INVALID`, `CARD_EXPIRED`,
@@ -275,3 +286,16 @@ changes through `contract-reviewer`.
 5. **App N2 screens** (`feature/add-app-money-in-and-out`).
 
 N2 is done when the demo works end to end and every PR's tests pass in CI.
+
+### Review follow-ups (PR 2)
+
+- **Giving up needs a confirmed cancel at the rail.** `ExternalBank.cancel(key)` replaced the
+  "no record" check (ADR 0014); the fake holds the key with a `REJECTED`/`CANCELLED` placeholder, so a
+  late `send` is refused. If a transition still finds the operation already moved after the bank
+  accepted, the worker logs an error.
+- **An incoming transfer already credited is acknowledged as credited whatever the account's state is
+  now**: the worker checks `external_operations` by bank reference before looking at the account.
+- **Rescheduling is guarded by the lease value.**
+- Deferred, written down: a `SUBMITTED` operation the bank has no record of, or a refund to a closed
+  account, retries with backoff forever. The close guard and the rail contract make both impossible,
+  and invariant 9 reports operations stuck in `SUBMITTED`; a dead-letter state comes with real rails.
