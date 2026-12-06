@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Neobank API
-  version: 1.6.0
+  version: 1.7.0
   description: >-
     The API of the neobank (card issuer) for its customers: users, accounts and their ledger
     history.
@@ -50,6 +50,10 @@ tags:
     description: Money moving in and out of an account.
   - name: Bank accounts
     description: The caller's own accounts at other banks, to withdraw to.
+  - name: Cards
+    description: >-
+      Virtual debit cards Cais issues on the caller's account: freeze, limits, blocked merchant
+      categories, and revealing the number.
   - name: Funding cards
     description: >-
       The caller's debit cards at other banks, to top up from. Only the provider's token and display
@@ -352,6 +356,215 @@ paths:
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/cards:
+    post:
+      operationId: issueCard
+      tags: [Cards]
+      summary: Get a new virtual card.
+      description: >-
+        Issues a virtual debit card on the caller's main account, ACTIVE at once, valid for three years,
+        with default limits of 100000 minor units per payment and 200000 per day and nothing blocked. At
+        most 3 cards that aren't cancelled. The response never carries the full number; reveal it with
+        GET /v1/cards/{cardId}/details.
+
+
+        Errors: `400 VALIDATION_FAILED` (name 1 to 30 characters), `400 MALFORMED_REQUEST`,
+        `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`,
+        `409 USER_NOT_ACTIVE`, `409 ACCOUNT_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 TOO_MANY_CARDS`,
+        `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssueCardRequest'
+      responses:
+        '201':
+          description: The new card.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+    get:
+      operationId: listCards
+      tags: [Cards]
+      summary: My cards.
+      description: >-
+        The caller's cards that aren't cancelled, oldest first, in one page (at most 3).
+
+
+        Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
+      responses:
+        '200':
+          description: The cards.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Card'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/cards/{cardId}:
+    get:
+      operationId: getCard
+      tags: [Cards]
+      summary: One of my cards.
+      description: >-
+        One of the caller's cards, in any status.
+
+
+        Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`.
+      parameters:
+        - $ref: '#/components/parameters/CardId'
+      responses:
+        '200':
+          description: The card.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+    patch:
+      operationId: updateCard
+      tags: [Cards]
+      summary: Freeze or unfreeze a card, rename it, set its limits or block merchant categories.
+      description: >-
+        Sets the given fields to the given values; fields left out keep theirs. `status` FROZEN stops
+        the card at once (every payment is declined); ACTIVE makes it usable again. `blockedCategories`
+        replaces the whole list. Limits are in minor units of the account's currency: per payment 1 to
+        500000, per day 1 to 1000000, and per payment no more than per day. Setting values is naturally
+        idempotent, so no Idempotency-Key is needed (conventions §6).
+
+
+        Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`,
+        `401 USER_CLOSED`, `404 NOT_FOUND`, `409 CARD_CANCELLED`, `415 UNSUPPORTED_MEDIA_TYPE`,
+        `422 LIMIT_OUT_OF_RANGE`.
+      parameters:
+        - $ref: '#/components/parameters/CardId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCardRequest'
+      responses:
+        '200':
+          description: The card, updated.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+    delete:
+      operationId: cancelCard
+      tags: [Cards]
+      summary: Cancel a card for good.
+      description: >-
+        Ends the card: it can never be used or changed again and leaves the list (GET by id still shows
+        it, CANCELLED). Cancelling a cancelled card succeeds again, so no Idempotency-Key is needed.
+        Closing the account cancels every card.
+
+
+        Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`.
+      parameters:
+        - $ref: '#/components/parameters/CardId'
+      responses:
+        '204':
+          description: Cancelled.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/cards/{cardId}/details:
+    get:
+      operationId: getCardDetails
+      tags: [Cards]
+      summary: Show a card's full number and security code.
+      description: >-
+        The number, expiry and security code, for the cardholder to use the card. The response is
+        `Cache-Control: no-store`, so nothing on the way keeps it. Every reveal is logged (without
+        the number).
+
+
+        Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`,
+        `409 CARD_CANCELLED`.
+      parameters:
+        - $ref: '#/components/parameters/CardId'
+      responses:
+        '200':
+          description: The card's details.
+          headers:
+            Request-Id:
+              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevealedCard'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
   /v1/funding-cards:
@@ -873,6 +1086,14 @@ paths:
 
 components:
   parameters:
+    CardId:
+      name: cardId
+      in: path
+      required: true
+      schema:
+        type: string
+      example: crd_01JDQ7ZK3M8X4VYB2N6T9RCWHF
+
     AccountId:
       name: accountId
       in: path
@@ -1139,6 +1360,123 @@ components:
           enum: [ACTIVE, REMOVED]
         createdAt:
           $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+
+    MerchantCategory:
+      type: string
+      description: >-
+        A group of merchants a card can block: GAMBLING, CRYPTO, ADULT, CASH (ATMs), TRAVEL, ONLINE
+        (payments where the card isn't present). Clients must tolerate new values.
+      enum: [GAMBLING, CRYPTO, ADULT, CASH, TRAVEL, ONLINE]
+
+    CardLimits:
+      type: object
+      required: [perPaymentMinor, dailyMinor, currency]
+      additionalProperties: false
+      properties:
+        perPaymentMinor:
+          type: integer
+          format: int64
+        dailyMinor:
+          type: integer
+          format: int64
+        currency:
+          type: string
+          example: EUR
+
+    Card:
+      type: object
+      required: [id, name, last4, expMonth, expYear, status, limits, blockedCategories, accountId, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^crd_'
+        name:
+          type: string
+        last4:
+          type: string
+          pattern: '^[0-9]{4}$'
+        expMonth:
+          type: integer
+        expYear:
+          type: integer
+        status:
+          type: string
+          description: ACTIVE, FROZEN or CANCELLED. Clients must tolerate new values.
+          enum: [ACTIVE, FROZEN, CANCELLED]
+        limits:
+          $ref: '#/components/schemas/CardLimits'
+        blockedCategories:
+          type: array
+          items:
+            $ref: '#/components/schemas/MerchantCategory'
+        accountId:
+          allOf:
+            - $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+          pattern: '^acc_'
+        createdAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+
+    IssueCardRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 30
+          description: The user's label, for example "Online shopping". Trimmed.
+
+    UpdateCardRequest:
+      type: object
+      description: >-
+        Every field is optional; a field left out keeps its value. The request applies whole or not at
+        all. `blockedCategories: []` unblocks every category.
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [ACTIVE, FROZEN]
+        name:
+          type: string
+          minLength: 1
+          maxLength: 30
+        limits:
+          type: object
+          properties:
+            perPaymentMinor:
+              type: integer
+              format: int64
+              minimum: 1
+              maximum: 500000
+            dailyMinor:
+              type: integer
+              format: int64
+              minimum: 1
+              maximum: 1000000
+          additionalProperties: false
+        blockedCategories:
+          type: array
+          items:
+            $ref: '#/components/schemas/MerchantCategory'
+
+    RevealedCard:
+      type: object
+      required: [number, expMonth, expYear, cvv]
+      additionalProperties: false
+      properties:
+        number:
+          type: string
+          pattern: '^[0-9]{16}$'
+        expMonth:
+          type: integer
+        expYear:
+          type: integer
+        cvv:
+          type: string
+          pattern: '^[0-9]{3}$'
 
     FundingCard:
       type: object

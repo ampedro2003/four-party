@@ -146,6 +146,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My cards.
+         * @description The caller's cards that aren't cancelled, oldest first, in one page (at most 3).
+         *
+         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
+         */
+        get: operations["listCards"];
+        put?: never;
+        /**
+         * Get a new virtual card.
+         * @description Issues a virtual debit card on the caller's main account, ACTIVE at once, valid for three years, with default limits of 100000 minor units per payment and 200000 per day and nothing blocked. At most 3 cards that aren't cancelled. The response never carries the full number; reveal it with GET /v1/cards/{cardId}/details.
+         *
+         *     Errors: `400 VALIDATION_FAILED` (name 1 to 30 characters), `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `409 USER_NOT_ACTIVE`, `409 ACCOUNT_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 TOO_MANY_CARDS`, `422 IDEMPOTENCY_KEY_REUSED`.
+         */
+        post: operations["issueCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cards/{cardId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of my cards.
+         * @description One of the caller's cards, in any status.
+         *
+         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`.
+         */
+        get: operations["getCard"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a card for good.
+         * @description Ends the card: it can never be used or changed again and leaves the list (GET by id still shows it, CANCELLED). Cancelling a cancelled card succeeds again, so no Idempotency-Key is needed. Closing the account cancels every card.
+         *
+         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`.
+         */
+        delete: operations["cancelCard"];
+        options?: never;
+        head?: never;
+        /**
+         * Freeze or unfreeze a card, rename it, set its limits or block merchant categories.
+         * @description Sets the given fields to the given values; fields left out keep theirs. `status` FROZEN stops the card at once (every payment is declined); ACTIVE makes it usable again. `blockedCategories` replaces the whole list. Limits are in minor units of the account's currency: per payment 1 to 500000, per day 1 to 1000000, and per payment no more than per day. Setting values is naturally idempotent, so no Idempotency-Key is needed (conventions §6).
+         *
+         *     Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`, `409 CARD_CANCELLED`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 LIMIT_OUT_OF_RANGE`.
+         */
+        patch: operations["updateCard"];
+        trace?: never;
+    };
+    "/v1/cards/{cardId}/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show a card's full number and security code.
+         * @description The number, expiry and security code, for the cardholder to use the card. The response is `Cache-Control: no-store`, so nothing on the way keeps it. Every reveal is logged (without the number).
+         *
+         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`, `409 CARD_CANCELLED`.
+         */
+        get: operations["getCardDetails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/funding-cards": {
         parameters: {
             query?: never;
@@ -550,6 +634,58 @@ export interface components {
             status: "ACTIVE" | "REMOVED";
             createdAt: components["schemas"]["Timestamp"];
         };
+        /**
+         * @description A group of merchants a card can block: GAMBLING, CRYPTO, ADULT, CASH (ATMs), TRAVEL, ONLINE (payments where the card isn't present). Clients must tolerate new values.
+         * @enum {string}
+         */
+        MerchantCategory: "GAMBLING" | "CRYPTO" | "ADULT" | "CASH" | "TRAVEL" | "ONLINE";
+        CardLimits: {
+            /** Format: int64 */
+            perPaymentMinor: number;
+            /** Format: int64 */
+            dailyMinor: number;
+            /** @example EUR */
+            currency: string;
+        };
+        Card: {
+            id: components["schemas"]["Id"];
+            name: string;
+            last4: string;
+            expMonth: number;
+            expYear: number;
+            /**
+             * @description ACTIVE, FROZEN or CANCELLED. Clients must tolerate new values.
+             * @enum {string}
+             */
+            status: "ACTIVE" | "FROZEN" | "CANCELLED";
+            limits: components["schemas"]["CardLimits"];
+            blockedCategories: components["schemas"]["MerchantCategory"][];
+            accountId: components["schemas"]["Id"];
+            createdAt: components["schemas"]["Timestamp"];
+        };
+        IssueCardRequest: {
+            /** @description The user's label, for example "Online shopping". Trimmed. */
+            name: string;
+        };
+        /** @description Every field is optional; a field left out keeps its value. The request applies whole or not at all. `blockedCategories: []` unblocks every category. */
+        UpdateCardRequest: {
+            /** @enum {string} */
+            status?: "ACTIVE" | "FROZEN";
+            name?: string;
+            limits?: {
+                /** Format: int64 */
+                perPaymentMinor?: number;
+                /** Format: int64 */
+                dailyMinor?: number;
+            };
+            blockedCategories?: components["schemas"]["MerchantCategory"][];
+        };
+        RevealedCard: {
+            number: string;
+            expMonth: number;
+            expYear: number;
+            cvv: string;
+        };
         FundingCard: {
             id: components["schemas"]["Id"];
             /**
@@ -694,6 +830,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @example crd_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+        CardId: string;
         /** @example acc_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
         AccountId: string;
         /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
@@ -915,6 +1053,177 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+        };
+    };
+    listCards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cards. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Card"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    issueCard: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueCardRequest"];
+            };
+        };
+        responses: {
+            /** @description The new card. */
+            201: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    getCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example crd_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                cardId: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The card. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    cancelCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example crd_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                cardId: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled. */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    updateCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example crd_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                cardId: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCardRequest"];
+            };
+        };
+        responses: {
+            /** @description The card, updated. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    getCardDetails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example crd_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                cardId: components["parameters"]["CardId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The card's details. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    /** @example no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevealedCard"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     listFundingCards: {

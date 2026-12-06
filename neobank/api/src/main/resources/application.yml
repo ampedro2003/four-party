@@ -62,6 +62,12 @@ neobank:
     # "returned" IBAN (ending 0001) sends the money back.
     settle-delay: PT5S
     return-delay: PT10S
+  cards:
+    # Issued cards (N3 design; ADR 0018). Development keys only: anywhere real, set them from secrets.
+    bin: "489537"
+    pan-key: ${NEOBANK_CARDS_PAN_KEY:JY2TrY4sVSDZ9CIyMNbGcgYjEVAbRUxLd1uc7mNyOoM=}
+    pan-hash-key: ${NEOBANK_CARDS_PAN_HASH_KEY:RoHlvaBhpaYu5+v7DKSRk5keLFZRxaCsmEf/yCjUAGY=}
+    cvv-key: ${NEOBANK_CARDS_CVV_KEY:7xJUt1p/XB5S2eI4Mn30IF7snnU/envhsIFCYZ9r1HE=}
   fake-card:
     # The fake card provider (ADR 0015): how long a charge takes to be approved, and its key for card
     # fingerprints (stands in for a secret only the provider has).
