@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: Card network — issuer interface
-  version: 1.1.0
+  version: 1.2.0
   description: >-
     The messages the network sends to an issuing member, with ISO 8583 meaning over JSON (ADR 0020).
 
@@ -37,12 +37,24 @@ info:
     the cardholder even if the hold has already expired or been released. `batchId` and each record's
     `clearingId` are idempotency keys: a batch or record seen before is applied once. Answer `200` only
     once the whole batch is applied; any other answer means "not applied", and the network sends the
-    same batch again, with backoff, until it gets `200`. The network waits 30 seconds for an answer;
+    same batch again, with backoff from 1 second doubling up to a minute, until it gets `200`. The
+    network waits 30 seconds for an answer;
     the same batch may then arrive again, even while the first delivery is still being applied, so an
     issuer must apply each `clearingId` once under concurrency too. The network never reuses a
     `batchId` for different records. Issuers must implement this operation before any acquirer of
     theirs starts clearing: until then, batches wait at the network and the issuer's settlement is held
     up.
+
+
+    **Settlement** (ADR 0029): when a settlement cycle closes, the network pushes each issuer one report
+    per currency, only after all of that issuer's clearing in the cycle was delivered. Every line is a
+    clearing record the issuer has already received, with its interchange (paid to the issuer) and the
+    issuer's scheme fee (basis points of the amount, rounded half up to a minor unit). The issuer pays
+    `gross − interchange + schemeFees`. `reportId` is the idempotency key; answer `200` once the report
+    is recorded, and record each `reportId` once even if it arrives twice at the same time. As with
+    clearing, anything else means "send again": the network waits 30 seconds for an answer, then retries
+    with backoff from 1 second doubling up to a minute, until it gets `200`. An issuer that does not yet
+    implement this operation is retried, and alerted on, until it does.
 
 
     Authentication: `Authorization: Bearer <key>`, the key the issuer registered with the network
@@ -60,6 +72,8 @@ tags:
     description: Approving or declining card payments and releasing holds.
   - name: Clearing
     description: Final amounts for approved payments.
+  - name: Settlement
+    description: What the issuer owes, per cycle.
 
 paths:
   /v1/authorizations:
@@ -135,6 +149,37 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/IssuerClearingBatchResponse'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/settlement-reports:
+    post:
+      operationId: receiveSettlementReport
+      tags: [Settlement]
+      summary: Receive the issuer's settlement report for a cycle and currency.
+      description: >-
+        The issuer records the report (reconciling it against its own clearing is up to the issuer) and
+        answers `200` naming it. A report already received is answered the same way.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssuerSettlementReport'
+      responses:
+        '200':
+          description: Recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reportId]
+                additionalProperties: false
+                properties:
+                  reportId:
+                    $ref: '../../common/v1/common.yaml#/components/schemas/Id'
         '400':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '401':
@@ -342,3 +387,74 @@ components:
       properties:
         batchId:
           $ref: '#/components/schemas/MessageId'
+
+    IssuerSettlementReport:
+      type: object
+      required: [reportId, cycleId, businessDate, currency, rates, recordCount, gross, interchange, schemeFees, net, direction, lines]
+      additionalProperties: false
+      properties:
+        reportId:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        cycleId:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        businessDate:
+          type: string
+          format: date
+          description: The settlement date (the UTC date the cycle was closed); the net amount moves between settlement accounts on it.
+        currency:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
+        rates:
+          type: object
+          description: The rates behind every line, in basis points.
+          required: [interchangeBps, schemeFeeBps]
+          additionalProperties: false
+          properties:
+            interchangeBps:
+              type: integer
+              minimum: 0
+            schemeFeeBps:
+              type: integer
+              minimum: 0
+        recordCount:
+          type: integer
+          minimum: 1
+        gross:
+          description: The sum of the lines' amounts.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        interchange:
+          description: The sum of the lines' interchange.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        schemeFees:
+          description: The sum of the lines' scheme fees, paid by this member to the network.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        net:
+          description: The amount to pay or receive (never negative; see `direction`).
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        direction:
+          type: string
+          description: Whether this member pays `net` or receives it (`RECEIVE` when `net` is zero).
+          enum: [PAY, RECEIVE]
+        lines:
+          type: array
+          description: Every record settled for this issuer in the cycle and currency.
+          items:
+            $ref: '#/components/schemas/IssuerSettlementLine'
+
+    IssuerSettlementLine:
+      type: object
+      required: [clearingId, originalMessageId, amount, interchange, schemeFee]
+      additionalProperties: false
+      properties:
+        clearingId:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        originalMessageId:
+          description: The `messageId` of the authorization, as the network sent it to the issuer.
+          $ref: '#/components/schemas/MessageId'
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        interchange:
+          description: Paid by the acquirer to the issuer for this record.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        schemeFee:
+          description: Paid by the issuer to the network for this record.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'

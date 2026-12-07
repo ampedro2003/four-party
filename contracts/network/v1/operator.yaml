@@ -4,17 +4,27 @@
 openapi: 3.1.0
 info:
   title: Card network — operator API
-  version: 1.0.0
+  version: 1.1.0
   description: >-
     How the network's operator registers members (issuers and acquirers) and the card number prefixes
     (BINs) each issuer owns. Not for members: they use the issuer and acquirer interfaces.
 
 
-    Public IDs are prefixed strings: `mem_` member, `bin_` BIN range.
+    Public IDs are prefixed strings: `mem_` member, `bin_` BIN range, `stc_` settlement cycle, `str_`
+    settlement report.
+
+
+    **Settlement** (ADR 0029): closing a cycle takes every accepted clearing record not yet settled,
+    fixes each record's fees (basis points of its amount, rounded half up to a minor unit) and computes
+    one net position per member and currency: a non-negative `net` with a `direction`, `PAY` or
+    `RECEIVE`. For every currency, what members receive minus what they pay equals the network's fees
+    with the opposite sign: received + fees = paid. A daily cut-off at 22:00 UTC also closes a cycle; a
+    cycle with no records is valid.
 
 
     Writes are idempotent by nature: `PUT` sets a resource to the stated value and `DELETE` removes it,
-    so retrying either is safe and needs no `Idempotency-Key`. The exception is
+    so retrying either is safe and needs no `Idempotency-Key`. `POST /v1/settlement-cycles` takes an
+    `Idempotency-Key`: the same key returns the cycle it closed. Another exception is
     `POST /v1/members/{code}/key-rotations`: each call issues a new key, and a retry simply leaves
     the newest one valid.
 
@@ -32,6 +42,7 @@ tags:
   - name: Members
   - name: BINs
   - name: Routes
+  - name: Settlement
 
 paths:
   /v1/members:
@@ -251,6 +262,83 @@ paths:
         '404':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
+  /v1/settlement-cycles:
+    post:
+      operationId: closeSettlementCycle
+      tags: [Settlement]
+      summary: Close the open settlement cycle.
+      description: >-
+        Takes every accepted clearing record not yet settled into a new cycle and queues the issuers'
+        reports. With a key already used, returns that cycle with `Idempotent-Replayed: true`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: The closed cycle.
+          headers:
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettlementCycle'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+    get:
+      operationId: listSettlementCycles
+      tags: [Settlement]
+      summary: Settlement cycles, newest first.
+      description: Cursor pagination (conventions §8).
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/Limit'
+        - $ref: '../../common/v1/common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of cycles.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SettlementCycle'
+                  nextCursor:
+                    type: string
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/settlement-cycles/{id}:
+    get:
+      operationId: getSettlementCycle
+      tags: [Settlement]
+      summary: One settlement cycle with its positions.
+      description: The positions of every member in the cycle, and the network's fees.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+      responses:
+        '200':
+          description: The cycle.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettlementCycle'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
 components:
   securitySchemes:
     operatorKey:
@@ -362,3 +450,78 @@ components:
           $ref: '#/components/schemas/MemberCode'
         prefix:
           $ref: '#/components/schemas/BinPrefix'
+
+    SettlementCycle:
+      type: object
+      required: [id, businessDate, closedAt, rates, recordCount, positions, networkFees]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        businessDate:
+          type: string
+          format: date
+          description: The settlement date (the UTC date the cycle was closed); members book settlement on it.
+        closedAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+        rates:
+          type: object
+          description: The fee rates used, in basis points.
+          required: [interchangeBps, acquirerFeeBps, issuerFeeBps]
+          additionalProperties: false
+          properties:
+            interchangeBps:
+              type: integer
+              minimum: 0
+            acquirerFeeBps:
+              type: integer
+              minimum: 0
+            issuerFeeBps:
+              type: integer
+              minimum: 0
+        recordCount:
+          type: integer
+          minimum: 0
+        positions:
+          type: array
+          items:
+            $ref: '#/components/schemas/SettlementPosition'
+        networkFees:
+          type: array
+          description: The scheme fees the network keeps, per currency.
+          items:
+            $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+
+    SettlementPosition:
+      type: object
+      required: [reportId, member, role, currency, recordCount, gross, interchange, schemeFees, net, direction]
+      additionalProperties: false
+      properties:
+        reportId:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        member:
+          type: string
+          description: The member's code.
+        role:
+          type: string
+          enum: [ISSUER, ACQUIRER]
+        currency:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
+        recordCount:
+          type: integer
+          minimum: 1
+        gross:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        interchange:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        schemeFees:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        net:
+          description: >-
+            Never negative; see `direction`. An issuer pays `gross − interchange + schemeFees`, an
+            acquirer receives `gross − interchange − schemeFees`.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        direction:
+          type: string
+          description: Whether the member pays `net` or receives it (`RECEIVE` when `net` is zero).
+          enum: [PAY, RECEIVE]

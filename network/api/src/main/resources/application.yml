@@ -36,6 +36,16 @@ network:
     # The issuer clearing outbox worker (ADR 0028).
     outbox-scheduler-enabled: true
     outbox-interval: PT2S
+  settlement:
+    # Fees per record in basis points, rounded half up (ADR 0029): interchange from acquirer to
+    # issuer, and the network's scheme fee from each side.
+    interchange-bps: 20
+    acquirer-fee-bps: 2
+    issuer-fee-bps: 1
+    # Issuer settlement reports outbox, and the daily cut-off (UTC; "-" turns it off).
+    outbox-scheduler-enabled: true
+    outbox-interval: PT2S
+    cutoff-cron: ${NETWORK_SETTLEMENT_CUTOFF_CRON:0 0 22 * * *}
   bootstrap:
     # Development members (C1 design): the neobank as issuer `cais`, and a stub acquirer.
     enabled: true
