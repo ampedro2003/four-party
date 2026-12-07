@@ -84,6 +84,10 @@ class LedgerServiceTest {
         assertThat(TestUsers.balance(api, user, accountId)).isEqualTo(-500);
         assertThat(invariants.negativeCustomerBalances()).contains(account);
         assertThat(invariants.balancesNotMatchingEntries()).isEmpty();
+
+        // Put it back: the database is shared, and later classes check that no balance is negative.
+        post(Posting.credit(account, 1_500, "EUR"), Posting.forcedDebit(funding, 1_500, "EUR"));
+        assertThat(invariants.negativeCustomerBalances()).doesNotContain(account);
     }
 
     @Test
