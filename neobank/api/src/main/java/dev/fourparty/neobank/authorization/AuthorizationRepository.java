@@ -4,6 +4,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -14,7 +15,8 @@ import org.springframework.stereotype.Repository;
 public class AuthorizationRepository {
 
     private static final String COLUMNS = "id, message_id, request_hash, card_id, account_id, amount_minor, currency,"
-            + " merchant_name, response_code, authorization_code, status, hold_transaction_id, created_at";
+            + " merchant_name, response_code, authorization_code, status, hold_transaction_id, created_at,"
+            + " clearing_transaction_id";
 
     private final JdbcTemplate jdbc;
 
@@ -121,6 +123,76 @@ public class AuthorizationRepository {
                 """, releaseTransactionId, Timestamp.from(now), id);
     }
 
+    /** APPROVED → EXPIRED with the release posted (N5), guarded like a reversal. */
+    int markExpired(UUID id, UUID releaseTransactionId, Instant now) {
+        return jdbc.update("""
+                UPDATE card_authorizations SET status = 'EXPIRED', release_transaction_id = ?, reversed_at = ?
+                WHERE id = ? AND status = 'APPROVED'
+                """, releaseTransactionId, Timestamp.from(now), id);
+    }
+
+    /** APPROVED → CLEARED: the hold became a debit, and the uncaptured rest (if any) was released. */
+    int markClearedFromHold(
+            UUID id, long amountMinor, UUID clearingTransactionId, UUID releaseTransactionId, Instant now) {
+        return jdbc.update("""
+                UPDATE card_authorizations SET status = 'CLEARED', cleared_amount_minor = ?, clearing_transaction_id = ?,
+                    release_transaction_id = ?, cleared_at = ?
+                WHERE id = ? AND status = 'APPROVED'
+                """, amountMinor, clearingTransactionId, releaseTransactionId, Timestamp.from(now), id);
+    }
+
+    /** A released (REVERSED or EXPIRED) authorization cleared late: it keeps its status (N5). */
+    int markClearedLate(UUID id, long amountMinor, UUID clearingTransactionId, Instant now) {
+        return jdbc.update("""
+                UPDATE card_authorizations SET cleared_amount_minor = ?, clearing_transaction_id = ?, cleared_at = ?
+                WHERE id = ? AND status IN ('REVERSED', 'EXPIRED') AND clearing_transaction_id IS NULL
+                """, amountMinor, clearingTransactionId, Timestamp.from(now), id);
+    }
+
+    /** Message ids of APPROVED authorizations older than the cutoff: candidates for hold expiry. */
+    List<String> approvedBefore(Instant cutoff, int limit) {
+        return jdbc.queryForList(
+                "SELECT message_id FROM card_authorizations WHERE status = 'APPROVED' AND created_at < ? ORDER BY created_at LIMIT ?",
+                String.class,
+                Timestamp.from(cutoff),
+                limit);
+    }
+
+    boolean accountClosed(UUID accountId) {
+        return Boolean.TRUE.equals(
+                jdbc.queryForObject("SELECT status = 'CLOSED' FROM accounts WHERE id = ?", Boolean.class, accountId));
+    }
+
+    boolean clearingExists(String clearingId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM card_clearings WHERE clearing_id = ?)", Boolean.class, clearingId));
+    }
+
+    void insertClearing(
+            String clearingId,
+            String batchId,
+            String originalMessageId,
+            UUID authorizationId,
+            long amountMinor,
+            String currency,
+            String outcome,
+            Instant now) {
+        jdbc.update(
+                """
+                INSERT INTO card_clearings (clearing_id, batch_id, original_message_id, authorization_id, amount_minor,
+                    currency, outcome, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                clearingId,
+                batchId,
+                originalMessageId,
+                authorizationId,
+                amountMinor,
+                currency,
+                outcome,
+                Timestamp.from(now));
+    }
+
     private static Authorization authorization(ResultSet rs, int rowNum) throws SQLException {
         return new Authorization(
                 rs.getObject("id", UUID.class),
@@ -135,6 +207,7 @@ public class AuthorizationRepository {
                 rs.getString("authorization_code"),
                 rs.getString("status"),
                 rs.getObject("hold_transaction_id", UUID.class),
-                rs.getTimestamp("created_at").toInstant());
+                rs.getTimestamp("created_at").toInstant(),
+                rs.getObject("clearing_transaction_id", UUID.class));
     }
 }

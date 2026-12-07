@@ -41,3 +41,4 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0027](0027-till-keeps-its-key-behind-a-narrow-proxy.md) | The till keeps its API key in a narrow server-side proxy | Accepted |
 | [0028](0028-clearing-is-checked-against-the-authorization-and-pushed-to-issuers.md) | Clearing records are checked against the authorization and pushed to issuers through an outbox | Accepted |
 | [0029](0029-settlement-cycles-net-positions-and-fees.md) | Settlement runs in cycles of net positions, with fees per record in basis points | Accepted |
+| [0030](0030-issuer-clearing-hold-expiry-and-settlement-accounting.md) | The issuer clears from the hold, debits late presentments, expires holds after 7 days and books settlement as reported | Accepted |

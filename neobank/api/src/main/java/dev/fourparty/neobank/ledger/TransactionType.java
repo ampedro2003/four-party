@@ -19,5 +19,12 @@ public enum TransactionType {
     /** An approved card payment: the amount is held (customer → card holds) until clearing (ADR 0019). */
     CARD_PAYMENT,
     /** A card payment's hold released, after a reversal ({@code reverses_id} is the hold). */
-    CARD_PAYMENT_REVERSAL
+    CARD_PAYMENT_REVERSAL,
+    /**
+     * A card payment's final amount (N5): from the hold to what we owe the network, or, if the hold was
+     * already released, straight from the customer (a forced debit).
+     */
+    CARD_CLEARING,
+    /** Internal only: a settlement report booked (N5): owed to the network, interchange, fees, paid. */
+    CARD_SETTLEMENT
 }

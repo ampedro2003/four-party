@@ -237,17 +237,57 @@ public class AuthorizationService {
         });
     }
 
-    private void release(Authorization approved, Instant now) {
+    /**
+     * Releases holds older than {@code maxAge} (N5): each in its own transaction, under its message lock,
+     * so it can't interleave with a clearing record or a reversal for it. Returns how many expired.
+     */
+    public int expireHolds(java.time.Duration maxAge, int limit) {
+        Instant cutoff = clock.instant().minus(maxAge);
+        int expired = 0;
+        for (String messageId : authorizations.approvedBefore(cutoff, limit)) {
+            try {
+                Boolean done = transactions.execute(status -> {
+                    authorizations.lockMessage(messageId);
+                    Optional<Authorization> found = authorizations
+                            .find(messageId)
+                            .filter(a -> a.status().equals("APPROVED")
+                                    && a.createdAt().isBefore(cutoff));
+                    found.ifPresent(approved -> expire(approved, clock.instant()));
+                    return found.isPresent();
+                });
+                expired += Boolean.TRUE.equals(done) ? 1 : 0;
+            } catch (RuntimeException e) {
+                // One bad hold must not block the others behind it (they are taken oldest first).
+                log.error("Hold {} not expired", messageId, e);
+            }
+        }
+        return expired;
+    }
+
+    private void expire(Authorization approved, Instant now) {
+        UUID release = postRelease(approved, approved.amountMinor(), "Expired: " + approved.merchantName());
+        if (authorizations.markExpired(approved.id(), release, now) != 1) {
+            throw new IllegalStateException("Authorization " + approved.messageId() + " changed while expiring");
+        }
+        log.info("Authorization {} expired; hold released", approved.messageId());
+    }
+
+    /** Gives (part of) a hold back to the cardholder: CARD_PAYMENT_REVERSAL of the hold (ADR 0019). */
+    UUID postRelease(Authorization approved, long amountMinor, String description) {
         UUID holds = ledgerAccounts
                 .findInternalAccount("CARD_HOLDS_" + approved.currency())
                 .orElseThrow();
-        UUID release = ledger.post(
+        return ledger.post(
                 TransactionType.CARD_PAYMENT_REVERSAL,
-                "Released: " + approved.merchantName(),
+                description,
                 approved.holdTransactionId(),
                 java.util.List.of(
-                        Posting.forcedDebit(holds, approved.amountMinor(), approved.currency()),
-                        Posting.forcedCredit(approved.accountId(), approved.amountMinor(), approved.currency())));
+                        Posting.forcedDebit(holds, amountMinor, approved.currency()),
+                        Posting.forcedCredit(approved.accountId(), amountMinor, approved.currency())));
+    }
+
+    private void release(Authorization approved, Instant now) {
+        UUID release = postRelease(approved, approved.amountMinor(), "Released: " + approved.merchantName());
         if (authorizations.markReversed(approved.id(), release, now) != 1) {
             // Can't happen under the message lock; if it does, roll back rather than release twice.
             throw new IllegalStateException("Authorization " + approved.messageId() + " changed while reversing");

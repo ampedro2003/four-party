@@ -65,6 +65,11 @@ neobank:
   network:
     # The key the card network sends on /network/** (ADR 0021). Development value only.
     inbound-key: ${NEOBANK_NETWORK_INBOUND_KEY:dev-network-key-change-me}
+  clearing:
+    # Card holds nobody cleared are released after this long (N5; ADR 0030).
+    hold-expiry: P7D
+    expiry-interval: PT1M
+    expiry-scheduler-enabled: true
   cards:
     # Issued cards (N3 design; ADR 0018). Development keys only: anywhere real, set them from secrets.
     bin: "489537"

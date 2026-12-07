@@ -578,10 +578,10 @@ export interface components {
         Transaction: {
             id: components["schemas"]["Id"];
             /**
-             * @description What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account; REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank; CARD_TOP_UP, an approved charge on a linked card; CARD_PAYMENT, a payment with one of the user's cards (held until the merchant's bank collects it); CARD_PAYMENT_REVERSAL, a card payment's money given back after it was cancelled. Clients must tolerate new values.
+             * @description What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account; REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank; CARD_TOP_UP, an approved charge on a linked card; CARD_PAYMENT, a payment with one of the user's cards (held until the merchant's bank collects it); CARD_PAYMENT_REVERSAL, a card payment's money given back after it was cancelled, after it expired uncollected, or the part the merchant didn't collect; CARD_CLEARING, a card payment collected after its hold was already given back, so the money is taken again. Clients must tolerate new values.
              * @enum {string}
              */
-            type: "TOP_UP" | "TRANSFER" | "WITHDRAWAL" | "REVERSAL" | "WITHDRAWAL_RETURN" | "INCOMING_TRANSFER" | "CARD_TOP_UP" | "CARD_PAYMENT" | "CARD_PAYMENT_REVERSAL";
+            type: "TOP_UP" | "TRANSFER" | "WITHDRAWAL" | "REVERSAL" | "WITHDRAWAL_RETURN" | "INCOMING_TRANSFER" | "CARD_TOP_UP" | "CARD_PAYMENT" | "CARD_PAYMENT_REVERSAL" | "CARD_CLEARING";
             /** @description Human-readable, for this account's point of view: for example "Top-up", "To Ana S." or "From João M.". */
             description: string;
             amount: components["schemas"]["Money"];
@@ -594,13 +594,13 @@ export interface components {
             cardPayment?: components["schemas"]["CardPaymentRef"];
             createdAt: components["schemas"]["Timestamp"];
         };
-        /** @description On a CARD_PAYMENT or CARD_PAYMENT_REVERSAL: the card used, the merchant's category group (absent if it's in none) and the payment's state. PENDING: the money is held until the merchant's bank collects it. RELEASED: the payment was cancelled and the money given back. Clients must tolerate new statuses. */
+        /** @description On a CARD_PAYMENT, CARD_PAYMENT_REVERSAL or CARD_CLEARING: the card used, the merchant's category group (absent if it's in none) and the payment's state. PENDING: the money is held until the merchant's bank collects it. COMPLETED: the merchant's bank collected it (if it collected less, a CARD_PAYMENT_REVERSAL gives the rest back). RELEASED: the money was given back (cancelled, or uncollected for 7 days). Clients must tolerate new statuses. */
         CardPaymentRef: {
             cardId: components["schemas"]["Id"];
             last4: string;
             merchantCategory?: components["schemas"]["MerchantCategory"];
             /** @enum {string} */
-            status: "PENDING" | "RELEASED";
+            status: "PENDING" | "COMPLETED" | "RELEASED";
         };
         /** @description On a WITHDRAWAL, INCOMING_TRANSFER or CARD_TOP_UP: the operation behind it, with its current status, so a list can show "Processing" or "Returned" without fetching each operation. */
         OperationRef: {
