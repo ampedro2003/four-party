@@ -1,0 +1,214 @@
+# The card network's acquirer interface: what acquirers may call (C2 design; ADRs 0020, 0023).
+# Owned by the network; change it with the contract-change skill. The network's integration tests
+# validate real responses against this file (ADR 0012).
+openapi: 3.1.0
+info:
+  title: Card network — acquirer interface
+  version: 1.0.0
+  description: >-
+    How an acquiring member asks for card payments to be authorized, with ISO 8583 meaning over JSON
+    (ADR 0020). The network routes each request by the card number's BIN to the issuer that owns it,
+    and returns the issuer's answer.
+
+
+    **Every business answer is HTTP 200** with a `responseCode`. Besides the issuer's codes (see
+    issuer.yaml), the network itself answers:
+    `14` when no issuer owns the card number;
+    `91` when the issuer is suspended (nothing was sent to it, so nothing is reversed), or can't be
+    reached or gives no valid answer within the issuer timeout (3 seconds; the network then reverses
+    on its own until the issuer acknowledges, ADR 0023);
+    `05` for an authorization whose reversal arrived first;
+    `94` for a reused `messageId` with different content.
+
+
+    **`messageId` is the acquirer's idempotency key**, unique per acquirer. "Same content" means every
+    field except `transmittedAt`, with `cvv` counted by presence. A resend with the same content
+    returns the same answer and never makes a second hold. Retrying after a lost reply, a timeout or a
+    `5xx` is safe. Callers should wait longer than the issuer timeout (at least 5 seconds) before
+    giving up. Answers are final: after `91`, a resend returns `91` again, so trying the payment
+    again needs a new `messageId`.
+
+
+    **Reversals** cancel an authorization by its `originalMessageId`, which is also what makes them
+    idempotent: a second reversal of the same authorization is accepted (`00`) and changes nothing.
+    A reversal's own `messageId` is only echoed back. The network accepts reversals at once and
+    delivers them to the issuer itself, retrying until delivered, so the acquirer never needs to
+    retry one that got `00`. A reversal may come before its authorization; that authorization is then
+    declined with `05`.
+
+
+    Authentication: `Authorization: Bearer <key>`, the key the network issued to the acquirer
+    (ADR 0022). A missing, unknown or suspended key is `401 UNAUTHORIZED`.
+
+
+    Errors that any operation can return, besides those listed on it: `500 INTERNAL_ERROR`. A body
+    that is not valid JSON is `400 MALFORMED_REQUEST`; one that breaks this schema is
+    `400 VALIDATION_FAILED`. All errors are `application/problem+json`.
+
+servers:
+  - url: /acquirer
+    description: Where the network serves this interface.
+
+security:
+  - acquirerKey: []
+
+tags:
+  - name: Authorization
+
+paths:
+  /v1/authorizations:
+    post:
+      operationId: authorize
+      tags: [Authorization]
+      summary: Authorize a card payment.
+      description: The issuer's answer, or the network's own when it can't get one (see the top).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcquirerAuthorizationRequest'
+      responses:
+        '200':
+          description: The decision.
+          content:
+            application/json:
+              schema:
+                $ref: 'issuer.yaml#/components/schemas/AuthorizationResponse'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/reversals:
+    post:
+      operationId: reverse
+      tags: [Authorization]
+      summary: Cancel an authorization; the network delivers it to the issuer.
+      description: Always `00` once recorded, whether or not the authorization was seen.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcquirerReversalRequest'
+      responses:
+        '200':
+          description: Recorded.
+          content:
+            application/json:
+              schema:
+                $ref: 'issuer.yaml#/components/schemas/ReversalResponse'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+components:
+  securitySchemes:
+    acquirerKey:
+      type: http
+      scheme: bearer
+
+  schemas:
+    AcquirerMessageId:
+      type: string
+      description: Chosen by the acquirer, unique per acquirer; the idempotency key.
+      minLength: 1
+      maxLength: 64
+      pattern: '^[A-Za-z0-9_-]+$'
+
+    NonBlankText:
+      type: string
+      minLength: 1
+      maxLength: 40
+      pattern: '\S'
+
+    AcquirerAuthorizationRequest:
+      type: object
+      description: The issuer's AuthorizationRequest without `acquirerId` (the network knows the caller).
+      required: [messageId, stan, rrn, pan, expMonth, expYear, amount, entryMode, merchant, transmittedAt]
+      additionalProperties: false
+      properties:
+        messageId:
+          $ref: '#/components/schemas/AcquirerMessageId'
+        stan:
+          type: string
+          description: System trace audit number, assigned by the acquirer.
+          pattern: '^[0-9]{6}$'
+        rrn:
+          type: string
+          description: Retrieval reference number, assigned by the acquirer.
+          pattern: '^[0-9A-Z]{12}$'
+        pan:
+          type: string
+          description: The full card number. Forwarded to the issuer; the network keeps only its first six and last four digits.
+          pattern: '^[0-9]{12,19}$'
+        expMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expYear:
+          type: integer
+          minimum: 2000
+          maximum: 2099
+        cvv:
+          type: string
+          description: Required on card-not-present payments (ECOMMERCE). Forwarded, never stored.
+          pattern: '^[0-9]{3,4}$'
+        amount:
+          type: object
+          description: An amount in integer minor units of an ISO 4217 currency; at least one minor unit.
+          required: [amountMinor, currency]
+          additionalProperties: false
+          properties:
+            amountMinor:
+              type: integer
+              format: int64
+              minimum: 1
+            currency:
+              $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
+        entryMode:
+          type: string
+          description: How the card was read. New values may be added in a minor version.
+          enum: [CHIP, CONTACTLESS, ECOMMERCE]
+        merchant:
+          type: object
+          required: [name, mcc, city, country]
+          additionalProperties: false
+          properties:
+            name:
+              $ref: '#/components/schemas/NonBlankText'
+            mcc:
+              type: string
+              description: Merchant category code (ISO 18245).
+              pattern: '^[0-9]{4}$'
+            city:
+              $ref: '#/components/schemas/NonBlankText'
+            country:
+              type: string
+              description: ISO 3166-1 alpha-2.
+              pattern: '^[A-Z]{2}$'
+        transmittedAt:
+          type: string
+          format: date-time
+
+    AcquirerReversalRequest:
+      type: object
+      required: [messageId, originalMessageId, reason, transmittedAt]
+      additionalProperties: false
+      properties:
+        messageId:
+          $ref: '#/components/schemas/AcquirerMessageId'
+        originalMessageId:
+          $ref: '#/components/schemas/AcquirerMessageId'
+        reason:
+          type: string
+          description: Why, for example CANCELLED or TIMEOUT. Passed on to the issuer.
+          minLength: 1
+          maxLength: 32
+          pattern: '\S'
+          examples: [CANCELLED, TIMEOUT]
+        transmittedAt:
+          type: string
+          format: date-time

@@ -30,6 +30,7 @@ public class MemberSecrets {
     public record Properties(String memberKeyEncryptionKey) {}
 
     private final SecretKeySpec key;
+    private final SecretKeySpec fingerprintKey;
     private final SecureRandom random = new SecureRandom();
 
     public MemberSecrets(Properties properties) {
@@ -38,6 +39,8 @@ public class MemberSecrets {
             throw new IllegalArgumentException("network.secrets.member-key-encryption-key must be 32 bytes");
         }
         this.key = new SecretKeySpec(bytes, "AES");
+        this.fingerprintKey =
+                new SecretKeySpec(hmac(new SecretKeySpec(bytes, "HmacSHA256"), "request-fingerprint"), "HmacSHA256");
     }
 
     /** A new acquirer key: 32 random bytes, base64url, prefixed so it is recognisable in a config file. */
@@ -45,6 +48,24 @@ public class MemberSecrets {
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         return "nwk_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    /**
+     * A keyed fingerprint (HMAC-SHA256 with a subkey derived from the secrets key) of text that contains
+     * a card number: comparable, but useless to anyone with only the database (C2 review).
+     */
+    public String fingerprint(String text) {
+        return HexFormat.of().formatHex(hmac(fingerprintKey, text));
+    }
+
+    private static byte[] hmac(SecretKeySpec hmacKey, String text) {
+        try {
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(hmacKey);
+            return mac.doFinal(text.getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     public static String sha256(String key) {

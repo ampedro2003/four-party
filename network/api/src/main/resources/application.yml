@@ -26,6 +26,12 @@ network:
   secrets:
     # AES-256 key (base64, 32 bytes) for issuers' outbound keys at rest (ADR 0022). Development only.
     member-key-encryption-key: ${NETWORK_MEMBER_KEY_ENCRYPTION_KEY:q2Hc0n0r2l8Cz8dJ0m2b3v6l4k1W9yT7xR5eP3aS1fU=}
+  routing:
+    # How long an acquirer waits for an issuer before the network answers 91 and reverses (ADR 0023).
+    issuer-timeout: PT3S
+    # The reversal outbox worker (ADR 0023).
+    outbox-scheduler-enabled: true
+    outbox-interval: PT1S
   bootstrap:
     # Development members (C1 design): the neobank as issuer `cais`, and a stub acquirer.
     enabled: true
