@@ -1,0 +1,32 @@
+# The processor's gate (ADR 0006): formatting, compile with Error Prone, every test (ArchUnit,
+# Testcontainers, spec-vs-implementation checks from ADR 0012). Runs only when the processor or a
+# contract changes. Breaking changes to any spec are checked repository-wide in ci.yml.
+name: processor
+
+on:
+  push:
+    branches: [master]
+    paths: ['processor/**', 'contracts/**', '.github/workflows/processor.yml']
+  pull_request:
+    paths: ['processor/**', 'contracts/**', '.github/workflows/processor.yml']
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: processor/api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Formatting (Spotless)
+        run: ./mvnw -B -ntp spotless:check
+
+      - name: Build and test (Error Prone, ArchUnit, Testcontainers, contract checks)
+        run: ./mvnw -B -ntp verify

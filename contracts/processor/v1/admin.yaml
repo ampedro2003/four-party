@@ -1,0 +1,318 @@
+# The processor's admin API: onboarding merchants and managing their API keys (PR1 design; ADR 0024).
+# Owned by the processor; change it with the contract-change skill. The processor's integration tests
+# validate real responses against this file (ADR 0012).
+openapi: 3.1.0
+info:
+  title: Processor — admin API
+  version: 1.0.0
+  description: >-
+    How the processor's own staff (the operator) onboard merchants and issue their API keys. Not for
+    merchants: they use the merchant API (payments.yaml).
+
+
+    Public IDs are prefixed strings: `mer_` merchant, `key_` API key.
+
+
+    Writes are idempotent by nature: `PUT` sets a resource to the stated value and `DELETE` removes it,
+    so retrying either is safe and needs no `Idempotency-Key`. Creating a key is a `PUT` of a named key:
+    the first call returns the key once, later calls return the same key's details without it.
+
+
+    Authentication: `Authorization: Bearer <operator key>` (`processor.operator.key`).
+
+
+    Errors that any operation can return, besides those listed on it: `401 UNAUTHORIZED`,
+    `500 INTERNAL_ERROR`. All errors are `application/problem+json`.
+
+servers:
+  - url: /admin
+    description: Where the processor serves this API.
+
+security:
+  - operatorKey: []
+
+tags:
+  - name: Merchants
+  - name: API keys
+
+paths:
+  /v1/merchants:
+    get:
+      operationId: listMerchants
+      tags: [Merchants]
+      summary: Every merchant, by code.
+      description: Active and suspended, ordered by code, without their keys.
+      responses:
+        '200':
+          description: The merchants (without their keys).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Merchant'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/merchants/{code}:
+    parameters:
+      - $ref: '#/components/parameters/MerchantCode'
+    put:
+      operationId: putMerchant
+      tags: [Merchants]
+      summary: Onboard a merchant, or update its details.
+      description: >-
+        Name, MCC, city and country are what card network messages carry for every payment.
+        Errors: `400 VALIDATION_FAILED`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutMerchantRequest'
+      responses:
+        '200':
+          description: Updated (or unchanged).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Merchant'
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Merchant'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+    get:
+      operationId: getMerchant
+      tags: [Merchants]
+      summary: One merchant, with its active API keys.
+      description: 'Errors: `404 NOT_FOUND`.'
+      responses:
+        '200':
+          description: The merchant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Merchant'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+    patch:
+      operationId: setMerchantStatus
+      tags: [Merchants]
+      summary: Suspend or reactivate a merchant.
+      description: >-
+        A suspended merchant's API keys are refused (`401`), so it can't take payments. Errors:
+        `400 VALIDATION_FAILED`, `404 NOT_FOUND`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              additionalProperties: false
+              properties:
+                status:
+                  $ref: '#/components/schemas/MerchantStatus'
+      responses:
+        '200':
+          description: The merchant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Merchant'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/merchants/{code}/api-keys/{name}:
+    parameters:
+      - $ref: '#/components/parameters/MerchantCode'
+      - name: name
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/KeyName'
+    put:
+      operationId: putApiKey
+      tags: [API keys]
+      summary: Create a named API key, or see an existing one.
+      description: >-
+        The first call creates the key and returns it once, in `key` (`201`); it is never shown again
+        (ADR 0024). Later calls return `200` with the key's details but no `key`. To rotate, create a key
+        with another name, move over, then revoke the old one. Errors: `400 VALIDATION_FAILED`,
+        `404 NOT_FOUND`, `409 TOO_MANY_KEYS` (at most 5 active keys).
+      responses:
+        '200':
+          description: The existing key, without the key itself.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKey'
+        '201':
+          description: Created; `key` is present this once.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKey'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+    delete:
+      operationId: revokeApiKey
+      tags: [API keys]
+      summary: Revoke a key.
+      description: >-
+        Requests with it are refused from now on. Revoking a key that doesn't exist or is already
+        revoked is a `204` too. The name can then be used for a new key. Errors: `404 NOT_FOUND` (no
+        such merchant).
+      responses:
+        '204':
+          description: Revoked.
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+components:
+  securitySchemes:
+    operatorKey:
+      type: http
+      scheme: bearer
+
+  parameters:
+    MerchantCode:
+      name: code
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/MerchantCode'
+
+  schemas:
+    MerchantCode:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9-]{1,31}$'
+      example: coffee-corner
+
+    KeyName:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9-]{0,31}$'
+      example: till
+
+    MerchantStatus:
+      type: string
+      description: Clients must tolerate new values.
+      enum: [ACTIVE, SUSPENDED]
+
+    PutMerchantRequest:
+      type: object
+      required: [name, mcc, city, country]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          description: What cardholders see on their statement.
+          minLength: 1
+          maxLength: 40
+          pattern: '\S'
+        mcc:
+          type: string
+          description: Merchant category code (ISO 18245).
+          pattern: '^[0-9]{4}$'
+        city:
+          type: string
+          minLength: 1
+          maxLength: 40
+          pattern: '\S'
+        country:
+          type: string
+          description: ISO 3166-1 alpha-2.
+          pattern: '^[A-Z]{2}$'
+
+    Merchant:
+      type: object
+      required: [id, code, name, mcc, city, country, status, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: '^mer_[0-9A-HJKMNP-TV-Z]{26}$'
+        code:
+          $ref: '#/components/schemas/MerchantCode'
+        name:
+          type: string
+        mcc:
+          type: string
+        city:
+          type: string
+        country:
+          type: string
+        status:
+          $ref: '#/components/schemas/MerchantStatus'
+        apiKeys:
+          type: array
+          description: Active keys, when one merchant is requested. Never includes the keys themselves.
+          items:
+            $ref: '#/components/schemas/ApiKey'
+        createdAt:
+          type: string
+          format: date-time
+
+    ApiKey:
+      type: object
+      required: [id, name, prefix, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: '^key_[0-9A-HJKMNP-TV-Z]{26}$'
+        name:
+          $ref: '#/components/schemas/KeyName'
+        prefix:
+          type: string
+          description: The key's first characters, to tell keys apart.
+          example: sk_Ab3dE9x
+        key:
+          type: string
+          description: The secret key. Only in the `201` that created it.
+        createdAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: string
+          format: date-time
+          description: Accurate to about a minute.

@@ -1,0 +1,71 @@
+# The processor's merchant API: what merchants call with their API key (PR1 design; ADR 0024).
+# Owned by the processor; change it with the contract-change skill. The processor's integration tests
+# validate real responses against this file (ADR 0012).
+openapi: 3.1.0
+info:
+  title: Processor — merchant API
+  version: 1.0.0
+  description: >-
+    How merchants take card payments through the processor. PR1 starts with the merchant's own
+    profile; payments follow in PR2.
+
+
+    Authentication: `Authorization: Bearer <API key>` (`sk_…`), a key the processor issued to the
+    merchant (ADR 0024). A missing, unknown or revoked key, or a suspended merchant, is
+    `401 UNAUTHORIZED`.
+
+
+    Errors that any operation can return, besides those listed on it: `401 UNAUTHORIZED`,
+    `500 INTERNAL_ERROR`. All errors are `application/problem+json`.
+
+security:
+  - apiKey: []
+
+tags:
+  - name: Merchant
+
+paths:
+  /v1/merchant:
+    get:
+      operationId: getMerchant
+      tags: [Merchant]
+      summary: The merchant this key belongs to.
+      description: A cheap way to check a key works, and the details card networks will see.
+      responses:
+        '200':
+          description: The merchant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Merchant'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+
+  schemas:
+    Merchant:
+      type: object
+      required: [id, code, name, mcc, city, country]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: '^mer_[0-9A-HJKMNP-TV-Z]{26}$'
+        code:
+          type: string
+        name:
+          type: string
+          description: What cardholders see on their statement.
+        mcc:
+          type: string
+          description: Merchant category code (ISO 18245).
+        city:
+          type: string
+        country:
+          type: string
+          description: ISO 3166-1 alpha-2.

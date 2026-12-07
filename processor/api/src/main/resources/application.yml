@@ -1,0 +1,29 @@
+spring:
+  application:
+    name: processor
+  datasource:
+    # The processor-db service from platform/compose/compose.yaml. Development-only credentials;
+    # elsewhere they come from SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD.
+    url: jdbc:postgresql://localhost:5443/processor
+    username: processor
+    password: processor
+  jackson:
+    # Absent optional fields are omitted, not sent as null (conventions §4).
+    default-property-inclusion: non_null
+
+server:
+  port: 8082
+
+logging:
+  pattern:
+    # Every log line carries the request's Request-Id (see RequestIdFilter).
+    level: "%5p [%X{requestId:-}]"
+
+processor:
+  operator:
+    # The admin API's bearer key (PR1 design). Development value only.
+    key: ${PROCESSOR_OPERATOR_KEY:dev-operator-key-change-me}
+  bootstrap:
+    # The development merchant (PR1 design): Coffee Corner, with a fixed public key for the demo till.
+    enabled: true
+    merchant-key: ${PROCESSOR_DEMO_MERCHANT_KEY:sk_dev_coffee_corner_change_me}

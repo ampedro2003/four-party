@@ -35,3 +35,4 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0021](0021-network-to-member-authentication.md) | Members and the network authenticate each other with per-member bearer keys | Accepted |
 | [0022](0022-network-member-registry-and-member-keys.md) | The network's member registry: prefix BIN ranges, and how member keys are kept | Accepted |
 | [0023](0023-network-routing-timeouts-and-reversals.md) | The network forwards with a timeout, answers 91 when it can't reach the issuer, and reverses through an outbox | Accepted |
+| [0024](0024-processor-merchant-api-keys.md) | Merchants authenticate with named secret API keys, stored as hashes and shown once | Accepted |
