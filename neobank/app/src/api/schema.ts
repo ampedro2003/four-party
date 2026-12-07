@@ -594,7 +594,7 @@ export interface components {
             cardPayment?: components["schemas"]["CardPaymentRef"];
             createdAt: components["schemas"]["Timestamp"];
         };
-        /** @description On a CARD_PAYMENT, CARD_PAYMENT_REVERSAL or CARD_CLEARING: the card used, the merchant's category group (absent if it's in none) and the payment's state. PENDING: the money is held until the merchant's bank collects it. COMPLETED: the merchant's bank collected it (if it collected less, a CARD_PAYMENT_REVERSAL gives the rest back). RELEASED: the money was given back (cancelled, or uncollected for 7 days). Clients must tolerate new statuses. */
+        /** @description On a CARD_PAYMENT, CARD_PAYMENT_REVERSAL or CARD_CLEARING: the card used, the merchant's category group (absent if it's in none) and the state this row shows (a CARD_PAYMENT_REVERSAL row is always RELEASED, a CARD_CLEARING row COMPLETED). PENDING: the money is held until the merchant's bank collects it. COMPLETED: the merchant's bank collected it (if it collected less, a CARD_PAYMENT_REVERSAL gives the rest back). RELEASED: the money was given back (cancelled, or uncollected for 7 days). Clients must tolerate new statuses. */
         CardPaymentRef: {
             cardId: components["schemas"]["Id"];
             last4: string;
