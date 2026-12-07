@@ -28,4 +28,15 @@ virtual terminal as frontends (added in PR1, PR3 and PR4).
 
 ## Commands
 
-Added in PR1.
+From `processor/api/` (Postgres from `platform/compose/compose.yaml`, service `processor-db` on 5443):
+
+- `./mvnw spring-boot:run`: starts on port 8082. The development merchant `coffee-corner` and its
+  key `sk_dev_coffee_corner_change_me` (named `till`) are registered on start
+  (`processor.bootstrap.enabled`).
+- `./mvnw verify`: Error Prone, every test (Testcontainers needs Docker), ArchUnit, and responses
+  checked against `contracts/processor/v1/*.yaml`.
+- `./mvnw spotless:apply`: formatting, before every commit.
+
+Stack notes: JdbcTemplate only, no JPA (PR1 design). The merchant API (`/v1`) needs
+`Authorization: Bearer <API key>`; the admin API (`/admin/v1`) needs the operator key
+(`processor.operator.key`).
