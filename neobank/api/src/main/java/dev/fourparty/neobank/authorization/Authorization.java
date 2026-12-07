@@ -17,4 +17,6 @@ public record Authorization(
         String authorizationCode,
         String status,
         UUID holdTransactionId,
-        Instant createdAt) {}
+        Instant createdAt,
+        /** Set once a clearing record was applied (N5): from the hold, or late after its release. */
+        UUID clearingTransactionId) {}

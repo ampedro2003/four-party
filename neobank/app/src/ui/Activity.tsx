@@ -34,8 +34,8 @@ export function groupByDay(transactions: Transaction[], now = new Date()) {
 export function statusOf(
   transaction: Transaction,
 ): { kind: "pending" | "failed"; text: string } | undefined {
-  // A card payment is held until the merchant's bank collects it (N4); a released one gave the money
-  // back, which its own CARD_PAYMENT_REVERSAL row shows.
+  // A card payment is held until the merchant's bank collects it (N4); once collected (COMPLETED, N5)
+  // it needs no badge. A released one gave the money back, which its own CARD_PAYMENT_REVERSAL row shows.
   if (transaction.type === "CARD_PAYMENT") {
     if (transaction.cardPayment?.status === "PENDING") return { kind: "pending", text: "Pending" };
     if (transaction.cardPayment?.status === "RELEASED") return { kind: "failed", text: "Released" };
@@ -61,6 +61,7 @@ function iconFor(transaction: Transaction) {
       return "bank";
     case "CARD_TOP_UP":
     case "CARD_PAYMENT":
+    case "CARD_CLEARING":
       return "card";
     case "CARD_PAYMENT_REVERSAL":
       return "arrowIn";

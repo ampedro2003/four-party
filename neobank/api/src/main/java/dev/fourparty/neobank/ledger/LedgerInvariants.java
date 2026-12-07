@@ -159,11 +159,53 @@ public class LedgerInvariants {
                       AND e.account_id = a.account_id AND e.amount_minor = -a.amount_minor)
                 UNION
                 SELECT a.id FROM card_authorizations a
-                WHERE a.status = 'REVERSED' AND NOT EXISTS (
+                WHERE a.status IN ('REVERSED', 'EXPIRED') AND NOT EXISTS (
                     SELECT 1 FROM ledger_transactions t JOIN ledger_entries e ON e.transaction_id = t.id
                     WHERE t.id = a.release_transaction_id AND t.type = 'CARD_PAYMENT_REVERSAL'
                       AND t.reverses_id = a.hold_transaction_id
                       AND e.account_id = a.account_id AND e.amount_minor = a.amount_minor)
+                """, UUID.class);
+    }
+
+    /**
+     * 13. What we owe the network (N5): NETWORK_SETTLEMENT is credited with every matched clearing and
+     * debited with every settlement report's gross, and by nothing else. Returns how far off it is.
+     * (Whether a report's lines match our clearing is reconciliation's job, not this invariant's.)
+     */
+    public long networkSettlementDifference(String currency) {
+        Long open = jdbc.queryForObject("""
+                SELECT (SELECT coalesce(sum(amount_minor), 0) FROM card_clearings
+                        WHERE outcome <> 'UNMATCHED' AND currency = ?)
+                     - (SELECT coalesce(sum(gross_minor), 0) FROM settlement_reports WHERE currency = ?)
+                """, Long.class, currency, currency);
+        return internalBalance("NETWORK_SETTLEMENT_" + currency) - (open == null ? 0 : open);
+    }
+
+    /**
+     * 14. Every cleared authorization's clearing posting credits the network with exactly the cleared
+     * amount, and takes it from where its outcome says: the hold (FROM_HOLD), the customer (LATE) or
+     * card losses (LATE_CLOSED). Returns the authorizations that don't match.
+     */
+    public List<UUID> clearingsNotMatchingLedger() {
+        return jdbc.queryForList("""
+                SELECT a.id FROM card_authorizations a
+                JOIN card_clearings c ON c.authorization_id = a.id
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM ledger_entries e JOIN accounts acc ON acc.id = e.account_id
+                    WHERE e.transaction_id = a.clearing_transaction_id
+                      AND acc.internal_code = 'NETWORK_SETTLEMENT_' || a.currency
+                      AND e.amount_minor = a.cleared_amount_minor)
+                   OR NOT EXISTS (
+                    SELECT 1 FROM ledger_entries e JOIN accounts acc ON acc.id = e.account_id
+                    WHERE e.transaction_id = a.clearing_transaction_id
+                      AND e.amount_minor = -a.cleared_amount_minor
+                      AND CASE c.outcome
+                          WHEN 'FROM_HOLD' THEN acc.internal_code = 'CARD_HOLDS_' || a.currency
+                          WHEN 'LATE' THEN acc.id = a.account_id
+                          WHEN 'LATE_CLOSED' THEN acc.internal_code = 'CARD_LOSSES_' || a.currency
+                          ELSE false END)
+                   OR NOT EXISTS (SELECT 1 FROM ledger_transactions t
+                                  WHERE t.id = a.clearing_transaction_id AND t.type = 'CARD_CLEARING')
                 """, UUID.class);
     }
 

@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Neobank API
-  version: 1.8.0
+  version: 1.9.0
   description: >-
     The API of the neobank (card issuer) for its customers: users, accounts and their ledger
     history.
@@ -1255,9 +1255,11 @@ components:
             completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank;
             CARD_TOP_UP, an approved charge on a linked card; CARD_PAYMENT, a payment with one of the
             user's cards (held until the merchant's bank collects it); CARD_PAYMENT_REVERSAL, a card
-            payment's money given back after it was cancelled. Clients must tolerate new values.
+            payment's money given back after it was cancelled, after it expired uncollected, or the part
+            the merchant didn't collect; CARD_CLEARING, a card payment collected after its hold was
+            already given back, so the money is taken again. Clients must tolerate new values.
           enum: [TOP_UP, TRANSFER, WITHDRAWAL, REVERSAL, WITHDRAWAL_RETURN, INCOMING_TRANSFER, CARD_TOP_UP,
-                 CARD_PAYMENT, CARD_PAYMENT_REVERSAL]
+                 CARD_PAYMENT, CARD_PAYMENT_REVERSAL, CARD_CLEARING]
         description:
           type: string
           description: >-
@@ -1284,10 +1286,12 @@ components:
     CardPaymentRef:
       type: object
       description: >-
-        On a CARD_PAYMENT or CARD_PAYMENT_REVERSAL: the card used, the merchant's category group (absent
-        if it's in none) and the payment's state. PENDING: the money is held until the merchant's bank
-        collects it. RELEASED: the payment was cancelled and the money given back. Clients must
-        tolerate new statuses.
+        On a CARD_PAYMENT, CARD_PAYMENT_REVERSAL or CARD_CLEARING: the card used, the merchant's category
+        group (absent if it's in none) and the state this row shows (a CARD_PAYMENT_REVERSAL row is
+        always RELEASED, a CARD_CLEARING row COMPLETED). PENDING: the money is held until the merchant's
+        bank collects it. COMPLETED: the merchant's bank collected it (if it collected less,
+        a CARD_PAYMENT_REVERSAL gives the rest back). RELEASED: the money was given back (cancelled, or
+        uncollected for 7 days). Clients must tolerate new statuses.
       required: [cardId, last4, status]
       additionalProperties: false
       properties:
@@ -1302,7 +1306,7 @@ components:
           $ref: '#/components/schemas/MerchantCategory'
         status:
           type: string
-          enum: [PENDING, RELEASED]
+          enum: [PENDING, COMPLETED, RELEASED]
 
     OperationRef:
       type: object
