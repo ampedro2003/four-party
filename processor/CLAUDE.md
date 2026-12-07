@@ -37,6 +37,14 @@ From `processor/api/` (Postgres from `platform/compose/compose.yaml`, service `p
   checked against `contracts/processor/v1/*.yaml`.
 - `./mvnw spotless:apply`: formatting, before every commit.
 
+From `processor/terminal/` (the hosted virtual terminal page, ADR 0026):
+
+- `pnpm dev`: serves the page on 5174 and forwards `/terminal` to the processor on 8082
+  (`PROCESSOR_URL` overrides it). Open the `url` that `POST /v1/terminal-sessions` returns.
+- `pnpm gen:api`: regenerates `src/api/schema.ts` from `contracts/processor/v1/terminal.yaml`.
+- `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm build`: what CI runs.
+
 Stack notes: JdbcTemplate only, no JPA (PR1 design). The merchant API (`/v1`) needs
 `Authorization: Bearer <API key>`; the admin API (`/admin/v1`) needs the operator key
-(`processor.operator.key`).
+(`processor.operator.key`). The terminal page's API (`/terminal/v1`) is open at the filter and
+checked in the service with the session token from the URL fragment (ADR 0026).

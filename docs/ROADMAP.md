@@ -50,7 +50,7 @@ Status values: `todo`, `in progress`, `done`.
 |---|---|---|
 | PR1 | Code quality setup (ADR 0006), CI workflow; merchants and API keys | done |
 | PR2 | Payments API: authorize, capture, cancel, state machine, idempotency; acquirer side of the network spec | done |
-| PR3 | Virtual terminal for in-person payments | todo |
+| PR3 | Virtual terminal for in-person payments | done |
 | PR4 | Merchant dashboard | todo |
 | PR5 | Clearing, settlement and payouts; reconcile with the network | todo |
 | PR6 | Webhooks and refunds | todo |

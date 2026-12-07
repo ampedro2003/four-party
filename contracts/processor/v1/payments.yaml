@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Processor — merchant API
-  version: 1.1.0
+  version: 1.2.0
   description: >-
     How merchants take card payments through the processor (PR2 design; ADR 0025).
 
@@ -19,7 +19,9 @@ info:
 
 
     **Idempotency** (every POST): send an `Idempotency-Key` (1–255 characters, a UUID is
-    recommended), unique per merchant across all operations. Retrying with the same key and body
+    recommended), unique per merchant across the payment operations (create, capture, cancel);
+    terminal sessions have their own keys. Keys starting with `ts-` are reserved for the processor
+    (`400 IDEMPOTENCY_KEY_REQUIRED`). Retrying with the same key and body
     never authorizes, captures or cancels twice: it returns `Idempotent-Replayed: true` and the
     payment **as it is now** (a retried create of a payment captured since shows `CAPTURED`). This
     differs on purpose from conventions §6, which replays the stored response: the payment's
@@ -31,7 +33,12 @@ info:
     `400 MALFORMED_REQUEST`.
 
 
-    Public IDs are prefixed strings: `mer_` merchant, `pay_` payment.
+    **Terminal sessions** (ADR 0026) take in-person payments without the merchant touching card
+    data: create one for an amount, open its `url` (the processor's hosted terminal page), and read
+    it back when the customer returns.
+
+
+    Public IDs are prefixed strings: `mer_` merchant, `pay_` payment, `ts_` terminal session.
 
 
     Card numbers are never stored or returned: only the first six and last four digits.
@@ -51,6 +58,7 @@ security:
 tags:
   - name: Merchant
   - name: Payments
+  - name: Terminal sessions
 
 paths:
   /v1/merchant:
@@ -216,12 +224,101 @@ paths:
         '422':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
+  /v1/terminal-sessions:
+    post:
+      operationId: createTerminalSession
+      tags: [Terminal sessions]
+      summary: Start an in-person payment on the hosted terminal.
+      description: >-
+        Returns the session and its `url`: open it on the device where the customer pays. The URL
+        carries the session's token in its fragment; treat it as a secret for 15 minutes. A replay
+        returns the same session and URL. Errors: `400 VALIDATION_FAILED`,
+        `400 IDEMPOTENCY_KEY_REQUIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount]
+              additionalProperties: false
+              properties:
+                amount:
+                  type: object
+                  required: [amountMinor, currency]
+                  additionalProperties: false
+                  properties:
+                    amountMinor:
+                      type: integer
+                      format: int64
+                      minimum: 1
+                    currency:
+                      $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
+                reference:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                returnUrl:
+                  type: string
+                  description: Where the terminal page sends the customer when done (http or https).
+                  maxLength: 2000
+                  pattern: '^https?://.+'
+      responses:
+        '201':
+          description: The session, created now or replayed.
+          headers:
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalSession'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/terminal-sessions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/TerminalSessionId'
+    get:
+      operationId: getTerminalSession
+      tags: [Terminal sessions]
+      summary: A terminal session, with its latest payment.
+      description: >-
+        `COMPLETED` means paid: its payment was `AUTHORIZED` (a later capture or cancel shows in
+        `payment.status`). `CLOSED` means no payment: out of attempts or expired. Errors:
+        `404 NOT_FOUND`.
+      responses:
+        '200':
+          description: The session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalSession'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
 components:
   parameters:
     PaymentId:
       name: id
       in: path
       required: true
+      schema:
+        $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+
+    TerminalSessionId:
+      name: id
+      in: path
+      required: true
+      description: A terminal session id (`ts_...`).
       schema:
         $ref: '../../common/v1/common.yaml#/components/schemas/Id'
 
@@ -356,5 +453,55 @@ components:
           type: string
           format: date-time
         updatedAt:
+          type: string
+          format: date-time
+
+    TerminalSession:
+      type: object
+      required: [id, status, amount, url, attemptsLeft, createdAt, expiresAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: '^ts_[0-9A-HJKMNP-TV-Z]{26}$'
+        status:
+          type: string
+          description: Clients must tolerate new values.
+          enum: [OPEN, PAYING, COMPLETED, CLOSED]
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        reference:
+          type: string
+        returnUrl:
+          type: string
+        url:
+          type: string
+          format: uri
+          description: The hosted terminal page for this session, token included.
+        attemptsLeft:
+          type: integer
+          minimum: 0
+          maximum: 5
+        payment:
+          type: object
+          description: The latest attempt.
+          required: [id, status, last4]
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+              pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$'
+            status:
+              $ref: '#/components/schemas/PaymentStatus'
+            last4:
+              type: string
+            authorizationCode:
+              type: string
+            declineReason:
+              type: string
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
           type: string
           format: date-time

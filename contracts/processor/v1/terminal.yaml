@@ -1,0 +1,214 @@
+# The processor's terminal API: what the hosted virtual terminal page calls (PR3 design; ADR 0026).
+# Owned by the processor; change it with the contract-change skill. The processor's integration tests
+# validate real responses against this file (ADR 0012).
+openapi: 3.1.0
+info:
+  title: Processor — terminal API
+  version: 1.0.0
+  description: >-
+    The API behind the processor's hosted virtual terminal page. A merchant's server creates a
+    terminal session for one amount (`POST /v1/terminal-sessions` in payments.yaml) and opens its
+    `url`. The page reads the session and pays it with a card, nothing else.
+
+
+    Authentication: `Authorization: Bearer <session token>`, the token in the session URL's fragment.
+    A wrong token, or an id that doesn't exist, is `401 UNAUTHORIZED` (the same answer, so guessing
+    ids teaches nothing). A suspended merchant's sessions are `401` too.
+
+
+    A session can be paid once. A decline leaves it `OPEN` to try another card, up to 5 attempts
+    (then `CLOSED`); an authorization makes it `COMPLETED`. While an attempt is with the card network
+    the session is `PAYING`. Sessions expire 15 minutes after they were created; an expired session
+    reads as `CLOSED`.
+
+
+    Paying takes an `Idempotency-Key` (1–255 characters, one per attempt): retrying the same attempt
+    never pays twice and returns `Idempotent-Replayed: true` with the session **as it is now** (the
+    same deliberate difference from conventions §6 as the payments API, ADR 0025). The same key with
+    a different card is `422 IDEMPOTENCY_KEY_REUSED`.
+
+
+    **Timeouts:** paying waits for the card network, normally under a second and at most about
+    5 seconds. Wait at least 10 seconds for an answer; if none comes, retry with the same key. A
+    retry while the attempt is still running is `409 IDEMPOTENCY_KEY_IN_PROGRESS` with `Retry-After`.
+
+
+    Errors that any operation can return, besides those listed on it: `401 UNAUTHORIZED`,
+    `500 INTERNAL_ERROR`. All errors are `application/problem+json`.
+
+servers:
+  - url: /terminal
+    description: Where the processor serves this API (same origin as the terminal page).
+
+security:
+  - sessionToken: []
+
+tags:
+  - name: Sessions
+
+paths:
+  /v1/sessions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      operationId: getSession
+      tags: [Sessions]
+      summary: The session to show.
+      description: The merchant, the amount, the status and the latest payment attempt.
+      responses:
+        '200':
+          description: The session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalSession'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/sessions/{id}/payments:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      operationId: paySession
+      tags: [Sessions]
+      summary: Pay the session with a card.
+      description: >-
+        Authorizes the session's amount through the card network and returns the session with the
+        attempt's outcome in `payment` (a decline is a successful request: `201`, payment `DECLINED`).
+        Errors: `400 VALIDATION_FAILED`, `400 IDEMPOTENCY_KEY_REQUIRED`,
+        `409 IDEMPOTENCY_KEY_IN_PROGRESS` (this attempt is still running; only this one carries
+        `Retry-After`), `409 SESSION_BUSY` (another attempt is), `409 SESSION_COMPLETED`,
+        `409 SESSION_CLOSED`, `409 SESSION_EXPIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [card, entryMode]
+              additionalProperties: false
+              properties:
+                card:
+                  type: object
+                  required: [number, expMonth, expYear]
+                  additionalProperties: false
+                  properties:
+                    number:
+                      type: string
+                      description: Luhn-valid. Never stored.
+                      pattern: '^[0-9]{12,19}$'
+                    expMonth:
+                      type: integer
+                      minimum: 1
+                      maximum: 12
+                    expYear:
+                      type: integer
+                      minimum: 2000
+                      maximum: 2099
+                    cvv:
+                      type: string
+                      pattern: '^[0-9]{3,4}$'
+                entryMode:
+                  type: string
+                  description: How the card was presented.
+                  enum: [CONTACTLESS, CHIP]
+      responses:
+        '201':
+          description: The session after the attempt, made now or replayed.
+          headers:
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalSession'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          description: The attempt is still running, or the session can't take it.
+          headers:
+            Retry-After:
+              $ref: '../../common/v1/common.yaml#/components/headers/RetryAfter'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '../../common/v1/common.yaml#/components/schemas/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+components:
+  securitySchemes:
+    sessionToken:
+      type: http
+      scheme: bearer
+
+  parameters:
+    SessionId:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+
+  schemas:
+    TerminalSession:
+      type: object
+      required: [id, status, merchant, amount, attemptsLeft, expiresAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: '^ts_[0-9A-HJKMNP-TV-Z]{26}$'
+        status:
+          type: string
+          description: Clients must tolerate new values.
+          enum: [OPEN, PAYING, COMPLETED, CLOSED]
+        merchant:
+          type: object
+          required: [name, city]
+          additionalProperties: false
+          properties:
+            name:
+              type: string
+            city:
+              type: string
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        reference:
+          type: string
+        returnUrl:
+          type: string
+          description: Where to send the customer when done, if the merchant gave one.
+        attemptsLeft:
+          type: integer
+          minimum: 0
+          maximum: 5
+        payment:
+          $ref: '#/components/schemas/PaymentSummary'
+        expiresAt:
+          type: string
+          format: date-time
+
+    PaymentSummary:
+      type: object
+      description: The latest attempt.
+      required: [id, status, last4]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$'
+        status:
+          type: string
+          description: A payment status (payments.yaml). Clients must tolerate new values.
+        last4:
+          type: string
+        authorizationCode:
+          type: string
+        declineReason:
+          type: string
+          description: A decline reason (payments.yaml). Clients must tolerate new values.

@@ -57,6 +57,13 @@ class MerchantRepository {
                 .findFirst();
     }
 
+    Optional<Merchant> findById(UUID id) {
+        return jdbc
+                .query("SELECT " + MERCHANT_COLUMNS + " FROM merchants WHERE id = ?", MerchantRepository::merchant, id)
+                .stream()
+                .findFirst();
+    }
+
     /** Locks the merchant row so key creation can count active keys safely. */
     Optional<Merchant> lock(String code) {
         return jdbc

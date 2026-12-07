@@ -115,6 +115,12 @@ public class MerchantService {
         }
     }
 
+    /** A merchant by id, whatever its status (callers check). */
+    @Transactional(readOnly = true)
+    public Optional<Merchant> findById(java.util.UUID id) {
+        return repository.findById(id);
+    }
+
     private Merchant require(String code) {
         return repository.find(code).orElseThrow(MerchantService::notFound);
     }

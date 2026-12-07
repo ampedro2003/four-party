@@ -60,6 +60,9 @@ public class PaymentService {
     }
 
     /** A result: the payment as it is now, and whether the request was a replay of an earlier one. */
+    /** Keys the processor makes for itself (the hosted terminal, ADR 0026); merchants can't send them. */
+    public static final String RESERVED_KEY_PREFIX = "ts-";
+
     public record Result(Payment payment, boolean replayed) {}
 
     /** The network message id of a payment: the same for every resend (ADR 0025). */
@@ -141,6 +144,11 @@ public class PaymentService {
                     now);
         }
         return payments.find(merchant.id(), id).orElseThrow();
+    }
+
+    /** The payment made with this Idempotency-Key, if any. */
+    public Optional<Payment> findByKey(Merchant merchant, String idempotencyKey) {
+        return payments.findByKey(merchant.id(), idempotencyKey).map(PaymentRepository.Keyed::payment);
     }
 
     public Payment get(Merchant merchant, UUID id) {

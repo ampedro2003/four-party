@@ -41,6 +41,11 @@ processor:
     timeout: PT5S
     outbox-scheduler-enabled: true
     outbox-interval: PT1S
+  terminal:
+    # Where the hosted terminal page is served (ADR 0026), and the HMAC key (base64, 32 bytes) its
+    # session tokens are derived with. Development values only.
+    base-url: ${PROCESSOR_TERMINAL_URL:http://localhost:5174}
+    token-key: ${PROCESSOR_TERMINAL_TOKEN_KEY:Qm9vdHN0cmFwVGVybWluYWxUb2tlbktleTAxMjM0NTY=}
   bootstrap:
     # The development merchant (PR1 design): Coffee Corner, with a fixed public key for the demo till.
     enabled: true

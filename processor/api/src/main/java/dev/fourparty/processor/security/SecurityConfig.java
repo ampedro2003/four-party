@@ -13,7 +13,8 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.SecurityContextHolderFilter;
 
 /**
- * Who may call what (ADR 0024). The admin API ({@code /admin/**}) takes the operator key; everything
+ * Who may call what (ADR 0024). The admin API ({@code /admin/**}) takes the operator key; the terminal
+ * page's API ({@code /terminal/**}) takes a session token, checked by the service (ADR 0026); everything
  * else but health is the merchant API and takes a merchant's API key. Separate chains, so one kind of
  * key never opens the other's door.
  */
@@ -29,6 +30,17 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 .addFilterAfter(new BearerKeyFilter(operator.key(), problems), SecurityContextHolderFilter.class);
+        return http.build();
+    }
+
+    /** The hosted terminal page's API: each request carries its session's token, checked per session. */
+    @Bean
+    @Order(1)
+    SecurityFilterChain terminalFilterChain(HttpSecurity http) throws Exception {
+        http.securityMatcher("/terminal/**")
+                .csrf(csrf -> csrf.disable())
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth.anyRequest().permitAll());
         return http.build();
     }
 

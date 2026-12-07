@@ -183,11 +183,17 @@ public class PaymentController {
             throw new ApiException(
                     ErrorCode.IDEMPOTENCY_KEY_REQUIRED, "Send an Idempotency-Key header of 1 to 255 characters.");
         }
+        if (key.startsWith(PaymentService.RESERVED_KEY_PREFIX)) {
+            // The hosted terminal's attempts use these keys (ADR 0026).
+            throw new ApiException(
+                    ErrorCode.IDEMPOTENCY_KEY_REQUIRED,
+                    "Idempotency-Key can't start with \"" + PaymentService.RESERVED_KEY_PREFIX + "\" (reserved).");
+        }
         return key;
     }
 
     /** The Luhn check digit every card number carries. */
-    static boolean luhn(String number) {
+    public static boolean luhn(String number) {
         int sum = 0;
         boolean twice = false;
         for (int i = number.length() - 1; i >= 0; i--) {
