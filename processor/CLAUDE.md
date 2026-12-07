@@ -44,6 +44,11 @@ From `processor/terminal/` (the hosted virtual terminal page, ADR 0026):
 - `pnpm gen:api`: regenerates `src/api/schema.ts` from `contracts/processor/v1/terminal.yaml`.
 - `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm build`: what CI runs.
 
+From `processor/dashboard/` (the merchant dashboard, ADR 0032): the same commands. `pnpm dev`
+serves it on 5176 and forwards `/v1` to the processor; `pnpm gen:api` regenerates its types from
+`contracts/processor/v1/payments.yaml`. Sign in with a merchant secret key
+(`sk_dev_coffee_corner_change_me` in development).
+
 Clearing and settlement (PR5, ADR 0031): the clearing run is daily at 21:00 UTC
 (`processor.clearing.cron`, `-` turns it off) and settlement reports are read every 5 minutes
 (`processor.settlement.*`). The operator can run either now: `POST /admin/v1/clearing-runs`,

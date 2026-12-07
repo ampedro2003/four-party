@@ -1,0 +1,60 @@
+import createClient from "openapi-fetch";
+import type { components, paths } from "./schema";
+
+export type Merchant = components["schemas"]["Merchant"];
+export type Payment = components["schemas"]["Payment"];
+export type Payout = components["schemas"]["Payout"];
+
+/** A failed call. The screen branches on `code` (conventions §5), never on the text. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(code);
+  }
+}
+
+// Same origin as the page (Vite or nginx forward /v1 to the processor); absolute, because fetch
+// outside a browser needs a base. fetch is looked up per call, so tests can stub it.
+const api = createClient<paths>({
+  baseUrl: globalThis.location?.origin ?? "",
+  fetch: (request) => globalThis.fetch(request),
+});
+
+function fail(status: number, error: unknown): never {
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code: unknown }).code)
+      : status === 0
+        ? "NETWORK"
+        : "UNKNOWN";
+  throw new ApiError(status, code);
+}
+
+async function call<T>(
+  send: () => Promise<{ data?: T; error?: unknown; response: Response }>,
+): Promise<T> {
+  try {
+    const { data, error, response } = await send();
+    if (data) return data;
+    return fail(response.status, error);
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    return fail(0, null);
+  }
+}
+
+/** The merchant API, with the key the merchant signed in with (ADR 0032). */
+export function merchantApi(key: string) {
+  const headers = { Authorization: `Bearer ${key}` };
+  return {
+    merchant: () => call(() => api.GET("/v1/merchant", { headers })),
+    payments: () => call(() => api.GET("/v1/payments", { headers })).then((page) => page.data),
+    payouts: () => call(() => api.GET("/v1/payouts", { headers })).then((page) => page.data),
+    payout: (id: string) =>
+      call(() => api.GET("/v1/payouts/{id}", { headers, params: { path: { id } } })),
+  };
+}
+
+export type MerchantApi = ReturnType<typeof merchantApi>;

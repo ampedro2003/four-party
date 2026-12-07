@@ -83,7 +83,7 @@ export interface paths {
         put?: never;
         /**
          * Capture an authorized payment, in full or in part.
-         * @description Marks the payment to be charged: the whole authorized amount, or `amount` (at most the authorized amount, in the payment's currency; the rest of the hold is released when it clears). One capture per payment. Money moves with clearing and settlement. Errors: `400 VALIDATION_FAILED` (an amount above the authorized one, or in another currency), `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (not `AUTHORIZED`), `422 IDEMPOTENCY_KEY_REUSED` (also the same key with another amount).
+         * @description Marks the payment to be charged: the whole authorized amount, or `amount` (at most the authorized amount, in the payment's currency; the rest of the hold is released when it clears). One capture per payment. Money moves with clearing and settlement. Errors: `400 VALIDATION_FAILED` (an amount in another currency), `422 CAPTURE_EXCEEDS_AUTHORIZATION` (more than the authorized amount), `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (not `AUTHORIZED`), `422 IDEMPOTENCY_KEY_REUSED` (also the same key with another amount).
          */
         post: operations["capturePayment"];
         delete?: never;
@@ -186,7 +186,7 @@ export interface paths {
         };
         /**
          * A terminal session, with its latest payment.
-         * @description `COMPLETED` means paid: its payment was `AUTHORIZED` (a later capture or cancel shows in `payment.status`). `CLOSED` means no payment: out of attempts or expired. Errors: `404 NOT_FOUND`.
+         * @description `COMPLETED` means paid: its payment was approved and captured at once (`CAPTURED`, later `SETTLED`; ADR 0031). `CLOSED` means no payment: out of attempts or expired. Errors: `404 NOT_FOUND`.
          */
         get: operations["getTerminalSession"];
         put?: never;
@@ -284,7 +284,7 @@ export interface components {
                 status: "SUBMITTED" | "ACCEPTED" | "REJECTED";
                 /** @description The network's id for the payment's clearing record, when `ACCEPTED`. */
                 clearingId?: string;
-                /** @description When `REJECTED`. */
+                /** @description When `REJECTED`: the network's reason (for example `REVERSED`), or `BATCH_REFUSED_<status>` when the network refused the whole batch. */
                 rejectionReason?: string;
             };
             /**
@@ -310,7 +310,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
-            paidAt?: string;
+            paidAt: string;
             /** @description Every payment in the payout. Present only when the payout is fetched by id. */
             payments?: {
                 paymentId: string;
