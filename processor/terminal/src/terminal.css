@@ -1,0 +1,349 @@
+/* The Mooring virtual terminal: a card terminal drawn on screen (PR3 design). */
+:root {
+  color-scheme: dark;
+  --bg: #05080b;
+  --device: #10161d;
+  --screen: #0a0f14;
+  --border: rgb(255 255 255 / 0.08);
+  --text: #eef3f6;
+  --muted: #8b98a5;
+  --accent: #2dd4bf;
+  --accent-ink: #042f2a;
+  --ok: #4ade80;
+  --bad: #fb7185;
+  --radius: 28px;
+  --font: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(70% 60% at 50% 0%, rgb(45 212 191 / 0.12), transparent 70%), var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+}
+
+.t-device {
+  width: min(380px, 100vw - 24px);
+  margin: 24px auto;
+  padding: 14px;
+  border-radius: calc(var(--radius) + 10px);
+  background: linear-gradient(160deg, #1a222c, var(--device));
+  box-shadow:
+    0 30px 60px -30px rgb(0 0 0 / 0.8),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+.t-screen {
+  border-radius: var(--radius);
+  background: var(--screen);
+  border: 1px solid var(--border);
+  padding: 24px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 520px;
+  animation: rise 400ms var(--ease);
+}
+
+.t-merchant {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.t-merchant-name {
+  font-weight: 600;
+}
+
+.t-amount {
+  margin: 4px 0 8px;
+  text-align: center;
+  font-size: 2.75rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.t-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.t-muted {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.t-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.t-center {
+  text-align: center;
+}
+
+.t-tap {
+  position: relative;
+  height: 64px;
+  display: grid;
+  place-items: center;
+}
+
+.t-tap span {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  opacity: 0;
+  animation: ripple 2.4s var(--ease) infinite;
+}
+
+.t-tap span:nth-child(2) {
+  animation-delay: 0.8s;
+}
+
+.t-tap span:nth-child(3) {
+  animation-delay: 1.6s;
+}
+
+.t-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.t-modes {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.t-mode {
+  position: relative;
+  text-align: center;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.t-mode input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.t-mode:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.t-mode-on {
+  border-color: var(--accent);
+  color: var(--text);
+  background: rgb(45 212 191 / 0.1);
+}
+
+.t-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.t-field input {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #0f151b;
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.t-field input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.t-button {
+  display: block;
+  padding: 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    transform 120ms var(--ease),
+    opacity 120ms;
+}
+
+.t-button:active {
+  transform: scale(0.98);
+}
+
+.t-button:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+.t-pay {
+  margin-top: 4px;
+}
+
+.t-error {
+  margin: 0;
+  color: var(--bad);
+  font-size: 0.85rem;
+}
+
+.t-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 18px;
+  animation: rise 300ms var(--ease);
+}
+
+.t-result-ok {
+  background: rgb(74 222 128 / 0.08);
+  align-items: stretch;
+}
+
+.t-result-bad {
+  background: rgb(251 113 133 / 0.08);
+}
+
+.t-tick {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto;
+  fill: none;
+  stroke: var(--ok);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.t-tick circle {
+  stroke-dasharray: 151;
+  stroke-dashoffset: 151;
+  animation: draw 500ms var(--ease) forwards;
+}
+
+.t-tick path {
+  stroke-dasharray: 40;
+  stroke-dashoffset: 40;
+  animation: draw 350ms 400ms var(--ease) forwards;
+}
+
+.t-processing {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.t-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.t-footer {
+  margin-top: auto;
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes ripple {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.6);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.2);
+  }
+}
+
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t-screen,
+  .t-result,
+  .t-tap span,
+  .t-dot,
+  .t-tick circle,
+  .t-tick path {
+    animation: none;
+  }
+
+  .t-button {
+    transition: none;
+  }
+
+  .t-tick circle,
+  .t-tick path {
+    stroke-dashoffset: 0;
+  }
+}

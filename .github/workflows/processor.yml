@@ -1,5 +1,5 @@
 # The processor's gate (ADR 0006): formatting, compile with Error Prone, every test (ArchUnit,
-# Testcontainers, spec-vs-implementation checks from ADR 0012). Runs only when the processor or a
+# Testcontainers, spec-vs-implementation checks from ADR 0012), and the hosted terminal page (ADR 0026). Runs only when the processor or a
 # contract changes. Breaking changes to any spec are checked repository-wide in ci.yml.
 name: processor
 
@@ -30,3 +30,40 @@ jobs:
 
       - name: Build and test (Error Prone, ArchUnit, Testcontainers, contract checks)
         run: ./mvnw -B -ntp verify
+
+  terminal:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: processor/terminal
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: processor/terminal/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: processor/terminal/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: API types match the contract
+        run: |
+          pnpm gen:api
+          git diff --exit-code -- src/api/schema.ts || {
+            echo "::error::src/api/schema.ts is out of date with the spec. Run 'pnpm gen:api' and commit."
+            exit 1
+          }
+
+      - name: Format and lint (Biome)
+        run: pnpm check
+
+      - name: Unit and component tests
+        run: pnpm test
+
+      - name: Type check and production build
+        run: pnpm build

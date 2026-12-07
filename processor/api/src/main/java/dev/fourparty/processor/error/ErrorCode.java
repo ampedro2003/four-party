@@ -16,6 +16,10 @@ public enum ErrorCode {
     IDEMPOTENCY_KEY_REQUIRED(HttpStatus.BAD_REQUEST, "Idempotency-Key header required"),
     IDEMPOTENCY_KEY_IN_PROGRESS(HttpStatus.CONFLICT, "A request with this Idempotency-Key is still running"),
     IDEMPOTENCY_KEY_REUSED(HttpStatus.UNPROCESSABLE_CONTENT, "Idempotency-Key reused for a different request"),
+    SESSION_BUSY(HttpStatus.CONFLICT, "A payment for this session is already being authorized"),
+    SESSION_COMPLETED(HttpStatus.CONFLICT, "This session has been paid"),
+    SESSION_CLOSED(HttpStatus.CONFLICT, "This session takes no more attempts"),
+    SESSION_EXPIRED(HttpStatus.CONFLICT, "This session has expired"),
     INVALID_TRANSITION(HttpStatus.CONFLICT, "The payment can't do that in its current status"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");

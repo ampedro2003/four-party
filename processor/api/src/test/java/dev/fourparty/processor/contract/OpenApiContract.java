@@ -41,6 +41,10 @@ public final class OpenApiContract {
         return load(ADMIN_V1);
     }
 
+    public static OpenApiContract terminal() {
+        return load(Path.of("../../contracts/processor/v1/terminal.yaml"));
+    }
+
     public static OpenApiContract payments() {
         return load(PAYMENTS_V1);
     }

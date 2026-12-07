@@ -20,4 +20,5 @@ Rules:
 - Each product's integration tests validate its real responses against its own spec
   ([ADR 0012](../docs/adr/0012-validate-responses-against-the-spec.md)).
 
-Specs so far: `neobank/v1/` (N1), `network/v1/issuer.yaml` (N4), `network/v1/operator.yaml` (C1) `network/v1/acquirer.yaml` (C2), and `processor/v1/admin.yaml` and `processor/v1/payments.yaml` (PR1).
+Specs so far: `neobank/v1/` (N1), `network/v1/issuer.yaml` (N4), `network/v1/operator.yaml` (C1) `network/v1/acquirer.yaml` (C2), `processor/v1/admin.yaml` and `processor/v1/payments.yaml` (PR1, PR2, PR3), and
+`processor/v1/terminal.yaml` (PR3, the hosted terminal page).

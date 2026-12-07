@@ -20,9 +20,9 @@ import tools.jackson.databind.json.JsonMapper;
  * A card network's acquirer interface over real HTTP, for the processor's tests. Behaves as each test
  * chooses, records what it received, and answers resends of a message id with the first answer.
  */
-final class FakeNetwork implements AutoCloseable {
+public final class FakeNetwork implements AutoCloseable {
 
-    enum Mode {
+    public enum Mode {
         APPROVE,
         DECLINE_51,
         ISSUER_DOWN_91,
@@ -47,19 +47,19 @@ final class FakeNetwork implements AutoCloseable {
             .build();
 
     /** Requests that broke the network's spec; tests assert this stays empty. */
-    final List<String> specViolations = new CopyOnWriteArrayList<>();
+    public final List<String> specViolations = new CopyOnWriteArrayList<>();
 
-    record Received(String path, JsonNode body, String authorization) {}
+    public record Received(String path, JsonNode body, String authorization) {}
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final HttpServer server;
-    final List<Received> received = new CopyOnWriteArrayList<>();
+    public final List<Received> received = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<String, String> answers = new ConcurrentHashMap<>();
-    volatile Mode mode = Mode.APPROVE;
-    volatile int slowMillis = 1500;
+    public volatile Mode mode = Mode.APPROVE;
+    public volatile int slowMillis = 1500;
 
-    FakeNetwork() {
+    public FakeNetwork() {
         try {
             server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         } catch (IOException e) {
@@ -71,11 +71,11 @@ final class FakeNetwork implements AutoCloseable {
         server.start();
     }
 
-    String url() {
+    public String url() {
         return "http://localhost:" + server.getAddress().getPort() + "/acquirer";
     }
 
-    void reset() {
+    public void reset() {
         received.clear();
         answers.clear();
         specViolations.clear();
@@ -83,13 +83,13 @@ final class FakeNetwork implements AutoCloseable {
         slowMillis = 1500;
     }
 
-    List<Received> authorizations() {
+    public List<Received> authorizations() {
         return received.stream()
                 .filter(r -> r.path().endsWith("authorizations"))
                 .toList();
     }
 
-    List<Received> reversals() {
+    public List<Received> reversals() {
         return received.stream().filter(r -> r.path().endsWith("reversals")).toList();
     }
 

@@ -37,3 +37,4 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0023](0023-network-routing-timeouts-and-reversals.md) | The network forwards with a timeout, answers 91 when it can't reach the issuer, and reverses through an outbox | Accepted |
 | [0024](0024-processor-merchant-api-keys.md) | Merchants authenticate with named secret API keys, stored as hashes and shown once | Accepted |
 | [0025](0025-processor-payment-state-machine-and-unknown-outcomes.md) | Payments are a recorded state machine; an unknown network outcome is reversed and reported as failed | Accepted |
+| [0026](0026-hosted-virtual-terminal-sessions.md) | The virtual terminal is a processor-hosted page opened through a session the merchant creates | Accepted |

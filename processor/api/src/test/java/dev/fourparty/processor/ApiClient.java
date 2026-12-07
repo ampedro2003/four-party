@@ -21,6 +21,7 @@ public final class ApiClient {
 
     private static final OpenApiContract ADMIN = OpenApiContract.admin();
     private static final OpenApiContract PAYMENTS = OpenApiContract.payments();
+    private static final OpenApiContract TERMINAL = OpenApiContract.terminal();
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -68,7 +69,7 @@ public final class ApiClient {
         private Call(String method, String path) {
             this.method = method;
             this.path = path;
-            this.contract = path.startsWith("/admin/") ? ADMIN : PAYMENTS;
+            this.contract = path.startsWith("/admin/") ? ADMIN : path.startsWith("/terminal/") ? TERMINAL : PAYMENTS;
         }
 
         public Call header(String name, String value) {
