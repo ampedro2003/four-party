@@ -44,6 +44,7 @@ Prevent
 Record
 Reduce
 Refactor
+Refresh
 Release
 Remove
 Rename
@@ -74,4 +75,3 @@ Upgrade
 Use
 Validate
 Wire
-refresh

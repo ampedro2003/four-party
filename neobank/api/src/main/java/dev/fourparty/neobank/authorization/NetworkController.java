@@ -9,7 +9,9 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import java.time.Duration;
 import java.time.Instant;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -23,10 +25,20 @@ public class NetworkController {
 
     private static final String MESSAGE_ID = "^[A-Za-z0-9_-]{1,64}$";
 
-    private final AuthorizationService authorizations;
+    /** Sandbox magic amount (ADR 0015 style): cents ending in 13 are approved but answered late. */
+    static final long LATE_ANSWER_CENTS = 13;
 
-    public NetworkController(AuthorizationService authorizations) {
+    private final AuthorizationService authorizations;
+    private final boolean sandbox;
+    private final Duration lateAnswer;
+
+    public NetworkController(
+            AuthorizationService authorizations,
+            @Value("${neobank.sandbox.enabled}") boolean sandbox,
+            @Value("${neobank.sandbox.late-answer}") Duration lateAnswer) {
         this.authorizations = authorizations;
+        this.sandbox = sandbox;
+        this.lateAnswer = lateAnswer;
     }
 
     public record Amount(
@@ -98,7 +110,21 @@ public class NetworkController {
     @PostMapping("/network/v1/authorizations")
     public AuthorizationResponse authorize(@Valid @RequestBody AuthorizationRequest request) {
         AuthorizationService.Answer answer = authorizations.authorize(request.toMessage());
+        if (sandbox
+                && request.amount().amountMinor() % 100 == LATE_ANSWER_CENTS
+                && "00".equals(answer.responseCode())) {
+            // The hold is committed; the answer is lost on the way (the network times out and reverses).
+            answerLate();
+        }
         return new AuthorizationResponse(answer.messageId(), answer.responseCode(), answer.authorizationCode());
+    }
+
+    private void answerLate() {
+        try {
+            Thread.sleep(lateAnswer);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @PostMapping("/network/v1/reversals")

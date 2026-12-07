@@ -79,6 +79,10 @@ neobank:
   sandbox:
     # Demo-only endpoints (POST /v1/sandbox/... and the N1 top-up, ADR 0017). Set NEOBANK_SANDBOX_ENABLED=false anywhere real.
     enabled: true
+    # Sandbox only: a card authorization whose amount ends in .13 is approved, then answered this late,
+    # past the network's issuer timeout (3 s), so the network answers 91 and reverses it. The M1 demo
+    # of a reply lost after approval (docs/design/M1-compose.md).
+    late-answer: PT4S
 
 management:
   endpoints:

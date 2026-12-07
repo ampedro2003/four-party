@@ -144,6 +144,7 @@ separate system that happens to share a process.
 | Card ending `0341` | Linking fails (`CARD_INVALID`) |
 | Card ending `4242` and any other valid number | Approved after ~2 s |
 | Amount ending in `.13` (e.g. €20.13) | The rail times out once, then succeeds (shows retries are safe) |
+| Card payment ending in `.13` (e.g. €4.13), added in M1 | The issuer approves and holds, then answers after the network's timeout; the network answers `91` and reverses it, so the hold is released (`neobank.sandbox.late-answer`) |
 | IBAN ending `0001` | Withdrawal returned ~10 s after completing (`ACCOUNT_CLOSED`) |
 | IBAN ending `0002` | Withdrawal rejected at submission (`ACCOUNT_INVALID`) |
 | Any other valid IBAN | Completed after ~5 s |

@@ -80,6 +80,17 @@ class AuthorizationTest {
     }
 
     @Test
+    void inTheSandboxAnAmountEndingIn13IsApprovedButAnsweredLate() {
+        long started = System.nanoTime();
+        JsonNode answer = authorize(message(1_013).build());
+
+        assertThat(answer.get("responseCode").asString()).isEqualTo("00");
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - started))
+                .isGreaterThanOrEqualTo(java.time.Duration.ofMillis(300));
+        assertThat(balance()).isEqualTo(10_000 - 1_013); // the hold was committed before the late answer
+    }
+
+    @Test
     void approvesHoldsTheMoneyAndShowsAPendingPayment() {
         JsonNode answer = authorize(message(350).build());
 

@@ -67,7 +67,7 @@ Status values: `todo`, `in progress`, `done`.
 
 | # | Milestone | Needs | Status |
 |---|---|---|---|
-| [M1](milestones/M1-tap-to-pay.md) | Tap to pay | PL1, PL2, N1, N3, N4, C1, C2, PR1, PR2, PR3, D1 | todo |
+| [M1](milestones/M1-tap-to-pay.md) | Tap to pay | PL1, PL2, N1, N3, N4, C1, C2, PR1, PR2, PR3, D1 | done |
 | M2 | Money actually moves | N5, C3, C4, PR5, PR4 | todo |
 | M3 | Merchant-ready | PR4, PR6 | todo |
 | M4 | Things go wrong | PL3 | todo |

@@ -4,6 +4,13 @@
 #   docker compose -f platform/compose/compose.yaml up -d
 #
 # Host ports 5441-5443 avoid clashing with a local Postgres on 5432.
+#
+# The whole M1 demo (every product, built from this checkout) is the `demo` profile, on the same
+# ports as development, so the URLs in the docs work either way (docs/design/M1-compose.md):
+#
+#   docker compose -f platform/compose/compose.yaml --profile demo up -d --build
+#
+# Cais app http://localhost:5173 · terminal page http://localhost:5174 · till http://localhost:5175
 
 name: four-party
 
@@ -48,6 +55,88 @@ services:
       - "5443:5432"
     volumes:
       - processor-pgdata:/var/lib/postgresql
+
+  # --- The products (profile `demo`). Every key below is a development value, public on purpose.
+
+  neobank:
+    profiles: [demo]
+    build: ../../neobank/api
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://neobank-db:5432/neobank
+    ports:
+      - "8080:8080"
+    depends_on:
+      neobank-db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  network:
+    profiles: [demo]
+    build: ../../network/api
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://network-db:5432/network
+      NETWORK_CAIS_ENDPOINT: http://neobank:8080/network
+    ports:
+      - "8081:8081"
+    depends_on:
+      network-db: { condition: service_healthy }
+      neobank: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  processor:
+    profiles: [demo]
+    build: ../../processor/api
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://processor-db:5432/processor
+      PROCESSOR_NETWORK_URL: http://network:8081/acquirer
+      PROCESSOR_TERMINAL_URL: http://localhost:5174
+    ports:
+      - "8082:8082"
+    depends_on:
+      processor-db: { condition: service_healthy }
+      network: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/actuator/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  cais-app:
+    profiles: [demo]
+    build: ../../neobank/app
+    ports:
+      - "5173:80"
+    depends_on:
+      neobank: { condition: service_healthy }
+
+  terminal:
+    profiles: [demo]
+    build: ../../processor/terminal
+    ports:
+      - "5174:80"
+    depends_on:
+      processor: { condition: service_healthy }
+
+  till:
+    profiles: [demo]
+    build: ../../merchant-demo/till
+    environment:
+      PROCESSOR_URL: http://processor:8082
+      MERCHANT_API_KEY: sk_dev_coffee_corner_change_me
+    ports:
+      - "5175:80"
+    depends_on:
+      processor: { condition: service_healthy }
 
 volumes:
   neobank-pgdata:
