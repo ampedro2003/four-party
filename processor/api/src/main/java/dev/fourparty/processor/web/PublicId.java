@@ -17,6 +17,7 @@ public final class PublicId {
 
     public static final String MERCHANT = "mer";
     public static final String API_KEY = "key";
+    public static final String PAYMENT = "pay";
 
     private static final String ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     private static final int LENGTH = 26;

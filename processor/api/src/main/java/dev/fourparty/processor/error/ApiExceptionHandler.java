@@ -31,7 +31,15 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     ResponseEntity<Problem> apiException(ApiException e, HttpServletRequest request) {
-        return problems.entity(e.code(), e.detail(), request, e.fieldErrors());
+        ResponseEntity<Problem> entity = problems.entity(e.code(), e.detail(), request, e.fieldErrors());
+        if (e.code() == ErrorCode.IDEMPOTENCY_KEY_IN_PROGRESS) {
+            // Conventions §6: tell the client when to try again.
+            return ResponseEntity.status(entity.getStatusCode())
+                    .headers(entity.getHeaders())
+                    .header("Retry-After", "1")
+                    .body(entity.getBody());
+        }
+        return entity;
     }
 
     /** Bean Validation failures on a request body (@Valid): one entry per invalid field. */

@@ -10,6 +10,10 @@ spring:
   jackson:
     # Absent optional fields are omitted, not sent as null (conventions §4).
     default-property-inclusion: non_null
+    # Unknown fields are an error, as the specs say (additionalProperties: false): a misspelled
+    # field must not be silently dropped.
+    deserialization:
+      fail-on-unknown-properties: true
 
 server:
   port: 8082
@@ -23,6 +27,20 @@ processor:
   operator:
     # The admin API's bearer key (PR1 design). Development value only.
     key: ${PROCESSOR_OPERATOR_KEY:dev-operator-key-change-me}
+  secrets:
+    # HMAC key (base64, 32 bytes) for request fingerprints that include a card number (PR2 design).
+    # Development value only, public like every development key here: any shared environment must
+    # set PROCESSOR_FINGERPRINT_KEY.
+    fingerprint-key: ${PROCESSOR_FINGERPRINT_KEY:7xQ2m9Lc4vB8nR1tY6uI3oP5aS0dF2gH4jK6lZ8xC1v=}
+  network:
+    # The card network's acquirer interface, and the key it issued to this processor (PR2 design).
+    # Development uses the network's stub-acquirer registration.
+    url: ${PROCESSOR_NETWORK_URL:http://localhost:8081/acquirer}
+    key: ${PROCESSOR_NETWORK_KEY:dev-acquirer-key-change-me}
+    # Longer than the network's own issuer timeout (3 s), so the network answers 91 first (ADR 0025).
+    timeout: PT5S
+    outbox-scheduler-enabled: true
+    outbox-interval: PT1S
   bootstrap:
     # The development merchant (PR1 design): Coffee Corner, with a fixed public key for the demo till.
     enabled: true
