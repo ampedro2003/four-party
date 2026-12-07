@@ -61,7 +61,7 @@ Status values: `todo`, `in progress`, `done`.
 
 | Stage | What | Status |
 |---|---|---|
-| D1 | Till: basket, total, pay through the processor's virtual terminal | todo |
+| D1 | Till: basket, total, pay through the processor's virtual terminal | done |
 
 ## Milestones
 

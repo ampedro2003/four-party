@@ -1,0 +1,249 @@
+/* Coffee Corner's till (D1 design): a warm, light counter screen, unlike the processor's terminal. */
+:root {
+  color-scheme: light;
+  --bg: #f6f0e7;
+  --card: #fffaf3;
+  --ink: #2a1d15;
+  --muted: #7a6a5d;
+  --line: #e6dccd;
+  --brand: #3b2a20;
+  --brand-ink: #fffaf3;
+  --ok: #1f7a4d;
+  --bad: #b4232c;
+  --wait: #a15c07;
+  --radius: 18px;
+  --font: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+.till {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 32px 20px 48px;
+  display: grid;
+  gap: 24px;
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 760px) {
+  .till:not(.till-done) {
+    grid-template-columns: 1.4fr 1fr;
+    align-items: start;
+  }
+
+  .till-header {
+    grid-column: 1 / -1;
+  }
+}
+
+.till-header h1 {
+  margin: 0;
+  font-size: 28px;
+  letter-spacing: -0.02em;
+}
+
+.till-muted {
+  margin: 0;
+  color: var(--muted);
+}
+
+.till-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.till-item {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 120ms ease,
+    border-color 120ms ease;
+}
+
+.till-item:hover {
+  border-color: var(--brand);
+}
+
+.till-item:active {
+  transform: scale(0.98);
+}
+
+.till-emoji {
+  font-size: 28px;
+}
+
+.till-item-name {
+  font-weight: 600;
+}
+
+.till-basket {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  display: grid;
+  gap: 16px;
+}
+
+.till-basket ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.till-basket li {
+  display: grid;
+  grid-template-columns: 1fr auto 72px;
+  align-items: center;
+  gap: 12px;
+}
+
+.till-basket li > span:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.till-qty {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.till-qty button {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.till-total {
+  margin: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 18px;
+}
+
+.till-total strong {
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+}
+
+.till-charge {
+  display: block;
+  width: 100%;
+  padding: 16px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--brand);
+  color: var(--brand-ink);
+  font: inherit;
+  font-weight: 600;
+  font-size: 17px;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.till-charge:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.till-error {
+  margin: 0;
+  color: var(--bad);
+}
+
+.till-done {
+  max-width: 440px;
+  padding-top: 15vh;
+}
+
+.till-result {
+  padding: 28px;
+  border-radius: var(--radius);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-top: 6px solid var(--muted);
+  display: grid;
+  gap: 16px;
+}
+
+.till-result h1 {
+  margin: 0;
+  font-size: 26px;
+}
+
+.till-ok {
+  border-top-color: var(--ok);
+}
+
+.till-ok h1 {
+  color: var(--ok);
+}
+
+.till-bad {
+  border-top-color: var(--bad);
+}
+
+.till-wait {
+  border-top-color: var(--wait);
+}
+
+.till-receipt {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.till-receipt strong {
+  color: var(--ink);
+  font-size: 32px;
+  font-variant-numeric: tabular-nums;
+}
+
+.till-item:focus-visible,
+.till-qty button:focus-visible,
+.till-charge:focus-visible {
+  outline: 3px solid var(--wait);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .till-item {
+    transition: none;
+  }
+}

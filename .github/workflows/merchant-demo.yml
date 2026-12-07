@@ -1,0 +1,53 @@
+# The demo merchant's gate (D1): the till's formatting, lint, tests and build, its API types checked
+# against the processor's spec, and its container image (the proxy that holds the key, ADR 0027).
+name: merchant-demo
+
+on:
+  push:
+    branches: [master]
+    paths: ['merchant-demo/**', 'contracts/processor/**', '.github/workflows/merchant-demo.yml']
+  pull_request:
+    paths: ['merchant-demo/**', 'contracts/processor/**', '.github/workflows/merchant-demo.yml']
+
+jobs:
+  till:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: merchant-demo/till
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: merchant-demo/till/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: merchant-demo/till/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: API types match the contract
+        run: |
+          pnpm gen:api
+          git diff --exit-code -- src/api/schema.ts || {
+            echo "::error::src/api/schema.ts is out of date with the spec. Run 'pnpm gen:api' and commit."
+            exit 1
+          }
+
+      - name: Format and lint (Biome)
+        run: pnpm check
+
+      - name: Unit and component tests
+        run: pnpm test
+
+      - name: Type check and production build
+        run: pnpm build
+
+      - name: Container image and its nginx configuration
+        run: |
+          docker build -t till .
+          docker run --rm -e PROCESSOR_URL=http://localhost:1 -e MERCHANT_API_KEY=sk_test till nginx -t
