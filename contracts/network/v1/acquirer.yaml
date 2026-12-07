@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Card network — acquirer interface
-  version: 1.1.0
+  version: 1.2.0
   description: >-
     How an acquiring member asks for card payments to be authorized, with ISO 8583 meaning over JSON
     (ADR 0020). The network routes each request by the card number's BIN to the issuer that owns it,
@@ -49,6 +49,13 @@ info:
     so a resend that races the original waits for it and then gets the stored answer.
 
 
+    **Settlement** (ADR 0029): when a settlement cycle closes, the network makes one report per acquirer
+    and currency, which the acquirer reads (the network doesn't push to acquirers). Each line is an
+    accepted clearing record with its interchange (paid by the acquirer to the issuer) and the
+    acquirer's scheme fee, both basis points of the amount rounded half up to a minor unit. The
+    acquirer receives `gross − interchange − schemeFees`. Reports never change once made.
+
+
     Authentication: `Authorization: Bearer <key>`, the key the network issued to the acquirer
     (ADR 0022). A missing, unknown or suspended key is `401 UNAUTHORIZED`.
 
@@ -67,6 +74,7 @@ security:
 tags:
   - name: Authorization
   - name: Clearing
+  - name: Settlement
 
 paths:
   /v1/authorizations:
@@ -141,6 +149,60 @@ paths:
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/settlement-reports:
+    get:
+      operationId: listSettlementReports
+      tags: [Settlement]
+      summary: This acquirer's settlement reports, newest first, without their lines.
+      description: Cursor pagination (conventions §8). Fetch a report by id for its lines.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/Limit'
+        - $ref: '../../common/v1/common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of reports.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AcquirerSettlementReport'
+                  nextCursor:
+                    type: string
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/settlement-reports/{reportId}:
+    get:
+      operationId: getSettlementReport
+      tags: [Settlement]
+      summary: One of this acquirer's settlement reports, with every line.
+      description: Another member's report is `404`, as is an unknown id.
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema:
+            $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcquirerSettlementReport'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
 components:
@@ -342,3 +404,77 @@ components:
         - DUPLICATE_RECORD
         - CURRENCY_MISMATCH
         - AMOUNT_EXCEEDS_AUTHORIZATION
+
+    AcquirerSettlementReport:
+      type: object
+      required: [reportId, cycleId, businessDate, currency, rates, recordCount, gross, interchange, schemeFees, net, direction]
+      additionalProperties: false
+      properties:
+        reportId:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        cycleId:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        businessDate:
+          type: string
+          format: date
+          description: The settlement date (the UTC date the cycle was closed); the net amount moves between settlement accounts on it.
+        currency:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
+        rates:
+          type: object
+          description: The rates behind every line, in basis points.
+          required: [interchangeBps, schemeFeeBps]
+          additionalProperties: false
+          properties:
+            interchangeBps:
+              type: integer
+              minimum: 0
+            schemeFeeBps:
+              type: integer
+              minimum: 0
+        recordCount:
+          type: integer
+          minimum: 1
+        gross:
+          description: The sum of the lines' amounts.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        interchange:
+          description: The sum of the lines' interchange.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        schemeFees:
+          description: The sum of the lines' scheme fees, paid by this member to the network.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        net:
+          description: The amount to pay or receive (never negative; see `direction`).
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        direction:
+          type: string
+          description: Whether this member pays `net` or receives it (`RECEIVE` when `net` is zero).
+          enum: [PAY, RECEIVE]
+        lines:
+          type: array
+          description: Every record settled for this acquirer in the cycle and currency. Present only when the report is fetched by id.
+          items:
+            $ref: '#/components/schemas/AcquirerSettlementLine'
+
+    AcquirerSettlementLine:
+      type: object
+      required: [clearingId, recordId, originalMessageId, amount, interchange, schemeFee]
+      additionalProperties: false
+      properties:
+        clearingId:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        recordId:
+          description: The acquirer's `recordId` from the clearing batch.
+          $ref: '#/components/schemas/AcquirerMessageId'
+        originalMessageId:
+          description: The `messageId` of the authorization the record cleared.
+          $ref: '#/components/schemas/AcquirerMessageId'
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        interchange:
+          description: Paid by the acquirer to the issuer for this record.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        schemeFee:
+          description: Paid by the acquirer to the network for this record.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'

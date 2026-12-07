@@ -46,6 +46,7 @@ public final class FakeIssuer implements AutoCloseable {
         server.createContext("/network/v1/authorizations", this::authorize);
         server.createContext("/network/v1/reversals", this::reverse);
         server.createContext("/network/v1/clearing-batches", this::clearing);
+        server.createContext("/network/v1/settlement-reports", this::settlement);
         server.start();
     }
 
@@ -63,6 +64,13 @@ public final class FakeIssuer implements AutoCloseable {
     public List<Received> clearingBatches() {
         return received.stream()
                 .filter(r -> r.path().endsWith("clearing-batches"))
+                .toList();
+    }
+
+    /** Settlement reports received (C4), including resends. */
+    public List<Received> settlementReports() {
+        return received.stream()
+                .filter(r -> r.path().endsWith("settlement-reports"))
                 .toList();
     }
 
@@ -108,6 +116,18 @@ public final class FakeIssuer implements AutoCloseable {
                 exchange,
                 200,
                 "{\"batchId\": \"%s\"}".formatted(body.get("batchId").asString()));
+    }
+
+    private void settlement(HttpExchange exchange) throws IOException {
+        JsonNode body = read(exchange);
+        if (mode == Mode.ERROR) {
+            send(exchange, 503, "{}");
+            return;
+        }
+        send(
+                exchange,
+                200,
+                "{\"reportId\": \"%s\"}".formatted(body.get("reportId").asString()));
     }
 
     private void reverse(HttpExchange exchange) throws IOException {

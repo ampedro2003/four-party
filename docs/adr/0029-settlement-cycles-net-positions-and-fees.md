@@ -51,5 +51,9 @@ Option 2.
   against its books.
 - Rounding per record means a cycle's fee total can differ by a few cents from a percentage of the
   gross. That is intended: the lines are the truth.
-- Refunds (PR6) will be records with the opposite sign: they reduce an issuer's payable instead of
-  adding to it.
+- Issuers must implement the report operation before their first cycle (as for clearing, ADR 0028);
+  until then the network retries and alerts. A cut-off missed while the network is down is not made
+  up; its records go into the next close. An operator close after the 22:00 cut-off gets the same
+  business date as that cut-off's cycle.
+- Refunds (PR6) will need a record type: their amounts count with the opposite sign, reducing an
+  issuer's payable instead of adding to it (the C3 records only allow positive amounts).

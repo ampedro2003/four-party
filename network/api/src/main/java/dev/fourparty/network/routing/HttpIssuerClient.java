@@ -118,6 +118,14 @@ public class HttpIssuerClient implements IssuerClient {
                 .isPresent();
     }
 
+    @Override
+    public boolean deliverSettlementReport(IssuerConnection issuer, String reportId, Object report) {
+        return post(issuer, "/v1/settlement-reports", report, reportId, BATCH_TIMEOUT)
+                .filter(answer -> answer.has("reportId")
+                        && reportId.equals(answer.get("reportId").asString()))
+                .isPresent();
+    }
+
     private Optional<JsonNode> post(IssuerConnection issuer, String path, Map<String, Object> body, String messageId) {
         return post(issuer, path, body, messageId, properties.issuerTimeout());
     }

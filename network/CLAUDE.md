@@ -39,5 +39,9 @@ From `network/api/` (Postgres from `platform/compose/compose.yaml`, service `net
 Clearing (C3, ADR 0028): `POST /acquirer/v1/clearing-batches`; accepted records are pushed to each
 issuer by `ClearingOutboxWorker` (`network.clearing.*`). `tools/stub-acquirer/clear.sh` sends one.
 
+Settlement (C4, ADR 0029): the operator closes cycles with `POST /v1/settlement-cycles`
+(`Idempotency-Key`), or the daily cut-off does (`network.settlement.cutoff-cron`). Issuer reports are
+pushed by `SettlementOutboxWorker`; acquirers read `GET /acquirer/v1/settlement-reports`.
+
 Stack notes: JdbcTemplate only, no JPA (C1 design). The operator API needs
 `Authorization: Bearer <network.operator.key>`.

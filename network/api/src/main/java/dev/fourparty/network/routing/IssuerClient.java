@@ -32,4 +32,7 @@ public interface IssuerClient {
 
     /** True only when the issuer answered 200 for this batch: every record applied (ADR 0028). */
     boolean applyClearing(IssuerConnection issuer, String batchId, List<ClearingRecord> records);
+
+    /** True only when the issuer answered 200 naming this report (ADR 0029). */
+    boolean deliverSettlementReport(IssuerConnection issuer, String reportId, Object report);
 }
