@@ -68,11 +68,11 @@ public class ReversalOutboxWorker {
             boolean ok = send(reversal);
             Instant after = clock.instant();
             if (ok) {
-                transactions.executeWithoutResult(status -> routing.delivered(reversal.id(), after));
+                transactions.executeWithoutResult(status -> routing.delivered(reversal, after));
                 delivered++;
             } else {
                 Duration backoff = Duration.ofSeconds(Math.min(60, 1L << Math.min(reversal.attempts() - 1, 6)));
-                transactions.executeWithoutResult(status -> routing.retryAt(reversal.id(), after.plus(backoff)));
+                transactions.executeWithoutResult(status -> routing.retryAt(reversal, after.plus(backoff)));
                 log.warn(
                         "Reversal {} not delivered to {} (attempt {}); retrying in {}",
                         reversal.id(),

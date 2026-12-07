@@ -18,8 +18,9 @@ import org.springframework.context.annotation.Import;
         properties = {
             "logging.level.org.springframework.jdbc.core.JdbcTemplate=debug",
             "network.bootstrap.enabled=false",
-            // Tests call ReversalOutboxWorker.runOnce() themselves; a short timeout keeps them fast.
+            // Tests call the outbox workers' runOnce() themselves; a short timeout keeps them fast.
             "network.routing.outbox-scheduler-enabled=false",
+            "network.clearing.outbox-scheduler-enabled=false",
             "network.routing.issuer-timeout=PT0.5S"
         })
 @Import(TestcontainersConfiguration.class)

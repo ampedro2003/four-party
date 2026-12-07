@@ -7,7 +7,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -21,6 +23,9 @@ import tools.jackson.databind.json.JsonMapper;
 public class HttpIssuerClient implements IssuerClient {
 
     private static final Logger log = LoggerFactory.getLogger(HttpIssuerClient.class);
+
+    /** Applying a whole clearing batch can take longer than one authorization. */
+    private static final Duration BATCH_TIMEOUT = Duration.ofSeconds(30);
 
     private final HttpClient http;
     private final RoutingProperties properties;
@@ -63,7 +68,7 @@ public class HttpIssuerClient implements IssuerClient {
                         r.merchantCity(),
                         "country",
                         r.merchantCountry()));
-        body.put("transmittedAt", clock.instant().toString());
+        body.put("transmittedAt", dev.fourparty.network.web.ApiTime.format(clock.instant()));
         return post(issuer, "/v1/authorizations", body, messageId).flatMap(answer -> {
             // Anything malformed is no answer (91 and a reversal), never a stored half-answer (C2 review).
             JsonNode code = answer.get("responseCode");
@@ -87,13 +92,40 @@ public class HttpIssuerClient implements IssuerClient {
                 "messageId", messageId,
                 "originalMessageId", originalMessageId,
                 "reason", reason,
-                "transmittedAt", clock.instant().toString());
+                "transmittedAt", dev.fourparty.network.web.ApiTime.format(clock.instant()));
         return post(issuer, "/v1/reversals", body, messageId).isPresent();
     }
 
+    @Override
+    public boolean applyClearing(IssuerConnection issuer, String batchId, List<ClearingRecord> records) {
+        List<Map<String, Object>> lines = records.stream()
+                .map(r -> {
+                    Map<String, Object> line = new LinkedHashMap<>();
+                    line.put("clearingId", r.clearingId());
+                    line.put("originalMessageId", r.originalMessageId());
+                    line.put("authorizationCode", r.authorizationCode());
+                    line.put("amount", Map.of("amountMinor", r.amountMinor(), "currency", r.currency()));
+                    line.put("acquirerId", r.acquirerCode());
+                    line.put("merchant", Map.of("name", r.merchantName(), "mcc", r.mcc()));
+                    line.put("clearedAt", dev.fourparty.network.web.ApiTime.format(r.clearedAt()));
+                    return line;
+                })
+                .toList();
+        Map<String, Object> body = Map.of("batchId", batchId, "records", lines);
+        return post(issuer, "/v1/clearing-batches", body, batchId, BATCH_TIMEOUT)
+                .filter(answer -> answer.has("batchId")
+                        && batchId.equals(answer.get("batchId").asString()))
+                .isPresent();
+    }
+
     private Optional<JsonNode> post(IssuerConnection issuer, String path, Map<String, Object> body, String messageId) {
+        return post(issuer, path, body, messageId, properties.issuerTimeout());
+    }
+
+    private Optional<JsonNode> post(
+            IssuerConnection issuer, String path, Object body, String messageId, Duration timeout) {
         HttpRequest request = HttpRequest.newBuilder(URI.create(issuer.endpoint() + path))
-                .timeout(properties.issuerTimeout())
+                .timeout(timeout)
                 .header("Authorization", "Bearer " + issuer.key())
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))

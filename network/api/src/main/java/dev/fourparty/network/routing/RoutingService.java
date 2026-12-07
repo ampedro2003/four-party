@@ -57,7 +57,7 @@ public class RoutingService {
     public record Answer(String messageId, String responseCode, String authorizationCode) {}
 
     /** The issuer's message id for a stored authorization (ADR 0023). */
-    static String issuerMessageId(UUID authorizationId) {
+    public static String issuerMessageId(UUID authorizationId) {
         return "nw-" + authorizationId;
     }
 
@@ -177,6 +177,12 @@ public class RoutingService {
                     .filter(s -> s.issuerId() != null)
                     // Anything the issuer may have approved: in flight, approved, or timed out (already queued).
                     .filter(s -> s.status().equals("PENDING") || "00".equals(s.responseCode()))
+                    // After clearing, the hold is already a debit: giving money back is a refund (ADR 0028).
+                    // The row lock waits for a clearing batch that is checking this authorization.
+                    .filter(s -> {
+                        routing.lockRow(s.id());
+                        return !routing.isCleared(s.id());
+                    })
                     .ifPresent(s -> routing.enqueueReversal(s.id(), reason, now));
             return new Answer(messageId, "00", null);
         });

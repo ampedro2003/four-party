@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: Card network — issuer interface
-  version: 1.0.0
+  version: 1.1.0
   description: >-
     The messages the network sends to an issuing member, with ISO 8583 meaning over JSON (ADR 0020).
 
@@ -30,6 +30,21 @@ info:
     answers with an HTTP error, not a code: the network then reverses.
 
 
+    **Clearing** (ADR 0028): the network delivers the records acquirers presented for the issuer's
+    authorizations, in batches. The network has already checked each record against the authorization
+    (approved, not reversed, cleared once, same currency, at most the authorized amount), so the issuer
+    must apply every one: turn the hold into a final debit and release what was not cleared, and debit
+    the cardholder even if the hold has already expired or been released. `batchId` and each record's
+    `clearingId` are idempotency keys: a batch or record seen before is applied once. Answer `200` only
+    once the whole batch is applied; any other answer means "not applied", and the network sends the
+    same batch again, with backoff, until it gets `200`. The network waits 30 seconds for an answer;
+    the same batch may then arrive again, even while the first delivery is still being applied, so an
+    issuer must apply each `clearingId` once under concurrency too. The network never reuses a
+    `batchId` for different records. Issuers must implement this operation before any acquirer of
+    theirs starts clearing: until then, batches wait at the network and the issuer's settlement is held
+    up.
+
+
     Authentication: `Authorization: Bearer <key>`, the key the issuer registered with the network
     (ADR 0021).
 
@@ -43,6 +58,8 @@ security:
 tags:
   - name: Authorization
     description: Approving or declining card payments and releasing holds.
+  - name: Clearing
+    description: Final amounts for approved payments.
 
 paths:
   /v1/authorizations:
@@ -92,6 +109,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReversalResponse'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/clearing-batches:
+    post:
+      operationId: applyClearingBatch
+      tags: [Clearing]
+      summary: Apply the clearing records for this issuer's authorizations.
+      description: >-
+        Applying a record turns the authorization's hold into a final debit for the record's amount. The
+        issuer answers `200` only when every record is applied; the network resends otherwise.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssuerClearingBatch'
+      responses:
+        '200':
+          description: Every record is applied (now or before).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerClearingBatchResponse'
         '400':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '401':
@@ -231,3 +274,71 @@ components:
           $ref: '#/components/schemas/MessageId'
         responseCode:
           $ref: '#/components/schemas/ResponseCode'
+
+    IssuerClearingBatch:
+      type: object
+      required: [batchId, records]
+      additionalProperties: false
+      properties:
+        batchId:
+          $ref: '#/components/schemas/MessageId'
+        records:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/IssuerClearingRecord'
+
+    IssuerClearingRecord:
+      type: object
+      required: [clearingId, originalMessageId, authorizationCode, amount, acquirerId, merchant, clearedAt]
+      additionalProperties: false
+      properties:
+        clearingId:
+          description: The network's id for this record; it appears on settlement reports.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        originalMessageId:
+          description: The `messageId` of the authorization the network sent this issuer.
+          $ref: '#/components/schemas/MessageId'
+        authorizationCode:
+          type: string
+          description: The code the issuer gave when it approved.
+          pattern: '^[0-9A-Z]{6}$'
+        amount:
+          description: The final amount; at least one minor unit, at most the authorized amount, in its currency.
+          type: object
+          required: [amountMinor, currency]
+          additionalProperties: false
+          properties:
+            amountMinor:
+              type: integer
+              format: int64
+              minimum: 1
+            currency:
+              $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
+        acquirerId:
+          type: string
+          description: The acquiring member's id in the network's registry.
+          maxLength: 32
+        merchant:
+          type: object
+          required: [name, mcc]
+          additionalProperties: false
+          properties:
+            name:
+              type: string
+              maxLength: 40
+            mcc:
+              type: string
+              pattern: '^[0-9]{4}$'
+        clearedAt:
+          description: When the network accepted the record from the acquirer.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+
+    IssuerClearingBatchResponse:
+      type: object
+      required: [batchId]
+      additionalProperties: false
+      properties:
+        batchId:
+          $ref: '#/components/schemas/MessageId'

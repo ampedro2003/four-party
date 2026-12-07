@@ -32,6 +32,10 @@ network:
     # The reversal outbox worker (ADR 0023).
     outbox-scheduler-enabled: true
     outbox-interval: PT1S
+  clearing:
+    # The issuer clearing outbox worker (ADR 0028).
+    outbox-scheduler-enabled: true
+    outbox-interval: PT2S
   bootstrap:
     # Development members (C1 design): the neobank as issuer `cais`, and a stub acquirer.
     enabled: true

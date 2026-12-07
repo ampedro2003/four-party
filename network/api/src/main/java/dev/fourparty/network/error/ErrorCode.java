@@ -18,6 +18,7 @@ public enum ErrorCode {
     NOT_AN_ACQUIRER(HttpStatus.CONFLICT, "Member is not an acquirer"),
     BIN_TAKEN(HttpStatus.CONFLICT, "BIN belongs to another issuer"),
     BIN_OVERLAPS(HttpStatus.CONFLICT, "BIN overlaps another"),
+    BATCH_ID_REUSED(HttpStatus.UNPROCESSABLE_ENTITY, "Batch id reused with different records"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
 

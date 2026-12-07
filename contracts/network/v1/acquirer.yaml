@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Card network — acquirer interface
-  version: 1.0.0
+  version: 1.1.0
   description: >-
     How an acquiring member asks for card payments to be authorized, with ISO 8583 meaning over JSON
     (ADR 0020). The network routes each request by the card number's BIN to the issuer that owns it,
@@ -34,7 +34,19 @@ info:
     A reversal's own `messageId` is only echoed back. The network accepts reversals at once and
     delivers them to the issuer itself, retrying until delivered, so the acquirer never needs to
     retry one that got `00`. A reversal may come before its authorization; that authorization is then
-    declined with `05`.
+    declined with `05`. **A reversal of an authorization that was already cleared is answered `00` but
+    changes nothing**: the cardholder has been charged, and giving money back is a refund.
+
+
+    **Clearing** (ADR 0028) presents approved authorizations for payment: one record per
+    authorization, for at most the authorized amount, in the authorization's currency. Each record is
+    accepted or rejected on its own (see `ClearingRejectionReason`). `batchId` is the idempotency key:
+    the same `batchId` with the same records returns the stored answer, and with different records is
+    `422 BATCH_ID_REUSED`. A `recordId` that was accepted once is rejected (`DUPLICATE_RECORD`) in any
+    later batch, so resending a record under a new `batchId` never clears twice (the rejection carries
+    the original `clearingId`). Retrying the same batch after a lost reply, a timeout or a `5xx` is
+    safe; callers should wait at least 60 seconds. Batches from one acquirer are applied one at a time,
+    so a resend that races the original waits for it and then gets the stored answer.
 
 
     Authentication: `Authorization: Bearer <key>`, the key the network issued to the acquirer
@@ -54,6 +66,7 @@ security:
 
 tags:
   - name: Authorization
+  - name: Clearing
 
 paths:
   /v1/authorizations:
@@ -102,6 +115,32 @@ paths:
         '400':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/clearing-batches:
+    post:
+      operationId: submitClearingBatch
+      tags: [Clearing]
+      summary: Present approved authorizations for payment.
+      description: Every record is answered, accepted or rejected, in the order sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClearingBatchRequest'
+      responses:
+        '200':
+          description: The answer for every record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClearingBatchResponse'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
 components:
@@ -212,3 +251,94 @@ components:
         transmittedAt:
           type: string
           format: date-time
+
+    PositiveMoney:
+      type: object
+      description: An amount in integer minor units of an ISO 4217 currency; at least one minor unit.
+      required: [amountMinor, currency]
+      additionalProperties: false
+      properties:
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
+
+    ClearingBatchRequest:
+      type: object
+      required: [batchId, records]
+      additionalProperties: false
+      properties:
+        batchId:
+          $ref: '#/components/schemas/AcquirerMessageId'
+        records:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/ClearingRecord'
+
+    ClearingRecord:
+      type: object
+      required: [recordId, originalMessageId, amount]
+      additionalProperties: false
+      properties:
+        recordId:
+          $ref: '#/components/schemas/AcquirerMessageId'
+        originalMessageId:
+          description: The `messageId` of the authorization this record clears.
+          $ref: '#/components/schemas/AcquirerMessageId'
+        amount:
+          description: The amount to clear; at most the authorized amount, in its currency.
+          $ref: '#/components/schemas/PositiveMoney'
+
+    ClearingBatchResponse:
+      type: object
+      required: [batchId, records]
+      additionalProperties: false
+      properties:
+        batchId:
+          $ref: '#/components/schemas/AcquirerMessageId'
+        records:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClearingRecordResult'
+
+    ClearingRecordResult:
+      type: object
+      required: [recordId, status]
+      additionalProperties: false
+      properties:
+        recordId:
+          $ref: '#/components/schemas/AcquirerMessageId'
+        status:
+          type: string
+          description: New values may be added in a minor version; treat unknown ones as rejected.
+          enum: [ACCEPTED, REJECTED]
+        clearingId:
+          description: >-
+            Present when `ACCEPTED`: the network's id for the record, as it appears on settlement
+            reports. Also present with `DUPLICATE_RECORD`: the id of the record accepted earlier.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        reason:
+          description: Present exactly when `REJECTED`.
+          $ref: '#/components/schemas/ClearingRejectionReason'
+
+    ClearingRejectionReason:
+      type: string
+      description: >-
+        Present when `REJECTED`. `UNKNOWN_AUTHORIZATION`: no authorization with that `messageId` from
+        this acquirer. `NOT_APPROVED`: declined, timed out or still pending. `REVERSED`: the acquirer
+        reversed it. `ALREADY_CLEARED`: another record cleared it. `DUPLICATE_RECORD`: a record with this
+        `recordId` was already accepted, earlier in this batch or before (its `clearingId` is returned). `CURRENCY_MISMATCH`: not the authorization's currency.
+        `AMOUNT_EXCEEDS_AUTHORIZATION`: more than the authorized amount. New values may be added in a
+        minor version.
+      enum:
+        - UNKNOWN_AUTHORIZATION
+        - NOT_APPROVED
+        - REVERSED
+        - ALREADY_CLEARED
+        - DUPLICATE_RECORD
+        - CURRENCY_MISMATCH
+        - AMOUNT_EXCEEDS_AUTHORIZATION

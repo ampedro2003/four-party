@@ -1,6 +1,8 @@
 package dev.fourparty.network.routing;
 
 import dev.fourparty.network.registry.RegistryService.IssuerConnection;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -15,4 +17,19 @@ public interface IssuerClient {
             IssuerConnection issuer, String messageId, String acquirerCode, AuthorizationRequest request);
 
     boolean reverse(IssuerConnection issuer, String messageId, String originalMessageId, String reason);
+
+    /** One record of an issuer clearing batch (contracts/network/v1/issuer.yaml, C3). */
+    record ClearingRecord(
+            String clearingId,
+            String originalMessageId,
+            String authorizationCode,
+            long amountMinor,
+            String currency,
+            String acquirerCode,
+            String merchantName,
+            String mcc,
+            Instant clearedAt) {}
+
+    /** True only when the issuer answered 200 for this batch: every record applied (ADR 0028). */
+    boolean applyClearing(IssuerConnection issuer, String batchId, List<ClearingRecord> records);
 }

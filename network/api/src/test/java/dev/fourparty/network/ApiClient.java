@@ -24,6 +24,10 @@ public final class ApiClient {
     public static final OpenApiContract ACQUIRER =
             OpenApiContract.load(java.nio.file.Path.of("../../contracts/network/v1/acquirer.yaml"));
 
+    /** The issuer interface: what the network sends to issuers (checked as requests). */
+    public static final OpenApiContract ISSUER =
+            OpenApiContract.load(java.nio.file.Path.of("../../contracts/network/v1/issuer.yaml"));
+
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final HttpClient http =

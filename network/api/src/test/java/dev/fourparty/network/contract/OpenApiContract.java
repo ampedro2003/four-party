@@ -72,6 +72,26 @@ public final class OpenApiContract {
         return check(method, response.request().uri().getPath(), builder.build());
     }
 
+    /**
+     * Fails if a request body the network sent (to a fake member) doesn't match the spec: used for the
+     * issuer interface, where the network is the client (C3 review).
+     */
+    public void assertRequestMatches(String path, String body) {
+        com.atlassian.oai.validator.model.SimpleRequest request =
+                com.atlassian.oai.validator.model.SimpleRequest.Builder.post(path)
+                        .withContentType("application/json")
+                        .withBody(body)
+                        .build();
+        List<String> problems = validator.validateRequest(request).getMessages().stream()
+                .filter(message -> message.getLevel() == ValidationReport.Level.ERROR)
+                .map(message -> message.getKey() + ": " + message.getMessage())
+                .toList();
+        if (!problems.isEmpty()) {
+            throw new AssertionError(
+                    "Request to " + path + " does not match the OpenAPI spec:\n  - " + String.join("\n  - ", problems));
+        }
+    }
+
     /** Every mismatch between a response and the spec; empty if it matches. */
     public List<String> check(Request.Method method, String path, SimpleResponse response) {
         ValidationReport report = validator.validateResponse(path, method, response);
