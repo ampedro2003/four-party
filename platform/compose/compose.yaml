@@ -127,6 +127,14 @@ services:
     depends_on:
       processor: { condition: service_healthy }
 
+  dashboard:
+    profiles: [demo]
+    build: ../../processor/dashboard
+    ports:
+      - "5176:80"
+    depends_on:
+      processor: { condition: service_healthy }
+
   till:
     profiles: [demo]
     build: ../../merchant-demo/till

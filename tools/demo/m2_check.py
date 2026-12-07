@@ -12,19 +12,21 @@ from its database with psql, through docker compose.
     docker compose -p four-party-demo -f platform/compose/compose.yaml --profile demo up -d --build
     python tools/demo/m2_check.py
 
-Env: COMPOSE_PROJECT (default four-party-demo), and the URLs as in m1_check.py. Standard library only.
+Env: COMPOSE_PROJECT (default four-party-demo), DASHBOARD_URL (default http://localhost:5176), and the URLs as in m1_check.py. Standard library only.
 Exits non-zero on the first failed check.
 """
 
 import os
 import subprocess
 import sys
+import urllib.request
 import uuid
 
 from m1_check import Customer, call, eventually, expect, open_session, pay
 
 PROCESSOR = os.environ.get("PROCESSOR_URL", "http://localhost:8082")
 NETWORK = os.environ.get("NETWORK_URL", "http://localhost:8081")
+DASHBOARD = os.environ.get("DASHBOARD_URL", "http://localhost:5176")
 PROJECT = os.environ.get("COMPOSE_PROJECT", "four-party-demo")
 MERCHANT_KEY = "sk_dev_coffee_corner_change_me"
 OPERATOR_KEY = "dev-operator-key-change-me"  # the development value of both operators' keys
@@ -126,6 +128,13 @@ def main():
     expect(payout["amount"]["amountMinor"] == sum(l["net"]["amountMinor"] for l in detail["payments"]),
            "the payout is the sum of its payments' net amounts")
     expect(rates["interchangeBps"] == 20, "interchange at 20 bps, as configured")
+
+    print("7. The merchant dashboard serves the same payouts")
+    with urllib.request.urlopen(f"{DASHBOARD}/", timeout=30) as response:
+        expect(response.status == 200 and "Mooring dashboard" in response.read().decode(), "the dashboard page is served")
+    status, through, _ = call("GET", f"{DASHBOARD}/v1/payouts", token=MERCHANT_KEY)
+    expect(status == 200 and any(p["id"] == payout["id"] for p in through["data"]),
+           "the dashboard reaches the merchant API, and sees the payout")
 
     print("M2 checklist passed")
 
