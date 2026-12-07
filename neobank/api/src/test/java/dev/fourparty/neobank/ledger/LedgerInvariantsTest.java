@@ -68,11 +68,17 @@ class LedgerInvariantsTest {
     @Test
     void moneyIsNeverCreatedTheFundingAccountMirrorsAllCustomerMoney() {
         // Every transaction sums to zero, so all entries together sum to zero: what customers hold is
-        // exactly what the funding account is short.
-        Long customerMoney = jdbc.queryForObject(
-                "SELECT coalesce(sum(balance_minor), 0) FROM accounts WHERE kind = 'CUSTOMER'", Long.class);
+        // exactly what the bank's internal accounts together are short (funding, in transit, card
+        // holds, ...). One statement, so one snapshot: background jobs (withdrawals, verification)
+        // post transactions while tests run, and two separate queries could see different moments.
+        Long total = jdbc.queryForObject("""
+                SELECT (SELECT coalesce(sum(balance_minor), 0) FROM accounts WHERE kind = 'CUSTOMER')
+                     + (SELECT coalesce(sum(e.amount_minor), 0)
+                        FROM ledger_entries e JOIN accounts a ON a.id = e.account_id
+                        WHERE a.kind = 'INTERNAL' AND e.currency = 'EUR')
+                """, Long.class);
 
-        assertThat(invariants.internalBalance("FUNDING_EUR")).isEqualTo(-customerMoney);
+        assertThat(total).isZero();
     }
 
     @Test
