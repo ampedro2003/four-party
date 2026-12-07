@@ -1,0 +1,135 @@
+package dev.fourparty.network.routing;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * An issuer for routing tests: a real HTTP server implementing the issuer interface's shape, whose
+ * behaviour each test sets (answer, delay, error). Like a real issuer, it answers a repeated
+ * messageId with the answer it gave the first time, and it records every request.
+ */
+final class FakeIssuer implements AutoCloseable {
+
+    enum Mode {
+        APPROVE,
+        DECLINE_51,
+        SLOW,
+        ERROR,
+        /** 00 without an authorization code: malformed. */
+        MALFORMED,
+        /** 94: the issuer saw different content under this message id. */
+        DUPLICATE_94
+    }
+
+    record Received(String path, JsonNode body, String authorization) {}
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private final HttpServer server;
+    final List<Received> received = new CopyOnWriteArrayList<>();
+    private final ConcurrentHashMap<String, String> answers = new ConcurrentHashMap<>();
+    volatile Mode mode = Mode.APPROVE;
+    volatile long slowMillis = 1_500;
+
+    FakeIssuer() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.setExecutor(Executors.newCachedThreadPool());
+        server.createContext("/network/v1/authorizations", this::authorize);
+        server.createContext("/network/v1/reversals", this::reverse);
+        server.start();
+    }
+
+    String endpoint() {
+        return "http://localhost:" + server.getAddress().getPort() + "/network";
+    }
+
+    List<Received> authorizations() {
+        return received.stream()
+                .filter(r -> r.path().endsWith("authorizations"))
+                .toList();
+    }
+
+    List<Received> reversals() {
+        return received.stream().filter(r -> r.path().endsWith("reversals")).toList();
+    }
+
+    private void authorize(HttpExchange exchange) throws IOException {
+        JsonNode body = read(exchange);
+        String messageId = body.get("messageId").asString();
+        switch (mode) {
+            case ERROR -> {
+                send(exchange, 500, "{}");
+                return;
+            }
+            case SLOW -> sleep(slowMillis);
+            case MALFORMED -> {
+                send(exchange, 200, "{\"messageId\": \"%s\", \"responseCode\": \"00\"}".formatted(messageId));
+                return;
+            }
+            case DUPLICATE_94 -> {
+                send(exchange, 200, "{\"messageId\": \"%s\", \"responseCode\": \"94\"}".formatted(messageId));
+                return;
+            }
+            default -> {}
+        }
+        String answer = answers.computeIfAbsent(
+                messageId,
+                id -> mode == Mode.DECLINE_51
+                        ? "{\"messageId\": \"%s\", \"responseCode\": \"51\"}".formatted(id)
+                        : "{\"messageId\": \"%s\", \"responseCode\": \"00\", \"authorizationCode\": \"A1B2C3\"}"
+                                .formatted(id));
+        send(exchange, 200, answer);
+    }
+
+    private void reverse(HttpExchange exchange) throws IOException {
+        JsonNode body = read(exchange);
+        if (mode == Mode.ERROR) {
+            send(exchange, 503, "{}");
+            return;
+        }
+        send(
+                exchange,
+                200,
+                "{\"messageId\": \"%s\", \"responseCode\": \"00\"}"
+                        .formatted(body.get("messageId").asString()));
+    }
+
+    private JsonNode read(HttpExchange exchange) throws IOException {
+        JsonNode body = JSON.readTree(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+        received.add(new Received(
+                exchange.getRequestURI().getPath(),
+                body,
+                exchange.getRequestHeaders().getFirst("Authorization")));
+        return body;
+    }
+
+    private static void send(HttpExchange exchange, int status, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, bytes.length);
+        exchange.getResponseBody().write(bytes);
+        exchange.close();
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Override
+    public void close() {
+        server.stop(0);
+    }
+}

@@ -1,19 +1,35 @@
 package dev.fourparty.network.security;
 
 import dev.fourparty.network.error.ProblemWriter;
+import dev.fourparty.network.registry.RegistryService;
+import dev.fourparty.network.routing.AcquirerKeyFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.SecurityContextHolderFilter;
 
 /**
- * Who may call what. C1 has the operator API only: everything but health needs the operator key.
- * Members' own interfaces (C2) get their own chains, ordered before this one.
+ * Who may call what. Acquirers' interface ({@code /acquirer/**}) takes an acquirer's key (C2);
+ * everything else but health is the operator API and takes the operator key (C1). Separate chains,
+ * so one kind of key never opens the other's door.
  */
 @Configuration
 public class SecurityConfig {
+
+    @Bean
+    @Order(0)
+    SecurityFilterChain acquirerFilterChain(HttpSecurity http, RegistryService registry, ProblemWriter problems)
+            throws Exception {
+        http.securityMatcher("/acquirer/**")
+                .csrf(csrf -> csrf.disable())
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
+                .addFilterAfter(new AcquirerKeyFilter(registry, problems), SecurityContextHolderFilter.class);
+        return http.build();
+    }
 
     @Bean
     SecurityFilterChain operatorFilterChain(HttpSecurity http, OperatorProperties operator, ProblemWriter problems)

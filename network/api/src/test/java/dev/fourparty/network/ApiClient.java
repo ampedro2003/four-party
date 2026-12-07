@@ -20,6 +20,9 @@ import tools.jackson.databind.json.JsonMapper;
 public final class ApiClient {
 
     private static final OpenApiContract CONTRACT = OpenApiContract.operator();
+    /** The acquirer interface, served under /acquirer (C2). */
+    public static final OpenApiContract ACQUIRER =
+            OpenApiContract.load(java.nio.file.Path.of("../../contracts/network/v1/acquirer.yaml"));
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 

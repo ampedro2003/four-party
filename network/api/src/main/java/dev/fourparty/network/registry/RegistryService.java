@@ -157,6 +157,34 @@ public class RegistryService {
                 .orElseThrow(() -> new ApiException(ErrorCode.NO_ROUTE, "No issuer owns these card numbers."));
     }
 
+    /** The ACTIVE acquirer this key belongs to, if any (C2: who is calling). */
+    @Transactional(readOnly = true)
+    public Optional<Member> findActiveAcquirer(String key) {
+        return registry.findActiveAcquirerByKeyHash(MemberSecrets.sha256(key));
+    }
+
+    /** Where and how to reach an issuer: its endpoint and the key to send, decrypted for this call. */
+    public record IssuerConnection(UUID issuerId, String code, String status, String endpoint, String key) {
+        @Override
+        public String toString() {
+            return "IssuerConnection[" + code + ", " + endpoint + ", key <hidden>]";
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public IssuerConnection connection(String issuerCode) {
+        Member issuer = registry.find(issuerCode).orElseThrow(RegistryService::notFound);
+        byte[] key = registry.outboundKeyCiphertext(issuer.id()).orElseThrow();
+        return new IssuerConnection(
+                issuer.id(), issuer.code(), issuer.status(), issuer.endpoint(), secrets.decrypt(key, issuer.id()));
+    }
+
+    /** Route by a card number's first 11 digits; empty if no issuer owns it. */
+    @Transactional(readOnly = true)
+    public Optional<BinRange> routeCard(String pan) {
+        return registry.route(pan.substring(0, 11));
+    }
+
     private static ApiException notFound() {
         return new ApiException(ErrorCode.NOT_FOUND, "No such member.");
     }

@@ -139,7 +139,15 @@ class RegistryTest {
             assertThat(status).isIn(201, 409);
             created += status == 201 ? 1 : 0;
         }
-        assertThat(created).isEqualTo(1);
+        // The longer prefixes don't overlap each other, so either the short one won alone or some of the
+        // longer ones did; never both.
+        List<String> owned = jdbc.queryForList(
+                "SELECT prefix FROM bin_ranges WHERE prefix LIKE ? ORDER BY prefix", String.class, bin + "%");
+        assertThat(owned).hasSize((int) created);
+        if (owned.contains(bin)) {
+            assertThat(owned).containsExactly(bin);
+        }
+        assertThat(created).isPositive();
     }
 
     @Test

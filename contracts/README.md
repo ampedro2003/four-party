@@ -20,4 +20,4 @@ Rules:
 - Each product's integration tests validate its real responses against its own spec
   ([ADR 0012](../docs/adr/0012-validate-responses-against-the-spec.md)).
 
-Specs so far: `neobank/v1/` (N1), `network/v1/issuer.yaml` (N4) and `network/v1/operator.yaml` (C1).
+Specs so far: `neobank/v1/` (N1), `network/v1/issuer.yaml` (N4), `network/v1/operator.yaml` (C1) and `network/v1/acquirer.yaml` (C2).
