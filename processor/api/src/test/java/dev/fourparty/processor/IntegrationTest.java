@@ -20,7 +20,11 @@ import org.springframework.context.annotation.Import;
             "processor.bootstrap.enabled=false",
             // Tests call ReversalOutboxWorker.runOnce() themselves; a short timeout keeps them fast.
             "processor.network.outbox-scheduler-enabled=false",
-            "processor.network.timeout=PT0.5S"
+            "processor.network.timeout=PT0.5S",
+            "processor.network.clearing-timeout=PT2S",
+            // Tests run clearing and settlement intake themselves (ADR 0031).
+            "processor.clearing.scheduler-enabled=false",
+            "processor.settlement.poll-enabled=false"
         })
 @Import(TestcontainersConfiguration.class)
 public @interface IntegrationTest {}

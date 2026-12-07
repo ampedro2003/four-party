@@ -4,17 +4,19 @@
 openapi: 3.1.0
 info:
   title: Processor — admin API
-  version: 1.0.0
+  version: 1.1.0
   description: >-
-    How the processor's own staff (the operator) onboard merchants and issue their API keys. Not for
-    merchants: they use the merchant API (payments.yaml).
+    How the processor's own staff (the operator) onboard merchants and issue their API keys, and run
+    clearing and settlement intake on demand (ADR 0031). Not for merchants: they use the merchant API
+    (payments.yaml).
 
 
     Public IDs are prefixed strings: `mer_` merchant, `key_` API key.
 
 
     Writes are idempotent by nature: `PUT` sets a resource to the stated value and `DELETE` removes it,
-    so retrying either is safe and needs no `Idempotency-Key`. Creating a key is a `PUT` of a named key:
+    so retrying either is safe and needs no `Idempotency-Key`. The two `POST`s that run a scheduled job
+    now take none either (conventions §6): the job is idempotent by its own records. Creating a key is a `PUT` of a named key:
     the first call returns the key once, later calls return the same key's details without it.
 
 
@@ -34,8 +36,63 @@ security:
 tags:
   - name: Merchants
   - name: API keys
+  - name: Settlement
 
 paths:
+  /v1/clearing-runs:
+    post:
+      operationId: runClearing
+      tags: [Settlement]
+      summary: Present captured payments to the card network now.
+      description: >-
+        What the clearing run does (ADR 0031), one batch per call: the batch still waiting for an
+        answer if there is one, otherwise a new batch of up to 500 captured payments. Answers the batch
+        it sent, or none if there was nothing to clear; call again while it answers one. Takes no
+        `Idempotency-Key`: safe to call at any time and to retry, as nothing is presented twice. Can
+        take up to 60 seconds (the network's clearing timeout); wait at least 70.
+      responses:
+        '200':
+          description: The batches sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ClearingRun'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/settlement-polls:
+    post:
+      operationId: pollSettlement
+      tags: [Settlement]
+      summary: Read the card network's new settlement reports now.
+      description: >-
+        What the settlement poller does (ADR 0031): books every report not booked before, oldest
+        first, and pays the merchants. Takes no `Idempotency-Key`: safe to call at any time and to
+        retry, as a report is booked once. Answers the reports it booked.
+      responses:
+        '200':
+          description: The reports booked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookedReport'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
   /v1/merchants:
     get:
       operationId: listMerchants
@@ -316,3 +373,47 @@ components:
           type: string
           format: date-time
           description: Accurate to about a minute.
+
+    ClearingRun:
+      type: object
+      required: [batchId, status, recordCount, attempts]
+      additionalProperties: false
+      properties:
+        batchId:
+          type: string
+        status:
+          type: string
+          description: >-
+            `ANSWERED`: every payment has its outcome. `SUBMITTED`: no answer yet; it is sent again,
+            unchanged. `FAILED`: the network refused the batch: for our key, its payments go into a
+            new batch; for its content, they are rejected and held for a human.
+          enum: [SUBMITTED, ANSWERED, FAILED]
+        recordCount:
+          type: integer
+        accepted:
+          type: integer
+          minimum: 0
+          description: When `ANSWERED`.
+        rejected:
+          type: integer
+          minimum: 0
+          description: When `ANSWERED`.
+        attempts:
+          type: integer
+          minimum: 1
+
+    BookedReport:
+      type: object
+      required: [reportId, reconciliation, payouts]
+      additionalProperties: false
+      properties:
+        reportId:
+          type: string
+        reconciliation:
+          type: string
+          description: '`MISMATCHED` when a line disagrees with our records (see the logs).'
+          enum: [MATCHED, MISMATCHED]
+        payouts:
+          type: integer
+          minimum: 0
+          description: How many merchants were paid.

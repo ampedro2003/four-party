@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Processor — merchant API
-  version: 1.2.0
+  version: 1.3.0
   description: >-
     How merchants take card payments through the processor (PR2 design; ADR 0025).
 
@@ -14,8 +14,16 @@ info:
     `declineReason` and the network's `responseCode`), or `FAILED` when no answer came. A failed
     payment is reversed by the processor in the background, so nothing stays held on the card; try
     again with a new `Idempotency-Key`. `FAILED` with `NETWORK_REJECTED` means the network refused
-    the request itself (nothing was authorized): retrying won't help until the processor is fixed. An authorized payment is then `CAPTURED` (charge it) or
-    `CANCELLED` (release the hold). Clients must tolerate new statuses and decline reasons.
+    the request itself (nothing was authorized): retrying won't help until the processor is fixed. An authorized payment is then `CAPTURED` (charge it, in full or
+    in part) or `CANCELLED` (release the hold). Clients must tolerate new statuses and decline reasons.
+
+
+    **Money moves with settlement** (ADR 0031). Captured payments are presented to the card network
+    once a day (`clearing`: `SUBMITTED`, then `ACCEPTED` or `REJECTED`). When the network settles them
+    the payment becomes `SETTLED`, and the merchant is paid what settled minus the processor's charge
+    in one payout per settlement (`/v1/payouts`). Payments taken through a terminal session are captured
+    as soon as they are approved (since 1.3.0; before, they stayed `AUTHORIZED` for the merchant to
+    capture or cancel). Giving money back after that is a refund (PR6).
 
 
     **Idempotency** (every POST): send an `Idempotency-Key` (1–255 characters, a UUID is
@@ -38,7 +46,8 @@ info:
     it back when the customer returns.
 
 
-    Public IDs are prefixed strings: `mer_` merchant, `pay_` payment, `ts_` terminal session.
+    Public IDs are prefixed strings: `mer_` merchant, `pay_` payment, `ts_` terminal session, `po_`
+    payout.
 
 
     Card numbers are never stored or returned: only the first six and last four digits.
@@ -59,6 +68,7 @@ tags:
   - name: Merchant
   - name: Payments
   - name: Terminal sessions
+  - name: Payouts
 
 paths:
   /v1/merchant:
@@ -162,13 +172,22 @@ paths:
     post:
       operationId: capturePayment
       tags: [Payments]
-      summary: Capture an authorized payment, in full.
+      summary: Capture an authorized payment, in full or in part.
       description: >-
-        Marks the payment to be charged. Money moves with clearing and settlement. Errors:
-        `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (not `AUTHORIZED`),
-        `422 IDEMPOTENCY_KEY_REUSED`.
+        Marks the payment to be charged: the whole authorized amount, or `amount` (at most the
+        authorized amount, in the payment's currency; the rest of the hold is released when it clears).
+        One capture per payment. Money moves with clearing and settlement. Errors:
+        `400 VALIDATION_FAILED` (an amount in another currency), `422 CAPTURE_EXCEEDS_AUTHORIZATION`
+        (more than the authorized amount), `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (not `AUTHORIZED`),
+        `422 IDEMPOTENCY_KEY_REUSED` (also the same key with another amount).
       parameters:
         - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CaptureRequest'
       responses:
         '200':
           description: The payment, now `CAPTURED` (or as it is now, on a replay).
@@ -222,6 +241,53 @@ paths:
         '409':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/payouts:
+    get:
+      operationId: listPayouts
+      tags: [Payouts]
+      summary: The merchant's latest payouts.
+      description: Newest first, at most 50, without their payments.
+      responses:
+        '200':
+          description: The payouts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Payout'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/payouts/{id}:
+    get:
+      operationId: getPayout
+      tags: [Payouts]
+      summary: One payout, with every payment in it.
+      description: "Errors: `404 NOT_FOUND` (also for another merchant's payout)."
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+      responses:
+        '200':
+          description: The payout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payout'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
   /v1/terminal-sessions:
@@ -290,8 +356,8 @@ paths:
       tags: [Terminal sessions]
       summary: A terminal session, with its latest payment.
       description: >-
-        `COMPLETED` means paid: its payment was `AUTHORIZED` (a later capture or cancel shows in
-        `payment.status`). `CLOSED` means no payment: out of attempts or expired. Errors:
+        `COMPLETED` means paid: its payment was approved and captured at once (`CAPTURED`, later
+        `SETTLED`; ADR 0031). `CLOSED` means no payment: out of attempts or expired. Errors:
         `404 NOT_FOUND`.
       responses:
         '200':
@@ -398,10 +464,27 @@ components:
           minLength: 1
           maxLength: 64
 
+    CaptureRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        amount:
+          type: object
+          description: How much to capture. Absent means the whole authorized amount.
+          required: [amountMinor, currency]
+          additionalProperties: false
+          properties:
+            amountMinor:
+              type: integer
+              format: int64
+              minimum: 1
+            currency:
+              $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
+
     PaymentStatus:
       type: string
       description: Clients must tolerate new values.
-      enum: [RECEIVED, AUTHORIZED, DECLINED, FAILED, CAPTURED, CANCELLED]
+      enum: [RECEIVED, AUTHORIZED, DECLINED, FAILED, CAPTURED, CANCELLED, SETTLED]
 
     Payment:
       type: object
@@ -455,6 +538,87 @@ components:
         updatedAt:
           type: string
           format: date-time
+        capturedAmount:
+          description: 'When `CAPTURED` or `SETTLED`, what was captured (at most `amount`).'
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        clearing:
+          type: object
+          description: >-
+            Where a captured payment is in clearing; absent until it is sent to the network.
+            `SUBMITTED`: sent, waiting for the answer. `ACCEPTED`: the network will settle it.
+            `REJECTED`: it won't (`rejectionReason` is the network's reason); the processor's staff look
+            at it. Clients must tolerate new statuses and reasons.
+          required: [status]
+          additionalProperties: false
+          properties:
+            status:
+              type: string
+              enum: [SUBMITTED, ACCEPTED, REJECTED]
+            clearingId:
+              type: string
+              description: The network's id for the payment's clearing record, when `ACCEPTED`.
+            rejectionReason:
+              type: string
+              description: >-
+                When `REJECTED`: the network's reason (for example `REVERSED`), or
+                `BATCH_REFUSED_<status>` when the network refused the whole batch.
+        settledAt:
+          type: string
+          format: date-time
+          description: When the network's settlement paid it (`SETTLED`).
+
+    Payout:
+      type: object
+      required: [id, status, amount, paymentCount, settlementReportId, businessDate, createdAt, paidAt]
+      additionalProperties: false
+      description: >-
+        What one settlement paid the merchant: the settled payments minus the processor's charge on
+        each. `PAID` once sent to the merchant's bank account. Clients must tolerate new statuses.
+      properties:
+        id:
+          type: string
+          pattern: '^po_[0-9A-HJKMNP-TV-Z]{26}$'
+        status:
+          type: string
+          enum: [PAID]
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        paymentCount:
+          type: integer
+          minimum: 1
+        settlementReportId:
+          type: string
+          description: The card network's settlement report this payout comes from.
+        businessDate:
+          type: string
+          format: date
+          description: The settlement date.
+        createdAt:
+          type: string
+          format: date-time
+        paidAt:
+          type: string
+          format: date-time
+        payments:
+          type: array
+          description: Every payment in the payout. Present only when the payout is fetched by id.
+          items:
+            type: object
+            required: [paymentId, amount, fee, net]
+            additionalProperties: false
+            properties:
+              paymentId:
+                type: string
+                pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$'
+              amount:
+                description: What settled.
+                $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+              fee:
+                description: The processor's charge.
+                $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+              net:
+                description: What the merchant got for it.
+                $ref: '../../common/v1/common.yaml#/components/schemas/Money'
 
     TerminalSession:
       type: object

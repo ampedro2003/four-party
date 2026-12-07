@@ -71,8 +71,10 @@ export function Terminal({ id, token }: Props) {
 
   const amount = formatMoney(session.amount.amountMinor, session.amount.currency);
   const expired = new Date(session.expiresAt).getTime() <= Date.now();
+  // An approved payment is captured at once (ADR 0031), and later settles.
+  const approved = ["AUTHORIZED", "CAPTURED", "SETTLED"];
   const lastDeclined =
-    session.payment && session.payment.status !== "AUTHORIZED" ? session.payment : undefined;
+    session.payment && !approved.includes(session.payment.status) ? session.payment : undefined;
 
   return (
     <Frame>

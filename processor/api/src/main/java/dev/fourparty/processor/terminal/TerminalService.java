@@ -210,8 +210,8 @@ public class TerminalService {
      */
     private void finish(Merchant merchant, UUID id, String attempt, Payment payment) {
         boolean authorized = payment.status().equals("AUTHORIZED");
-        boolean finished = Boolean.TRUE.equals(transactions.execute(
-                status -> sessions.finishPaying(id, attempt, payment.id(), authorized, clock.instant())));
+        boolean finished = Boolean.TRUE.equals(
+                transactions.execute(status -> complete(merchant, id, attempt, payment, clock.instant())));
         if (finished || !authorized) {
             return;
         }
@@ -256,12 +256,7 @@ public class TerminalService {
         Instant now = clock.instant();
         Optional<Payment> payment = payments.findByKey(merchant, paymentKey(id, session.payingKey()));
         if (payment.isPresent() && !payment.get().status().equals("RECEIVED")) {
-            sessions.finishPaying(
-                    id,
-                    session.payingKey(),
-                    payment.get().id(),
-                    payment.get().status().equals("AUTHORIZED"),
-                    now);
+            complete(merchant, id, session.payingKey(), payment.get(), now);
         } else if (payment.isEmpty() && session.updatedAt().isBefore(now.minus(STUCK))) {
             log.warn("Terminal session {} was PAYING with no payment for over {}; opening it again", id, STUCK);
             sessions.abandonPaying(id, session.payingKey(), now);
@@ -269,6 +264,20 @@ public class TerminalService {
             return session;
         }
         return sessions.find(id).orElseThrow();
+    }
+
+    /**
+     * Ends the attempt with its final payment, in the caller's transaction. An approved in-person
+     * payment is captured at once, in full, as card-present terminals do (ADR 0031): the customer has
+     * gone, and there is nothing left to decide. The capture key is reserved, so it can't collide.
+     */
+    private boolean complete(Merchant merchant, UUID id, String attempt, Payment payment, Instant now) {
+        boolean authorized = payment.status().equals("AUTHORIZED");
+        boolean finished = sessions.finishPaying(id, attempt, payment.id(), authorized, now);
+        if (finished && authorized) {
+            payments.autoCapture(merchant, payment.id());
+        }
+        return finished;
     }
 
     private static ApiException expired() {

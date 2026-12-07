@@ -39,8 +39,21 @@ processor:
     key: ${PROCESSOR_NETWORK_KEY:dev-acquirer-key-change-me}
     # Longer than the network's own issuer timeout (3 s), so the network answers 91 first (ADR 0025).
     timeout: PT5S
+    # A clearing batch can take long on the network's side; acquirer.yaml says wait at least 60 s.
+    clearing-timeout: PT60S
     outbox-scheduler-enabled: true
     outbox-interval: PT1S
+  clearing:
+    # The daily clearing run (ADR 0031), a Spring cron in UTC; "-" turns it off. An hour before the
+    # network's settlement cut-off (22:00 UTC, ADR 0029), so the day's payments settle that day.
+    cron: ${PROCESSOR_CLEARING_CRON:0 0 21 * * *}
+    scheduler-enabled: true
+    # How soon a batch whose answer was lost is sent again (acquirer.yaml: wait at least 60 s).
+    retry-interval: PT5M
+  settlement:
+    # How often the network's settlement reports are read (ADR 0031).
+    poll-enabled: true
+    poll-interval: ${PROCESSOR_SETTLEMENT_POLL_INTERVAL:PT5M}
   terminal:
     # Where the hosted terminal page is served (ADR 0026), and the HMAC key (base64, 32 bytes) its
     # session tokens are derived with. Development values only.

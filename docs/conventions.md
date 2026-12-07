@@ -95,6 +95,10 @@ unique string (a UUID is recommended), 1–255 characters. 🔍 Every `POST` dec
 - **Exception: a request that only removes the caller's own resource, or sets it to a stated value**
   (unlinking a card or bank account; cancelling a card, or `PATCH`ing it, freeze included) takes no
   key. It is naturally idempotent: repeating it gives the same result. The spec says so on the operation.
+- **Exception: an operator `POST` that runs a scheduled job now** (the processor's clearing run and
+  settlement poll, ADR 0031) takes no key. The job is idempotent by its own records (a batch is never
+  presented twice, a report never booked twice), so there is no response to replay. The spec says so
+  on the operation, and the linter exempts it by path.
 
 Messages between the network and its members follow the same idea with the network's own message
 identifiers instead of a header; that is defined in the network spec (C2).

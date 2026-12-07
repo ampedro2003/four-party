@@ -17,6 +17,13 @@ overrides:
   - files: ["../../contracts/network/**/*.yaml"]
     rules:
       fp-post-idempotency-key: off
+  # The processor's "run now" triggers repeat a scheduled job that is idempotent by its own records
+  # (conventions §6, second exception; ADR 0031).
+  - files:
+      - "../../contracts/processor/v1/admin.yaml#/paths/~1v1~1clearing-runs"
+      - "../../contracts/processor/v1/admin.yaml#/paths/~1v1~1settlement-polls"
+    rules:
+      fp-post-idempotency-key: off
 
 rules:
   # Recommended rules that don't fit a mocked, internal project.

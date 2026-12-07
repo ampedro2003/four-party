@@ -94,7 +94,8 @@ class TerminalTest {
 
         JsonNode paid = ApiClient.json(pay(session, "attempt-1", CARD));
         assertThat(paid.get("status").asString()).isEqualTo("COMPLETED");
-        assertThat(paid.get("payment").get("status").asString()).isEqualTo("AUTHORIZED");
+        // Approved in person means captured at once (ADR 0031).
+        assertThat(paid.get("payment").get("status").asString()).isEqualTo("CAPTURED");
         assertThat(NETWORK.authorizations().getFirst().body().get("entryMode").asString())
                 .isEqualTo("CONTACTLESS");
 

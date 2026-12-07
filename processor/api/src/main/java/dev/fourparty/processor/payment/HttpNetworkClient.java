@@ -4,11 +4,16 @@ import dev.fourparty.processor.merchant.Merchant;
 import dev.fourparty.processor.web.ApiTime;
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -99,16 +104,137 @@ class HttpNetworkClient implements NetworkClient {
                 .orElse(false);
     }
 
+    @Override
+    public ClearingOutcome submitClearing(String batchId, List<ClearingRecord> records) {
+        Map<String, Object> body = Map.of(
+                "batchId",
+                batchId,
+                "records",
+                records.stream()
+                        .map(r -> Map.of(
+                                "recordId",
+                                r.recordId(),
+                                "originalMessageId",
+                                r.originalMessageId(),
+                                "amount",
+                                Map.of("amountMinor", r.amountMinor(), "currency", r.currency())))
+                        .toList());
+        Reply reply = send(post("/v1/clearing-batches", body).timeout(properties.clearingTimeout()), batchId);
+        if (reply.status() >= 400 && reply.status() < 500) {
+            log.error("ALERT: network refused clearing batch {} with {}", batchId, reply.status());
+            return new ClearingRefused(reply.status());
+        }
+        if (reply.body().isEmpty()) {
+            return new ClearingUnknown();
+        }
+        try {
+            JsonNode answer = reply.body().get();
+            List<RecordResult> results = new ArrayList<>();
+            for (JsonNode r : answer.get("records")) {
+                results.add(new RecordResult(
+                        r.get("recordId").asString(),
+                        r.get("status").asString(),
+                        text(r, "clearingId"),
+                        text(r, "reason")));
+            }
+            if (!answer.get("batchId").asString().equals(batchId) || results.size() != records.size()) {
+                log.error("Clearing answer for {} doesn't match the batch; treating it as no answer", batchId);
+                return new ClearingUnknown();
+            }
+            return new ClearingAnswered(results);
+        } catch (RuntimeException e) {
+            log.error("Malformed clearing answer for {}", batchId, e);
+            return new ClearingUnknown();
+        }
+    }
+
+    @Override
+    public Optional<ReportPage> settlementReports(String cursor) {
+        String query =
+                "?limit=50" + (cursor == null ? "" : "&cursor=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8));
+        Reply reply = send(get("/v1/settlement-reports" + query), "settlement-reports");
+        return reply.body().flatMap(page -> {
+            try {
+                List<String> ids = new ArrayList<>();
+                for (JsonNode r : page.get("data")) {
+                    ids.add(r.get("reportId").asString());
+                }
+                return Optional.of(new ReportPage(ids, text(page, "nextCursor")));
+            } catch (RuntimeException e) {
+                log.error("Malformed settlement report list", e);
+                return Optional.empty();
+            }
+        });
+    }
+
+    @Override
+    public Optional<SettlementReport> settlementReport(String reportId) {
+        Reply reply =
+                send(get("/v1/settlement-reports/" + URLEncoder.encode(reportId, StandardCharsets.UTF_8)), reportId);
+        return reply.body().flatMap(r -> {
+            try {
+                List<SettlementLine> lines = new ArrayList<>();
+                for (JsonNode l : r.get("lines")) {
+                    lines.add(new SettlementLine(
+                            l.get("clearingId").asString(),
+                            l.get("recordId").asString(),
+                            l.get("originalMessageId").asString(),
+                            l.get("amount").get("amountMinor").asLong(),
+                            l.get("amount").get("currency").asString(),
+                            l.get("interchange").get("amountMinor").asLong(),
+                            l.get("schemeFee").get("amountMinor").asLong()));
+                }
+                return Optional.of(new SettlementReport(
+                        r.get("reportId").asString(),
+                        r.get("cycleId").asString(),
+                        LocalDate.parse(r.get("businessDate").asString()),
+                        r.get("currency").asString(),
+                        r.get("rates").get("interchangeBps").asInt(),
+                        r.get("rates").get("schemeFeeBps").asInt(),
+                        r.get("recordCount").asInt(),
+                        r.get("gross").get("amountMinor").asLong(),
+                        r.get("interchange").get("amountMinor").asLong(),
+                        r.get("schemeFees").get("amountMinor").asLong(),
+                        r.get("net").get("amountMinor").asLong(),
+                        r.get("direction").asString(),
+                        List.copyOf(lines)));
+            } catch (RuntimeException e) {
+                log.error("Malformed settlement report {}", reportId, e);
+                return Optional.empty();
+            }
+        });
+    }
+
+    private static String text(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        return value == null || value.isNull() ? null : value.asString();
+    }
+
     /** The HTTP status (0 if none came) and the JSON body of a 200. */
     private record Reply(int status, Optional<JsonNode> body) {}
 
-    private Reply post(String path, Map<String, Object> body, String messageId) {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(properties.url() + path))
+    private HttpRequest.Builder post(String path, Map<String, Object> body) {
+        return HttpRequest.newBuilder(URI.create(properties.url() + path))
                 .timeout(properties.timeout())
                 .header("Authorization", "Bearer " + properties.key())
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+    }
+
+    private HttpRequest.Builder get(String pathAndQuery) {
+        return HttpRequest.newBuilder(URI.create(properties.url() + pathAndQuery))
+                .timeout(properties.timeout())
+                .header("Authorization", "Bearer " + properties.key())
+                .GET();
+    }
+
+    private Reply post(String path, Map<String, Object> body, String messageId) {
+        return send(post(path, body), messageId);
+    }
+
+    private Reply send(HttpRequest.Builder builder, String messageId) {
+        HttpRequest request = builder.build();
+        String path = request.uri().getPath();
         try {
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {

@@ -66,7 +66,7 @@ public class PaymentService {
     public record Result(Payment payment, boolean replayed) {}
 
     /** The network message id of a payment: the same for every resend (ADR 0025). */
-    static String messageId(UUID paymentId) {
+    public static String messageId(UUID paymentId) {
         return "pay-" + paymentId;
     }
 
@@ -159,20 +159,67 @@ public class PaymentService {
         return payments.latest(merchant.id(), 50);
     }
 
-    /** {@code AUTHORIZED → CAPTURED}. Records intent; money moves with settlement (PR5). */
-    public Result capture(Merchant merchant, UUID id, String idempotencyKey) {
-        return act(merchant, id, idempotencyKey, "CAPTURE", "CAPTURED", now -> {});
+    /**
+     * {@code AUTHORIZED → CAPTURED}, for the whole amount or ({@code amountMinor}) part of it. The
+     * captured amount is what clearing presents; money moves with settlement (ADR 0031).
+     */
+    public Result capture(Merchant merchant, UUID id, String idempotencyKey, Long amountMinor, String currency) {
+        return act(merchant, id, idempotencyKey, "CAPTURE", amountMinor, currency, (payment, now) -> {
+            if (currency != null && !currency.equals(payment.currency())) {
+                throw new ApiException(
+                        ErrorCode.VALIDATION_FAILED,
+                        "A payment is captured in its own currency.",
+                        List.of(new dev.fourparty.processor.error.Problem.FieldError(
+                                "amount.currency", "is not the payment's currency")));
+            }
+            long amount = amountMinor == null ? payment.amountMinor() : amountMinor;
+            if (amount > payment.amountMinor()) {
+                throw new ApiException(
+                        ErrorCode.CAPTURE_EXCEEDS_AUTHORIZATION,
+                        "A payment can't be captured for more than was authorized.");
+            }
+            return payments.capture(id, amount, now);
+        });
+    }
+
+    /**
+     * Captures an approved terminal payment in full, in the caller's transaction (ADR 0031). Never
+     * throws for a payment that is no longer AUTHORIZED (a merchant cancelled it first): it leaves it
+     * as it is, so finishing the terminal session can't be rolled back by it.
+     */
+    public void autoCapture(Merchant merchant, UUID id) {
+        transactions.executeWithoutResult(status -> {
+            String key = RESERVED_KEY_PREFIX + "capture-" + id;
+            payments.lockKey(merchant.id(), key);
+            if (payments.findAction(merchant.id(), key).isPresent()) {
+                return;
+            }
+            Optional<Payment> payment = payments.lock(merchant.id(), id);
+            Instant now = clock.instant();
+            if (payment.isEmpty()
+                    || !payment.get().status().equals("AUTHORIZED")
+                    || !payments.capture(id, payment.get().amountMinor(), now)) {
+                log.warn("Terminal payment {} not captured: no longer AUTHORIZED", id);
+                return;
+            }
+            payments.insertAction(merchant.id(), key, id, "CAPTURE", null, null, now);
+        });
     }
 
     /** {@code AUTHORIZED → CANCELLED}, with a reversal queued to release the hold. */
     public Result cancel(Merchant merchant, UUID id, String idempotencyKey) {
-        return act(
-                merchant,
-                id,
-                idempotencyKey,
-                "CANCEL",
-                "CANCELLED",
-                now -> payments.enqueueReversal(id, "CANCELLED", now));
+        return act(merchant, id, idempotencyKey, "CANCEL", null, null, (payment, now) -> {
+            if (!payments.transition(id, "AUTHORIZED", "CANCELLED", null, null, null, "cancel", now)) {
+                return false;
+            }
+            payments.enqueueReversal(id, "CANCELLED", now);
+            return true;
+        });
+    }
+
+    /** A guarded state change; false if the payment was not AUTHORIZED. */
+    private interface Move {
+        boolean apply(Payment payment, Instant now);
     }
 
     private Result act(
@@ -180,8 +227,9 @@ public class PaymentService {
             UUID id,
             String idempotencyKey,
             String action,
-            String to,
-            java.util.function.Consumer<Instant> alsoDo) {
+            Long amountMinor,
+            String currency,
+            Move move) {
         return transactions.execute(status -> {
             payments.lockKey(merchant.id(), idempotencyKey);
             // One key space per merchant across every POST (conventions §6).
@@ -190,21 +238,23 @@ public class PaymentService {
             }
             Optional<PaymentRepository.Action> done = payments.findAction(merchant.id(), idempotencyKey);
             if (done.isPresent()) {
-                if (!done.get().paymentId().equals(id) || !done.get().action().equals(action)) {
+                if (!done.get().paymentId().equals(id)
+                        || !done.get().action().equals(action)
+                        || !java.util.Objects.equals(done.get().amountMinor(), amountMinor)
+                        || !java.util.Objects.equals(done.get().currency(), currency)) {
                     throw reused();
                 }
                 return new Result(payments.find(merchant.id(), id).orElseThrow(), true);
             }
             Payment payment = payments.lock(merchant.id(), id).orElseThrow(PaymentService::notFound);
             Instant now = clock.instant();
-            if (!payments.transition(
-                    id, "AUTHORIZED", to, null, null, null, action.toLowerCase(java.util.Locale.ROOT), now)) {
+            if (!payment.status().equals("AUTHORIZED") || !move.apply(payment, now)) {
                 throw new ApiException(
                         ErrorCode.INVALID_TRANSITION,
-                        "A " + payment.status() + " payment can't be " + to.toLowerCase(java.util.Locale.ROOT) + ".");
+                        "A " + payment.status() + " payment can't be "
+                                + (action.equals("CAPTURE") ? "captured" : "cancelled") + ".");
             }
-            alsoDo.accept(now);
-            payments.insertAction(merchant.id(), idempotencyKey, id, action, now);
+            payments.insertAction(merchant.id(), idempotencyKey, id, action, amountMinor, currency, now);
             return new Result(payments.find(merchant.id(), id).orElseThrow(), false);
         });
     }
