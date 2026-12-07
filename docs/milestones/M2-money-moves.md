@@ -33,11 +33,16 @@ processor pays the merchant out, net of its fees. The merchant sees all of it in
 
 ## Done when
 
-- [ ] A captured payment ends as a settled debit at the neobank and a payout at the processor, with
+- [x] A captured payment ends as a settled debit at the neobank and a payout at the processor, with
       every party's numbers agreeing (gross = net + fees, per party and overall).
-- [ ] A partial capture clears the captured amount and releases the rest of the hold.
-- [ ] Clearing a reversed, declined or already cleared authorization is rejected by the network.
-- [ ] A clearing record that arrives after its hold expired still debits the cardholder.
-- [ ] Resending a clearing batch, or delivering it twice, never clears or settles twice.
-- [ ] Both members' reconciliation reports match the network's settlement report.
-- [ ] The merchant dashboard shows payments, their clearing state and payouts.
+- [x] A partial capture clears the captured amount and releases the rest of the hold.
+- [x] Clearing a reversed, declined or already cleared authorization is rejected by the network.
+- [x] A clearing record that arrives after its hold expired still debits the cardholder.
+- [x] Resending a clearing batch, or delivering it twice, never clears or settles twice.
+- [x] Both members' reconciliation reports match the network's settlement report.
+- [x] The merchant dashboard shows payments, their clearing state and payouts.
+
+Checked by `tools/demo/m2_check.py` against the Compose demo (CI: the M2 checklist step), and by
+the stages' tests: the network refuses reversed, declined and already cleared authorizations (C3),
+a late record debits the cardholder from card losses (N5), and resent or redelivered batches never
+clear or settle twice (C3, N5, PR5).
