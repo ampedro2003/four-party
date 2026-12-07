@@ -1,0 +1,40 @@
+# The M1 "tap to pay" demo end to end (docs/milestones/M1-tap-to-pay.md): every product built from
+# this commit and started in Compose, then tools/demo/m1_check.py walks the checklist through their
+# public faces (the till's proxy, the terminal API, the Cais API). Each product's own workflow tests
+# it alone with the others faked; this one tests them together.
+name: m1
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    paths:
+      - 'neobank/**'
+      - 'network/**'
+      - 'processor/**'
+      - 'merchant-demo/**'
+      - 'contracts/**'
+      - 'platform/compose/**'
+      - 'tools/demo/**'
+      - '.github/workflows/m1.yml'
+
+jobs:
+  tap-to-pay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and start every product
+        run: docker compose -p m1 -f platform/compose/compose.yaml --profile demo up -d --build --wait --wait-timeout 300
+
+      - name: The M1 checklist
+        run: python3 tools/demo/m1_check.py
+
+      - name: Logs, if anything failed
+        if: failure()
+        run: docker compose -p m1 -f platform/compose/compose.yaml --profile demo logs --no-color --tail 200
+
+      - name: Stop
+        if: always()
+        run: docker compose -p m1 -f platform/compose/compose.yaml --profile demo down -v

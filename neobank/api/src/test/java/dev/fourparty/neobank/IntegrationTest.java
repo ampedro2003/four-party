@@ -27,7 +27,8 @@ import org.springframework.context.annotation.Import;
             "neobank.fake-bank.settle-delay=PT0S",
             "neobank.fake-bank.return-delay=PT0S",
             "neobank.fake-card.approve-delay=PT0S",
-            "neobank.operations.return-window=PT1H"
+            "neobank.operations.return-window=PT1H",
+            "neobank.sandbox.late-answer=PT0.3S"
         })
 @Import(TestcontainersConfiguration.class)
 public @interface IntegrationTest {}

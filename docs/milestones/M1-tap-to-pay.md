@@ -19,7 +19,8 @@ This milestone covers **authorization only**. No money moves between parties yet
 
 ## The flow
 
-1. The till sends a payment request to the processor (merchant API key, amount, card data).
+1. The till asks the processor for a terminal session (merchant API key, amount); the customer's card
+   is entered on the processor's hosted terminal page (ADR 0026), never at the till.
 2. The processor validates it, records the payment, and sends an authorization request to the network.
 3. The network looks up the card's BIN, finds the issuing member, and forwards the request.
 4. The neobank checks the card (status, limits, merchant category), checks the available balance,
@@ -28,8 +29,13 @@ This milestone covers **authorization only**. No money moves between parties yet
 
 ## Done when
 
-- [ ] The happy path works end to end with all products running in Compose.
-- [ ] Decline paths work: insufficient funds (`51`), frozen card, limit exceeded.
-- [ ] A lost reply after approval ends with the hold released, not with money stuck.
-- [ ] Retrying the same request (same idempotency key) never creates a second hold.
-- [ ] Each product still passes its own tests with the others replaced by stubs.
+- [x] The happy path works end to end with all products running in Compose.
+- [x] Decline paths work: insufficient funds (`51`), frozen card, limit exceeded.
+- [x] A lost reply after approval ends with the hold released, not with money stuck.
+- [x] Retrying the same request (same idempotency key) never creates a second hold.
+- [x] Each product still passes its own tests with the others replaced by stubs.
+
+**Done** (2026-12-07). The first four are checked by `tools/demo/m1_check.py` against the Compose
+`demo` profile, in CI on every change (`.github/workflows/m1.yml`); the last by each product's own
+workflow, where the others are fakes checked against the specs (ADR 0012). How to run it and what
+each check does: [the M1 design](../design/M1-compose.md).
