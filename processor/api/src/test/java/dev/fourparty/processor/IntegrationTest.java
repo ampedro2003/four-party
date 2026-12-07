@@ -17,7 +17,10 @@ import org.springframework.context.annotation.Import;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "logging.level.org.springframework.jdbc.core.JdbcTemplate=debug",
-            "processor.bootstrap.enabled=false"
+            "processor.bootstrap.enabled=false",
+            // Tests call ReversalOutboxWorker.runOnce() themselves; a short timeout keeps them fast.
+            "processor.network.outbox-scheduler-enabled=false",
+            "processor.network.timeout=PT0.5S"
         })
 @Import(TestcontainersConfiguration.class)
 public @interface IntegrationTest {}

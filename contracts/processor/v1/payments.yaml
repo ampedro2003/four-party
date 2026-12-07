@@ -4,10 +4,37 @@
 openapi: 3.1.0
 info:
   title: Processor — merchant API
-  version: 1.0.0
+  version: 1.1.0
   description: >-
-    How merchants take card payments through the processor. PR1 starts with the merchant's own
-    profile; payments follow in PR2.
+    How merchants take card payments through the processor (PR2 design; ADR 0025).
+
+
+    **A payment is a state machine.** `POST /v1/payments` asks the card network to authorize it and
+    answers with a final status within about 5 seconds: `AUTHORIZED`, `DECLINED` (with
+    `declineReason` and the network's `responseCode`), or `FAILED` when no answer came. A failed
+    payment is reversed by the processor in the background, so nothing stays held on the card; try
+    again with a new `Idempotency-Key`. `FAILED` with `NETWORK_REJECTED` means the network refused
+    the request itself (nothing was authorized): retrying won't help until the processor is fixed. An authorized payment is then `CAPTURED` (charge it) or
+    `CANCELLED` (release the hold). Clients must tolerate new statuses and decline reasons.
+
+
+    **Idempotency** (every POST): send an `Idempotency-Key` (1–255 characters, a UUID is
+    recommended), unique per merchant across all operations. Retrying with the same key and body
+    never authorizes, captures or cancels twice: it returns `Idempotent-Replayed: true` and the
+    payment **as it is now** (a retried create of a payment captured since shows `CAPTURED`). This
+    differs on purpose from conventions §6, which replays the stored response: the payment's
+    current state is what a retrying client needs (ADR 0025). The same key with a different
+    body is `422 IDEMPOTENCY_KEY_REUSED`; while the first request is still running it is
+    `409 IDEMPOTENCY_KEY_IN_PROGRESS` with `Retry-After`. A missing key is
+    `400 IDEMPOTENCY_KEY_REQUIRED`. Callers should wait at least 10 seconds before giving up on a
+    `POST /v1/payments`, then retry with the same key. Unknown fields in a request body are
+    `400 MALFORMED_REQUEST`.
+
+
+    Public IDs are prefixed strings: `mer_` merchant, `pay_` payment.
+
+
+    Card numbers are never stored or returned: only the first six and last four digits.
 
 
     Authentication: `Authorization: Bearer <API key>` (`sk_…`), a key the processor issued to the
@@ -23,6 +50,7 @@ security:
 
 tags:
   - name: Merchant
+  - name: Payments
 
 paths:
   /v1/merchant:
@@ -41,7 +69,162 @@ paths:
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
+  /v1/payments:
+    post:
+      operationId: createPayment
+      tags: [Payments]
+      summary: Authorize a card payment.
+      description: >-
+        Sends the payment to the card network and returns it with its final status (see the top). A
+        decline is a successful request (`201`, status `DECLINED`). Errors: `400 VALIDATION_FAILED`
+        (including an invalid card number, or a missing `cvv` on `ECOMMERCE`),
+        `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS`,
+        `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePaymentRequest'
+      responses:
+        '201':
+          description: 'The payment, created now or replayed (header `Idempotent-Replayed: true`).'
+          headers:
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/IdempotencyInProgress'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+    get:
+      operationId: listPayments
+      tags: [Payments]
+      summary: The merchant's latest payments.
+      description: Newest first, at most 50.
+      responses:
+        '200':
+          description: The payments.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Payment'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/payments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PaymentId'
+    get:
+      operationId: getPayment
+      tags: [Payments]
+      summary: One payment.
+      description: "Errors: `404 NOT_FOUND` (also for another merchant's payment)."
+      responses:
+        '200':
+          description: The payment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/payments/{id}/capture:
+    parameters:
+      - $ref: '#/components/parameters/PaymentId'
+    post:
+      operationId: capturePayment
+      tags: [Payments]
+      summary: Capture an authorized payment, in full.
+      description: >-
+        Marks the payment to be charged. Money moves with clearing and settlement. Errors:
+        `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (not `AUTHORIZED`),
+        `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The payment, now `CAPTURED` (or as it is now, on a replay).
+          headers:
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/payments/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/PaymentId'
+    post:
+      operationId: cancelPayment
+      tags: [Payments]
+      summary: Cancel an authorized payment and release the hold.
+      description: >-
+        The processor sends a reversal to the card network in the background, retrying until it is
+        accepted. Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION`
+        (not `AUTHORIZED`), `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The payment, now `CANCELLED` (or as it is now, on a replay).
+          headers:
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
 components:
+  parameters:
+    PaymentId:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+
   securitySchemes:
     apiKey:
       type: http
@@ -69,3 +252,109 @@ components:
         country:
           type: string
           description: ISO 3166-1 alpha-2.
+
+    CreatePaymentRequest:
+      type: object
+      required: [amount, card, entryMode]
+      additionalProperties: false
+      properties:
+        amount:
+          type: object
+          required: [amountMinor, currency]
+          additionalProperties: false
+          properties:
+            amountMinor:
+              type: integer
+              format: int64
+              minimum: 1
+              description: Amount in minor units. 350 EUR means 3.50 EUR.
+            currency:
+              $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
+        card:
+          type: object
+          required: [number, expMonth, expYear]
+          additionalProperties: false
+          properties:
+            number:
+              type: string
+              description: The full card number, Luhn-valid. Never stored.
+              pattern: '^[0-9]{12,19}$'
+            expMonth:
+              type: integer
+              minimum: 1
+              maximum: 12
+            expYear:
+              type: integer
+              minimum: 2000
+              maximum: 2099
+            cvv:
+              type: string
+              description: Required for `ECOMMERCE`. Never stored.
+              pattern: '^[0-9]{3,4}$'
+        entryMode:
+          type: string
+          description: How the card was read.
+          enum: [CHIP, CONTACTLESS, ECOMMERCE]
+        reference:
+          type: string
+          description: The merchant's own identifier for this payment (an order number).
+          minLength: 1
+          maxLength: 64
+
+    PaymentStatus:
+      type: string
+      description: Clients must tolerate new values.
+      enum: [RECEIVED, AUTHORIZED, DECLINED, FAILED, CAPTURED, CANCELLED]
+
+    Payment:
+      type: object
+      required: [id, status, amount, card, entryMode, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$'
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        card:
+          type: object
+          required: [bin, last4, expMonth, expYear]
+          additionalProperties: false
+          properties:
+            bin:
+              type: string
+              description: The first six digits.
+              pattern: '^[0-9]{6}$'
+            last4:
+              type: string
+              pattern: '^[0-9]{4}$'
+            expMonth:
+              type: integer
+            expYear:
+              type: integer
+        entryMode:
+          type: string
+        reference:
+          type: string
+        responseCode:
+          type: string
+          description: The card network's ISO 8583 response code, once it answered.
+          pattern: '^[0-9A-Z]{2}$'
+        authorizationCode:
+          type: string
+          description: The issuer's approval code, when authorized.
+        declineReason:
+          type: string
+          description: >-
+            When `DECLINED` or `FAILED`. Clients must tolerate new values.
+          enum: [INSUFFICIENT_FUNDS, EXPIRED_CARD, INVALID_CARD, LIMIT_EXCEEDED, CARD_RESTRICTED,
+            NOT_PERMITTED, INVALID_SECURITY_CODE, ISSUER_UNAVAILABLE, DO_NOT_HONOUR, NETWORK_UNAVAILABLE,
+            NETWORK_REJECTED]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time

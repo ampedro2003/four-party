@@ -1,0 +1,23 @@
+package dev.fourparty.processor.payment;
+
+import java.time.Instant;
+import java.util.UUID;
+
+/** A payment as stored (ADR 0025). No card number: its first six and last four digits. */
+public record Payment(
+        UUID id,
+        UUID merchantId,
+        String reference,
+        long amountMinor,
+        String currency,
+        String entryMode,
+        String cardBin,
+        String cardLast4,
+        int expMonth,
+        int expYear,
+        String status,
+        String responseCode,
+        String authorizationCode,
+        String declineReason,
+        Instant createdAt,
+        Instant updatedAt) {}
