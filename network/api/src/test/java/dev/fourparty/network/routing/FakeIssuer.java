@@ -17,9 +17,9 @@ import tools.jackson.databind.json.JsonMapper;
  * behaviour each test sets (answer, delay, error). Like a real issuer, it answers a repeated
  * messageId with the answer it gave the first time, and it records every request.
  */
-final class FakeIssuer implements AutoCloseable {
+public final class FakeIssuer implements AutoCloseable {
 
-    enum Mode {
+    public enum Mode {
         APPROVE,
         DECLINE_51,
         SLOW,
@@ -30,35 +30,43 @@ final class FakeIssuer implements AutoCloseable {
         DUPLICATE_94
     }
 
-    record Received(String path, JsonNode body, String authorization) {}
+    public record Received(String path, JsonNode body, String authorization, String raw) {}
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final HttpServer server;
-    final List<Received> received = new CopyOnWriteArrayList<>();
+    public final List<Received> received = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<String, String> answers = new ConcurrentHashMap<>();
-    volatile Mode mode = Mode.APPROVE;
+    public volatile Mode mode = Mode.APPROVE;
     volatile long slowMillis = 1_500;
 
-    FakeIssuer() throws IOException {
+    public FakeIssuer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         server.setExecutor(Executors.newCachedThreadPool());
         server.createContext("/network/v1/authorizations", this::authorize);
         server.createContext("/network/v1/reversals", this::reverse);
+        server.createContext("/network/v1/clearing-batches", this::clearing);
         server.start();
     }
 
-    String endpoint() {
+    public String endpoint() {
         return "http://localhost:" + server.getAddress().getPort() + "/network";
     }
 
-    List<Received> authorizations() {
+    public List<Received> authorizations() {
         return received.stream()
                 .filter(r -> r.path().endsWith("authorizations"))
                 .toList();
     }
 
-    List<Received> reversals() {
+    /** Clearing batches received (C3), including resends. */
+    public List<Received> clearingBatches() {
+        return received.stream()
+                .filter(r -> r.path().endsWith("clearing-batches"))
+                .toList();
+    }
+
+    public List<Received> reversals() {
         return received.stream().filter(r -> r.path().endsWith("reversals")).toList();
     }
 
@@ -90,6 +98,18 @@ final class FakeIssuer implements AutoCloseable {
         send(exchange, 200, answer);
     }
 
+    private void clearing(HttpExchange exchange) throws IOException {
+        JsonNode body = read(exchange);
+        if (mode == Mode.ERROR) {
+            send(exchange, 503, "{}");
+            return;
+        }
+        send(
+                exchange,
+                200,
+                "{\"batchId\": \"%s\"}".formatted(body.get("batchId").asString()));
+    }
+
     private void reverse(HttpExchange exchange) throws IOException {
         JsonNode body = read(exchange);
         if (mode == Mode.ERROR) {
@@ -104,11 +124,13 @@ final class FakeIssuer implements AutoCloseable {
     }
 
     private JsonNode read(HttpExchange exchange) throws IOException {
-        JsonNode body = JSON.readTree(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+        String raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        JsonNode body = JSON.readTree(raw);
         received.add(new Received(
                 exchange.getRequestURI().getPath(),
                 body,
-                exchange.getRequestHeaders().getFirst("Authorization")));
+                exchange.getRequestHeaders().getFirst("Authorization"),
+                raw));
         return body;
     }
 

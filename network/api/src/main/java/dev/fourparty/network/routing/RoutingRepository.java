@@ -28,7 +28,7 @@ public class RoutingRepository {
             String authorizationCode) {}
 
     /** Serializes one acquirer message with its duplicates and its reversal, until the transaction ends. */
-    void lockMessage(UUID acquirerId, String messageId) {
+    public void lockMessage(UUID acquirerId, String messageId) {
         jdbc.query(
                 "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
                 rs -> {},
@@ -126,6 +126,19 @@ public class RoutingRepository {
                 """, UUID.class, Timestamp.from(cutoff), limit);
     }
 
+    /** Locks an authorization's row, if it exists, against clearing it concurrently (C3 review). */
+    void lockRow(UUID authorizationId) {
+        jdbc.query("SELECT 1 FROM authorizations WHERE id = ? FOR UPDATE", rs -> {}, authorizationId);
+    }
+
+    /** Whether a clearing record presented this authorization (C3; ADR 0028). */
+    boolean isCleared(UUID authorizationId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM clearing_records WHERE authorization_id = ?)",
+                Boolean.class,
+                authorizationId));
+    }
+
     void insertAcquirerReversal(
             UUID acquirerId, String originalMessageId, String messageId, String reason, Instant now) {
         jdbc.update("""
@@ -170,17 +183,20 @@ public class RoutingRepository {
                 limit);
     }
 
-    void delivered(UUID id, Instant now) {
+    /** Fenced by the claim's attempt number: a worker whose lease lapsed changes nothing (C3 review). */
+    void delivered(DueReversal claim, Instant now) {
         jdbc.update(
-                "UPDATE issuer_reversal_outbox SET status = 'DELIVERED', delivered_at = ? WHERE id = ? AND status = 'PENDING'",
+                "UPDATE issuer_reversal_outbox SET status = 'DELIVERED', delivered_at = ? WHERE id = ? AND status = 'PENDING' AND attempts = ?",
                 Timestamp.from(now),
-                id);
+                claim.id(),
+                claim.attempts());
     }
 
-    void retryAt(UUID id, Instant at) {
+    void retryAt(DueReversal claim, Instant at) {
         jdbc.update(
-                "UPDATE issuer_reversal_outbox SET next_attempt_at = ? WHERE id = ? AND status = 'PENDING'",
+                "UPDATE issuer_reversal_outbox SET next_attempt_at = ? WHERE id = ? AND status = 'PENDING' AND attempts = ?",
                 Timestamp.from(at),
-                id);
+                claim.id(),
+                claim.attempts());
     }
 }

@@ -39,3 +39,5 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0025](0025-processor-payment-state-machine-and-unknown-outcomes.md) | Payments are a recorded state machine; an unknown network outcome is reversed and reported as failed | Accepted |
 | [0026](0026-hosted-virtual-terminal-sessions.md) | The virtual terminal is a processor-hosted page opened through a session the merchant creates | Accepted |
 | [0027](0027-till-keeps-its-key-behind-a-narrow-proxy.md) | The till keeps its API key in a narrow server-side proxy | Accepted |
+| [0028](0028-clearing-is-checked-against-the-authorization-and-pushed-to-issuers.md) | Clearing records are checked against the authorization and pushed to issuers through an outbox | Accepted |
+| [0029](0029-settlement-cycles-net-positions-and-fees.md) | Settlement runs in cycles of net positions, with fees per record in basis points | Accepted |

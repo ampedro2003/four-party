@@ -17,6 +17,7 @@ public final class PublicId {
 
     public static final String MEMBER = "mem";
     public static final String BIN = "bin";
+    public static final String CLEARING = "clr";
 
     private static final String ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     private static final int LENGTH = 26;

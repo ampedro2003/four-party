@@ -28,7 +28,7 @@ public class AcquirerKeyFilter extends OncePerRequestFilter {
         this.problems = problems;
     }
 
-    static Member acquirer(HttpServletRequest request) {
+    public static Member acquirer(HttpServletRequest request) {
         return (Member) request.getAttribute(ATTRIBUTE);
     }
 

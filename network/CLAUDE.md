@@ -36,5 +36,8 @@ From `network/api/` (Postgres from `platform/compose/compose.yaml`, service `net
   checked against `contracts/network/v1/*.yaml`.
 - `./mvnw spotless:apply`: formatting, before every commit.
 
+Clearing (C3, ADR 0028): `POST /acquirer/v1/clearing-batches`; accepted records are pushed to each
+issuer by `ClearingOutboxWorker` (`network.clearing.*`). `tools/stub-acquirer/clear.sh` sends one.
+
 Stack notes: JdbcTemplate only, no JPA (C1 design). The operator API needs
 `Authorization: Bearer <network.operator.key>`.
