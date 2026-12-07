@@ -82,8 +82,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Capture an authorized payment, in full.
-         * @description Marks the payment to be charged. Money moves with clearing and settlement. Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (not `AUTHORIZED`), `422 IDEMPOTENCY_KEY_REUSED`.
+         * Capture an authorized payment, in full or in part.
+         * @description Marks the payment to be charged: the whole authorized amount, or `amount` (at most the authorized amount, in the payment's currency; the rest of the hold is released when it clears). One capture per payment. Money moves with clearing and settlement. Errors: `400 VALIDATION_FAILED` (an amount above the authorized one, or in another currency), `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (not `AUTHORIZED`), `422 IDEMPOTENCY_KEY_REUSED` (also the same key with another amount).
          */
         post: operations["capturePayment"];
         delete?: never;
@@ -108,6 +108,46 @@ export interface paths {
          * @description The processor sends a reversal to the card network in the background, retrying until it is accepted. Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (not `AUTHORIZED`), `422 IDEMPOTENCY_KEY_REUSED`.
          */
         post: operations["cancelPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The merchant's latest payouts.
+         * @description Newest first, at most 50, without their payments.
+         */
+        get: operations["listPayouts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payouts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One payout, with every payment in it.
+         * @description Errors: `404 NOT_FOUND` (also for another merchant's payout).
+         */
+        get: operations["getPayout"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -197,11 +237,19 @@ export interface components {
             /** @description The merchant's own identifier for this payment (an order number). */
             reference?: string;
         };
+        CaptureRequest: {
+            /** @description How much to capture. Absent means the whole authorized amount. */
+            amount?: {
+                /** Format: int64 */
+                amountMinor: number;
+                currency: components["schemas"]["Currency"];
+            };
+        };
         /**
          * @description Clients must tolerate new values.
          * @enum {string}
          */
-        PaymentStatus: "RECEIVED" | "AUTHORIZED" | "DECLINED" | "FAILED" | "CAPTURED" | "CANCELLED";
+        PaymentStatus: "RECEIVED" | "AUTHORIZED" | "DECLINED" | "FAILED" | "CAPTURED" | "CANCELLED" | "SETTLED";
         Payment: {
             id: string;
             status: components["schemas"]["PaymentStatus"];
@@ -228,6 +276,51 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            /** @description When `CAPTURED` or `SETTLED`, what was captured (at most `amount`). */
+            capturedAmount?: components["schemas"]["Money"];
+            /** @description Where a captured payment is in clearing; absent until it is sent to the network. `SUBMITTED`: sent, waiting for the answer. `ACCEPTED`: the network will settle it. `REJECTED`: it won't (`rejectionReason` is the network's reason); the processor's staff look at it. Clients must tolerate new statuses and reasons. */
+            clearing?: {
+                /** @enum {string} */
+                status: "SUBMITTED" | "ACCEPTED" | "REJECTED";
+                /** @description The network's id for the payment's clearing record, when `ACCEPTED`. */
+                clearingId?: string;
+                /** @description When `REJECTED`. */
+                rejectionReason?: string;
+            };
+            /**
+             * Format: date-time
+             * @description When the network's settlement paid it (`SETTLED`).
+             */
+            settledAt?: string;
+        };
+        /** @description What one settlement paid the merchant: the settled payments minus the processor's charge on each. `PAID` once sent to the merchant's bank account. Clients must tolerate new statuses. */
+        Payout: {
+            id: string;
+            /** @enum {string} */
+            status: "PAID";
+            amount: components["schemas"]["Money"];
+            paymentCount: number;
+            /** @description The card network's settlement report this payout comes from. */
+            settlementReportId: string;
+            /**
+             * Format: date
+             * @description The settlement date.
+             */
+            businessDate: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** @description Every payment in the payout. Present only when the payout is fetched by id. */
+            payments?: {
+                paymentId: string;
+                /** @description What settled. */
+                amount: components["schemas"]["Money"];
+                /** @description The processor's charge. */
+                fee: components["schemas"]["Money"];
+                /** @description What the merchant got for it. */
+                net: components["schemas"]["Money"];
+            }[];
         };
         TerminalSession: {
             id: string;
@@ -461,7 +554,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CaptureRequest"];
+            };
+        };
         responses: {
             /** @description The payment, now `CAPTURED` (or as it is now, on a replay). */
             200: {
@@ -509,6 +606,53 @@ export interface operations {
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+        };
+    };
+    listPayouts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The payouts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Payout"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    getPayout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The payout. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payout"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
         };
     };
     createTerminalSession: {

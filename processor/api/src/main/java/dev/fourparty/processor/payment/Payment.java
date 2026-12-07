@@ -3,7 +3,10 @@ package dev.fourparty.processor.payment;
 import java.time.Instant;
 import java.util.UUID;
 
-/** A payment as stored (ADR 0025). No card number: its first six and last four digits. */
+/**
+ * A payment as stored (ADR 0025). No card number: its first six and last four digits. Captured
+ * amount, clearing and settlement fields come with PR5 (ADR 0031) and are null until they apply.
+ */
 public record Payment(
         UUID id,
         UUID merchantId,
@@ -20,4 +23,9 @@ public record Payment(
         String authorizationCode,
         String declineReason,
         Instant createdAt,
-        Instant updatedAt) {}
+        Instant updatedAt,
+        Long capturedAmountMinor,
+        String clearingStatus,
+        String clearingId,
+        String clearingRejection,
+        Instant settledAt) {}

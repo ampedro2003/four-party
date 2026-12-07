@@ -134,7 +134,7 @@ def main():
     pending = eventually(lambda: any(t["cardPayment"]["status"] == "PENDING" for t in customer.card_payments()), 1)
     expect(pending, f"the app shows it Pending ({time.monotonic() - started:.2f}s after the tap)")
     status, at_till, _ = call("GET", f"{TILL}/api/v1/terminal-sessions/{session['id']}")
-    expect(at_till["status"] == "COMPLETED" and at_till["payment"]["status"] == "AUTHORIZED",
+    expect(at_till["status"] == "COMPLETED" and at_till["payment"]["status"] in ("AUTHORIZED", "CAPTURED"),
            "the till reads the session as paid")
     expect(customer.balance() == 10_000 - 350, "€3.50 is held from the balance")
 

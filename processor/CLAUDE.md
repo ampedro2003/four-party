@@ -44,6 +44,11 @@ From `processor/terminal/` (the hosted virtual terminal page, ADR 0026):
 - `pnpm gen:api`: regenerates `src/api/schema.ts` from `contracts/processor/v1/terminal.yaml`.
 - `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm build`: what CI runs.
 
+Clearing and settlement (PR5, ADR 0031): the clearing run is daily at 21:00 UTC
+(`processor.clearing.cron`, `-` turns it off) and settlement reports are read every 5 minutes
+(`processor.settlement.*`). The operator can run either now: `POST /admin/v1/clearing-runs`,
+`POST /admin/v1/settlement-polls`. The merchant ledger is double-entry and append-only (V4).
+
 Stack notes: JdbcTemplate only, no JPA (PR1 design). The merchant API (`/v1`) needs
 `Authorization: Bearer <API key>`; the admin API (`/admin/v1`) needs the operator key
 (`processor.operator.key`). The terminal page's API (`/terminal/v1`) is open at the filter and

@@ -52,7 +52,7 @@ Status values: `todo`, `in progress`, `done`.
 | PR2 | Payments API: authorize, capture, cancel, state machine, idempotency; acquirer side of the network spec | done |
 | PR3 | Virtual terminal for in-person payments | done |
 | PR4 | Merchant dashboard | todo |
-| PR5 | Clearing, settlement and payouts; reconcile with the network | todo |
+| PR5 | Clearing, settlement and payouts; reconcile with the network | done |
 | PR6 | Webhooks and refunds | todo |
 | PR7 | Disputes | todo |
 | PR8 | Online payments: hosted checkout, mocked 3-D Secure, network tokens | todo |

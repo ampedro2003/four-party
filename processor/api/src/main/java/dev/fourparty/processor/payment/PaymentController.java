@@ -65,6 +65,10 @@ public class PaymentController {
 
     public record CardResponse(String bin, String last4, int expMonth, int expYear) {}
 
+    /** Where the payment is in clearing (ADR 0031): absent until it is sent. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ClearingResponse(String status, String clearingId, String rejectionReason) {}
+
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PaymentResponse(
             String id,
@@ -77,7 +81,10 @@ public class PaymentController {
             String authorizationCode,
             String declineReason,
             String createdAt,
-            String updatedAt) {
+            String updatedAt,
+            Map<String, Object> capturedAmount,
+            ClearingResponse clearing,
+            String settledAt) {
 
         static PaymentResponse from(Payment p) {
             return new PaymentResponse(
@@ -91,7 +98,14 @@ public class PaymentController {
                     p.authorizationCode(),
                     p.declineReason(),
                     ApiTime.format(p.createdAt()),
-                    ApiTime.format(p.updatedAt()));
+                    ApiTime.format(p.updatedAt()),
+                    p.capturedAmountMinor() == null
+                            ? null
+                            : Map.of("amountMinor", p.capturedAmountMinor(), "currency", p.currency()),
+                    p.clearingStatus() == null
+                            ? null
+                            : new ClearingResponse(p.clearingStatus(), p.clearingId(), p.clearingRejection()),
+                    p.settledAt() == null ? null : ApiTime.format(p.settledAt()));
         }
     }
 
@@ -145,12 +159,22 @@ public class PaymentController {
         return PaymentResponse.from(payments.get(merchant(http), paymentId(id)));
     }
 
+    /** Optional: without it (or without {@code amount}) the whole authorized amount is captured. */
+    public record CaptureRequest(@Valid AmountBody amount) {}
+
     @PostMapping("/v1/payments/{id}/capture")
     public ResponseEntity<PaymentResponse> capture(
             HttpServletRequest http,
             @PathVariable String id,
-            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey) {
-        return respond(payments.capture(merchant(http), paymentId(id), requireKey(idempotencyKey)));
+            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody(required = false) CaptureRequest body) {
+        AmountBody amount = body == null ? null : body.amount();
+        return respond(payments.capture(
+                merchant(http),
+                paymentId(id),
+                requireKey(idempotencyKey),
+                amount == null ? null : amount.amountMinor(),
+                amount == null ? null : amount.currency()));
     }
 
     @PostMapping("/v1/payments/{id}/cancel")

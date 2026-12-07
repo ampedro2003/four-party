@@ -16,7 +16,8 @@ class PaymentRepository {
 
     private static final String COLUMNS = """
             id, merchant_id, reference, amount_minor, currency, entry_mode, card_bin, card_last4, exp_month,
-            exp_year, status, response_code, authorization_code, decline_reason, created_at, updated_at
+            exp_year, status, response_code, authorization_code, decline_reason, created_at, updated_at,
+            captured_amount_minor, clearing_status, clearing_id, clearing_rejection, settled_at
             """;
 
     private final JdbcTemplate jdbc;
@@ -97,6 +98,18 @@ class PaymentRepository {
         return updated == 1;
     }
 
+    /** {@code AUTHORIZED → CAPTURED} for an amount up to the authorized one (ADR 0031). */
+    boolean capture(UUID id, long amountMinor, Instant now) {
+        int updated = jdbc.update("""
+                UPDATE payments SET status = 'CAPTURED', captured_amount_minor = ?, updated_at = ?
+                WHERE id = ? AND status = 'AUTHORIZED' AND ? BETWEEN 1 AND amount_minor
+                """, amountMinor, Timestamp.from(now), id, amountMinor);
+        if (updated == 1) {
+            event(id, "AUTHORIZED", "CAPTURED", "capture " + amountMinor, now);
+        }
+        return updated == 1;
+    }
+
     private void event(UUID paymentId, String from, String to, String detail, Instant now) {
         jdbc.update(
                 "INSERT INTO payment_events (payment_id, from_status, to_status, detail, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -146,26 +159,41 @@ class PaymentRepository {
 
     // --- Capture and cancel idempotency.
 
-    record Action(UUID paymentId, String action) {}
+    record Action(UUID paymentId, String action, Long amountMinor, String currency) {}
 
     Optional<Action> findAction(UUID merchantId, String idempotencyKey) {
         return jdbc
                 .query(
-                        "SELECT payment_id, action FROM payment_actions WHERE merchant_id = ? AND idempotency_key = ?",
-                        (rs, n) -> new Action(rs.getObject("payment_id", UUID.class), rs.getString("action")),
+                        "SELECT payment_id, action, amount_minor, currency FROM payment_actions"
+                                + " WHERE merchant_id = ? AND idempotency_key = ?",
+                        (rs, n) -> new Action(
+                                rs.getObject("payment_id", UUID.class),
+                                rs.getString("action"),
+                                rs.getObject("amount_minor", Long.class),
+                                rs.getString("currency")),
                         merchantId,
                         idempotencyKey)
                 .stream()
                 .findFirst();
     }
 
-    void insertAction(UUID merchantId, String idempotencyKey, UUID paymentId, String action, Instant now) {
+    void insertAction(
+            UUID merchantId,
+            String idempotencyKey,
+            UUID paymentId,
+            String action,
+            Long amountMinor,
+            String currency,
+            Instant now) {
         jdbc.update(
-                "INSERT INTO payment_actions (merchant_id, idempotency_key, payment_id, action, created_at) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO payment_actions (merchant_id, idempotency_key, payment_id, action, amount_minor, currency,"
+                        + " created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 merchantId,
                 idempotencyKey,
                 paymentId,
                 action,
+                amountMinor,
+                currency,
                 Timestamp.from(now));
     }
 
@@ -244,6 +272,13 @@ class PaymentRepository {
                 rs.getString("authorization_code"),
                 rs.getString("decline_reason"),
                 rs.getTimestamp("created_at").toInstant(),
-                rs.getTimestamp("updated_at").toInstant());
+                rs.getTimestamp("updated_at").toInstant(),
+                rs.getObject("captured_amount_minor", Long.class),
+                rs.getString("clearing_status"),
+                rs.getString("clearing_id"),
+                rs.getString("clearing_rejection"),
+                rs.getTimestamp("settled_at") == null
+                        ? null
+                        : rs.getTimestamp("settled_at").toInstant());
     }
 }
