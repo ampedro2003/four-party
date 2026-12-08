@@ -31,7 +31,8 @@ public class ClearingController {
     public record Record(
             @NotNull @Pattern(regexp = MESSAGE_ID) String recordId,
             @NotNull @Pattern(regexp = MESSAGE_ID) String originalMessageId,
-            @NotNull @Valid Amount amount) {}
+            @NotNull @Valid Amount amount,
+            @Pattern(regexp = "^(SALE|REFUND)$") String type) {}
 
     public record BatchRequest(
             @NotNull @Pattern(regexp = MESSAGE_ID) String batchId,
@@ -44,7 +45,8 @@ public class ClearingController {
                         r.recordId(),
                         r.originalMessageId(),
                         r.amount().amountMinor(),
-                        r.amount().currency()))
+                        r.amount().currency(),
+                        r.type() == null ? ClearingService.Type.SALE : ClearingService.Type.valueOf(r.type())))
                 .toList();
         return clearing.submit(AcquirerKeyFilter.acquirer(http), body.batchId(), lines);
     }

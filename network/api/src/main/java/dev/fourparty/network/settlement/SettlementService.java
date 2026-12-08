@@ -156,7 +156,8 @@ public class SettlementService {
             String originalMessageId,
             Money amount,
             Money interchange,
-            Money schemeFee) {}
+            Money schemeFee,
+            String type) {}
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     public record Report(
@@ -187,7 +188,8 @@ public class SettlementService {
                                 issuer ? RoutingService.issuerMessageId(l.authorizationId()) : l.acquirerMessageId(),
                                 new Money(l.amountMinor(), l.currency()),
                                 new Money(l.interchangeMinor(), l.currency()),
-                                new Money(l.schemeFeeMinor(), l.currency())))
+                                new Money(l.schemeFeeMinor(), l.currency()),
+                                l.type()))
                         .toList();
         return new Report(
                 PublicId.encode(PublicId.REPORT, p.id()),

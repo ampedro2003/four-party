@@ -108,6 +108,7 @@ public class HttpIssuerClient implements IssuerClient {
                     line.put("acquirerId", r.acquirerCode());
                     line.put("merchant", Map.of("name", r.merchantName(), "mcc", r.mcc()));
                     line.put("clearedAt", dev.fourparty.network.web.ApiTime.format(r.clearedAt()));
+                    line.put("type", r.type());
                     return line;
                 })
                 .toList();

@@ -278,6 +278,78 @@ class ClearingTest {
         return prefix;
     }
 
+    @Test
+    void refundsGiveBackPartOfAClearedSaleAndReachTheIssuer() {
+        String auth = authorize(bin + "00001234", 1000);
+        clear("b-" + UUID.randomUUID(), record("sale-" + UUID.randomUUID(), auth, 900, "EUR"));
+        reverse(auth); // after clearing a reversal changes nothing, and doesn't block a refund
+        outbox.runOnce();
+
+        JsonNode result = clear(
+                "b-" + UUID.randomUUID(),
+                refund("ref-1-" + UUID.randomUUID(), auth, 300),
+                refund("ref-2-" + UUID.randomUUID(), auth, 600),
+                refund("ref-3-" + UUID.randomUUID(), auth, 1));
+
+        assertThat(reasons(result)).containsExactly("ACCEPTED", "ACCEPTED", "REFUND_EXCEEDS_CLEARED");
+        assertThat(outbox.runOnce()).isEqualTo(1);
+        FakeIssuer.Received delivered = issuer.clearingBatches().getLast();
+        ApiClient.ISSUER.assertRequestMatches(delivered.path(), delivered.raw());
+        JsonNode first = delivered.body().get("records").get(0);
+        assertThat(first.get("type").asString()).isEqualTo("REFUND");
+        assertThat(first.get("amount").get("amountMinor").asLong()).isEqualTo(300);
+        assertThat(first.get("originalMessageId").asString())
+                .isEqualTo(issuer.authorizations()
+                        .getLast()
+                        .body()
+                        .get("messageId")
+                        .asString());
+    }
+
+    @Test
+    void refusesARefundWithoutASaleOrInAnotherCurrency() {
+        String approved = authorize(bin + "00001234", 500);
+        String cleared = authorize(bin + "00001234", 500);
+        clear("b-" + UUID.randomUUID(), record("s-" + UUID.randomUUID(), cleared, 400, "EUR"));
+
+        JsonNode result = clear(
+                "b-" + UUID.randomUUID(),
+                refund("x-unknown-" + UUID.randomUUID(), "no-such-message", 100),
+                refund("x-uncleared-" + UUID.randomUUID(), approved, 100),
+                record("x-currency-" + UUID.randomUUID(), cleared, 100, "USD")
+                        .replace("}}", "}, \"type\": \"REFUND\"}"),
+                refund("x-too-much-" + UUID.randomUUID(), cleared, 401),
+                refund("x-all-" + UUID.randomUUID(), cleared, 400));
+
+        assertThat(reasons(result))
+                .containsExactly(
+                        "UNKNOWN_AUTHORIZATION",
+                        "NOT_CLEARED",
+                        "CURRENCY_MISMATCH",
+                        "REFUND_EXCEEDS_CLEARED",
+                        "ACCEPTED");
+        // A refund is not a sale: the authorization can't be cleared again by a refund-free record either.
+        assertThat(reasons(clear("b-" + UUID.randomUUID(), record("s2-" + UUID.randomUUID(), cleared, 100, "EUR"))))
+                .containsExactly("ALREADY_CLEARED");
+    }
+
+    @Test
+    void aResentRefundBatchGetsItsStoredAnswerAndTheTypeIsPartOfTheBatch() {
+        String auth = authorize(bin + "00001234", 500);
+        clear("b-" + UUID.randomUUID(), record("s-" + UUID.randomUUID(), auth, 500, "EUR"));
+        String batchId = "b-" + UUID.randomUUID();
+        String recordId = "ref-" + UUID.randomUUID();
+
+        JsonNode first = clear(batchId, refund(recordId, auth, 200));
+        JsonNode again = clear(batchId, refund(recordId, auth, 200));
+        HttpResponse<String> asSale = post(batch(batchId, record(recordId, auth, 200, "EUR")));
+
+        assertThat(again).isEqualTo(first);
+        assertThat(asSale.statusCode()).isEqualTo(422);
+        assertThat(count("SELECT count(*) FROM clearing_records WHERE acquirer_record_id = ?", recordId))
+                .isEqualTo(1);
+    }
+
     private HttpResponse<String> operator(String path, String body) {
         ApiClient.Call call = api.put(path).bearer(OPERATOR_KEY);
         return body == null ? call.send() : call.body(body).send();
@@ -318,6 +390,13 @@ class ClearingTest {
         return """
                 {"recordId": "%s", "originalMessageId": "%s", "amount": {"amountMinor": %d, "currency": "%s"}}
                 """.formatted(recordId, originalMessageId, amountMinor, currency);
+    }
+
+    private static String refund(String recordId, String originalMessageId, long amountMinor) {
+        return """
+                {"recordId": "%s", "originalMessageId": "%s", "amount": {"amountMinor": %d, "currency": "EUR"},
+                 "type": "REFUND"}
+                """.formatted(recordId, originalMessageId, amountMinor);
     }
 
     private static String batch(String batchId, String... records) {
