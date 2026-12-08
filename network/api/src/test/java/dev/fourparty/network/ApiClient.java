@@ -28,6 +28,10 @@ public final class ApiClient {
     public static final OpenApiContract ISSUER =
             OpenApiContract.load(java.nio.file.Path.of("../../contracts/network/v1/issuer.yaml"));
 
+    /** The issuer API: what issuers call, under /issuer (ADR 0036). */
+    public static final OpenApiContract ISSUER_API =
+            OpenApiContract.load(java.nio.file.Path.of("../../contracts/network/v1/issuer-api.yaml"));
+
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final HttpClient http =

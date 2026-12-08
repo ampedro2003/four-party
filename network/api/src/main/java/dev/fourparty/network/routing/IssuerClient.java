@@ -36,4 +36,7 @@ public interface IssuerClient {
 
     /** True only when the issuer answered 200 naming this report (ADR 0029). */
     boolean deliverSettlementReport(IssuerConnection issuer, String reportId, Object report);
+
+    /** True only when the issuer answered 200 naming this update (ADR 0036). */
+    boolean deliverDisputeUpdate(IssuerConnection issuer, String updateId, Object update);
 }

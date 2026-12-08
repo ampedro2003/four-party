@@ -47,6 +47,7 @@ public final class FakeIssuer implements AutoCloseable {
         server.createContext("/network/v1/reversals", this::reverse);
         server.createContext("/network/v1/clearing-batches", this::clearing);
         server.createContext("/network/v1/settlement-reports", this::settlement);
+        server.createContext("/network/v1/dispute-updates", this::disputeUpdate);
         server.start();
     }
 
@@ -128,6 +129,24 @@ public final class FakeIssuer implements AutoCloseable {
                 exchange,
                 200,
                 "{\"reportId\": \"%s\"}".formatted(body.get("reportId").asString()));
+    }
+
+    private void disputeUpdate(HttpExchange exchange) throws IOException {
+        JsonNode body = read(exchange);
+        if (mode == Mode.ERROR) {
+            send(exchange, 503, "{}");
+            return;
+        }
+        send(
+                exchange,
+                200,
+                "{\"updateId\": \"%s\"}".formatted(body.get("updateId").asString()));
+    }
+
+    public List<Received> disputeUpdates() {
+        return received.stream()
+                .filter(r -> r.path().endsWith("dispute-updates"))
+                .toList();
     }
 
     private void reverse(HttpExchange exchange) throws IOException {

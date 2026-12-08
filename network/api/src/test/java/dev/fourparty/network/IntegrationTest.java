@@ -22,6 +22,7 @@ import org.springframework.context.annotation.Import;
             "network.routing.outbox-scheduler-enabled=false",
             "network.clearing.outbox-scheduler-enabled=false",
             "network.settlement.outbox-scheduler-enabled=false",
+            "network.disputes.scheduler-enabled=false",
             "network.settlement.cutoff-cron=-",
             "network.routing.issuer-timeout=PT0.5S"
         })

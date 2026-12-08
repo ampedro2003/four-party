@@ -13,6 +13,7 @@ public record Member(
         String status,
         String endpoint,
         List<String> bins,
+        boolean disputesEnabled,
         Instant createdAt) {
 
     public boolean isIssuer() {
