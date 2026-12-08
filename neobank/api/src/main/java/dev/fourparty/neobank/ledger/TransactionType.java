@@ -28,5 +28,11 @@ public enum TransactionType {
     /** Internal only: a settlement report booked (N5): owed to the network, interchange, fees, paid. */
     CARD_SETTLEMENT,
     /** A merchant's refund (ADR 0033): what we will get from the network, credited to the customer. */
-    CARD_REFUND
+    CARD_REFUND,
+    /** A dispute filed (ADR 0036): what the network will take back from the merchant, credited to the customer. */
+    CARD_CHARGEBACK,
+    /** The merchant contested a dispute: the chargeback's money goes back to the network. */
+    CARD_REPRESENTMENT,
+    /** The network ruled for the customer after arbitration: credited again. */
+    CARD_ARBITRATION
 }

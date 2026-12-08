@@ -57,16 +57,39 @@ public class SettlementReportService {
         this.clock = clock;
     }
 
-    /** A refund line's amount and interchange are negative, its scheme fee positive (ADR 0033). */
+    /**
+     * A refund line's amount and interchange are negative, its scheme fee positive (ADR 0033). Dispute
+     * lines (ADR 0036) name the network's dispute and carry no fees: a chargeback or arbitration is
+     * negative (we receive), a representment positive. A type we don't know is booked as the report
+     * says and set aside for a human.
+     */
     public record Line(
             String clearingId,
             String currency,
             long amountMinor,
             long interchangeMinor,
             long schemeFeeMinor,
-            boolean refund) {
-        public Line(String clearingId, String currency, long amountMinor, long interchangeMinor, long schemeFeeMinor) {
-            this(clearingId, currency, amountMinor, interchangeMinor, schemeFeeMinor, false);
+            String type,
+            String disputeId) {
+
+        static final java.util.Set<String> KNOWN =
+                java.util.Set.of("SALE", "REFUND", "CHARGEBACK", "REPRESENTMENT", "ARBITRATION");
+
+        public boolean refund() {
+            return type.equals("REFUND");
+        }
+
+        public boolean dispute() {
+            return type.equals("CHARGEBACK") || type.equals("REPRESENTMENT") || type.equals("ARBITRATION");
+        }
+
+        /** Money back to the cardholder: we receive it. */
+        public boolean negative() {
+            return refund() || type.equals("CHARGEBACK") || type.equals("ARBITRATION");
+        }
+
+        boolean known() {
+            return KNOWN.contains(type);
         }
     }
 
@@ -131,9 +154,13 @@ public class SettlementReportService {
                 && interchange == r.interchangeMinor()
                 && fees == r.schemeFeeMinor()
                 && r.lines().size() == r.recordCount()
-                // Every line is a payment or a refund, so it has an amount: positive for a sale,
-                // negative for a refund (ADR 0033).
-                && r.lines().stream().allMatch(l -> l.refund() ? l.amountMinor() < 0 : l.amountMinor() > 0)
+                // Every line moves money: positive for a sale or a representment, negative for a refund,
+                // a chargeback or an arbitration (ADRs 0033, 0036); an unknown type's sign is its own.
+                && r.lines().stream()
+                        .allMatch(l -> !l.known()
+                                ? l.amountMinor() != 0
+                                : l.negative() ? l.amountMinor() < 0 : l.amountMinor() > 0)
+                && r.lines().stream().allMatch(l -> l.dispute() == (l.disputeId() != null))
                 && r.lines().stream().allMatch(l -> l.currency().equals(r.currency()))
                 && r.netMinor() == Math.abs(payable)
                 && r.direction().equals(payable > 0 ? "PAY" : "RECEIVE");
@@ -149,6 +176,14 @@ public class SettlementReportService {
         for (Line line : r.lines()) {
             if (!seen.add(line.clearingId())) {
                 differences.add(new Difference(line.clearingId(), "DUPLICATE_LINE"));
+                continue;
+            }
+            if (!line.known()) {
+                differences.add(new Difference(line.clearingId(), "UNKNOWN_TYPE"));
+                continue;
+            }
+            if (line.dispute()) {
+                reconcileDispute(r, line, differences);
                 continue;
             }
             Optional<SettlementReportRepository.OurClearing> ours = reports.clearing(line.clearingId());
@@ -177,6 +212,29 @@ public class SettlementReportService {
             }
         }
         return differences;
+    }
+
+    /**
+     * A dispute line against the posting we made for that dispute step (N6): same amount, signed as it
+     * settles, and no interchange or fees (ADR 0036).
+     */
+    private void reconcileDispute(Report r, Line line, List<Difference> differences) {
+        Optional<SettlementReportRepository.OurDisputePosting> ours =
+                reports.disputePosting(line.disputeId(), line.type());
+        if (ours.isEmpty()) {
+            differences.add(new Difference(line.clearingId(), "NOT_RECEIVED"));
+        } else if (reports.settledInAnotherReport(line.clearingId(), r.reportId())) {
+            differences.add(new Difference(line.clearingId(), "ALREADY_SETTLED"));
+        } else if ((line.negative() ? -ours.get().amountMinor() : ours.get().amountMinor()) != line.amountMinor()
+                || !ours.get().currency().equals(line.currency())) {
+            differences.add(new Difference(line.clearingId(), "AMOUNT_MISMATCH"));
+        }
+        if (line.interchangeMinor() != 0) {
+            differences.add(new Difference(line.clearingId(), "INTERCHANGE_MISMATCH"));
+        }
+        if (line.schemeFeeMinor() != 0) {
+            differences.add(new Difference(line.clearingId(), "SCHEME_FEE_MISMATCH"));
+        }
     }
 
     /** The network's rule (ADR 0029): basis points of the amount, rounded half up to a minor unit. */

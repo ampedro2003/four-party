@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { Link } from "react-router";
 import type { Transaction } from "../api/client";
 import { Amount } from "./Amount";
 import { Icon } from "./components";
@@ -71,6 +72,50 @@ function iconFor(transaction: Transaction) {
   }
 }
 
+/** Where a dispute stands, from the customer's side, for a chip on the payment and the dispute. */
+export function disputeLabel(
+  status: string,
+  outcome?: string,
+): { kind: "pending" | "failed" | "done"; text: string } {
+  switch (status) {
+    case "SUBMITTING":
+      return { kind: "pending", text: "Dispute sent" };
+    case "REJECTED":
+      return { kind: "failed", text: "Dispute refused" };
+    case "OPEN":
+      return { kind: "pending", text: "Disputed" };
+    case "REPRESENTED":
+      return { kind: "pending", text: "Your answer needed" };
+    case "ARBITRATION":
+      return { kind: "pending", text: "Network deciding" };
+    case "CLOSED":
+      return outcome === "WON"
+        ? { kind: "done", text: "Dispute won" }
+        : { kind: "failed", text: "Dispute lost" };
+    default:
+      return { kind: "pending", text: "Disputed" };
+  }
+}
+
+const CHIP = { pending: s.chipPending, failed: s.chipFailed, done: s.chipDone };
+
+export function DisputeChip({ status, outcome }: { status: string; outcome?: string }) {
+  const label = disputeLabel(status, outcome);
+  return <span className={[s.chip, CHIP[label.kind]].join(" ")}>{label.text}</span>;
+}
+
+/**
+ * A completed card payment with no live dispute can be disputed (N6): the row offers it. A payment
+ * whose dispute was refused shows no dispute, so it can be tried again.
+ */
+export function canDispute(transaction: Transaction): boolean {
+  return (
+    (transaction.type === "CARD_PAYMENT" || transaction.type === "CARD_CLEARING") &&
+    transaction.cardPayment?.status === "COMPLETED" &&
+    transaction.cardPayment.dispute === undefined
+  );
+}
+
 const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 export function ActivityList({ transactions }: { transactions: Transaction[] }) {
@@ -107,6 +152,20 @@ export function ActivityList({ transactions }: { transactions: Transaction[] }) 
                       >
                         {status.text}
                       </span>
+                    )}
+                    {transaction.cardPayment?.dispute && (
+                      <Link to={`/disputes/${transaction.cardPayment.dispute.id}`}>
+                        <DisputeChip status={transaction.cardPayment.dispute.status} />
+                      </Link>
+                    )}
+                    {canDispute(transaction) && (
+                      <Link
+                        to={`/disputes/new/${transaction.id}`}
+                        state={{ description: transaction.description, amount: transaction.amount }}
+                        className={s.hint}
+                      >
+                        Dispute
+                      </Link>
                     )}
                   </span>
                   <Amount

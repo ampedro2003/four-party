@@ -22,6 +22,7 @@ public final class PublicId {
     public static final String BANK_ACCOUNT = "bac";
     public static final String FUNDING_CARD = "card";
     public static final String ISSUED_CARD = "crd";
+    public static final String DISPUTE = "dsp";
 
     private static final String ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     private static final int LENGTH = 26;

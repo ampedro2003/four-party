@@ -5,6 +5,7 @@ import { useAccounts, useMe } from "./api/queries";
 import { AccountDetails } from "./screens/AccountDetails";
 import { AddMoney } from "./screens/AddMoney";
 import { CardDetails, Cards } from "./screens/Cards";
+import { DisputeDetails, Disputes, NewDispute } from "./screens/Disputes";
 import { Home } from "./screens/Home";
 import { LogIn } from "./screens/LogIn";
 import { Profile } from "./screens/Profile";
@@ -77,6 +78,9 @@ function SignedIn() {
           <Route path="/account" element={<AccountDetails user={user} />} />
           <Route path="/cards" element={<Cards />} />
           <Route path="/cards/:cardId" element={<CardDetails />} />
+          <Route path="/disputes" element={<Disputes />} />
+          <Route path="/disputes/new/:transactionId" element={<NewDispute />} />
+          <Route path="/disputes/:disputeId" element={<DisputeDetails />} />
           <Route path="/profile" element={<Profile user={user} />} />
           <Route
             path="/send"

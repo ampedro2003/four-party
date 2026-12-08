@@ -502,10 +502,156 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/disputes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's disputes, newest first.
+         * @description At most the 100 newest. Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
+         */
+        get: operations["listDisputes"];
+        put?: never;
+        /**
+         * Dispute a completed card payment.
+         * @description Opens a dispute on one of the caller's card payments that was completed (the merchant's bank collected it), by the payment's transaction: its `CARD_PAYMENT` row or, if it was collected after its hold was given back, its `CARD_CLEARING` row. One dispute per payment at a time (a refused one doesn't count). `amountMinor` defaults to everything not yet refunded.
+         *
+         *     The dispute starts `SUBMITTING`: Cais files it with the card network in the background (follow it with `GET /v1/disputes/{disputeId}`). Once the network has it (`OPEN`), the amount is credited back to the account (a `CARD_CHARGEBACK` transaction). If the merchant contests it with evidence (`REPRESENTED`), the money goes back to the merchant (`CARD_REPRESENTMENT`) and the caller has until `respondBy` to accept or escalate; if the network then rules for the caller, it is credited again (`CARD_ARBITRATION`). A dispute the network refuses is `REJECTED` with a `rejectionReason`, and nothing was credited.
+         *
+         *     If the response is lost, retry with the same `Idempotency-Key`: the dispute opens at most once.
+         *
+         *     Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (no card payment of the caller's has this transaction), `415 UNSUPPORTED_MEDIA_TYPE`, `422 NOT_DISPUTABLE` (not completed, refunded in full, already disputed, or its account is closed), `422 DISPUTE_EXCEEDS_PAYMENT`, `422 IDEMPOTENCY_KEY_REUSED`.
+         */
+        post: operations["createDispute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{disputeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of the caller's disputes.
+         * @description Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`.
+         */
+        get: operations["getDispute"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{disputeId}/acceptance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept the merchant's evidence; the merchant keeps the money.
+         * @description Only while the dispute is `REPRESENTED` and before `respondBy`. Idempotent by nature, a documented exception to conventions §6: the step is applied once at the card network, so a retry, with the same `Idempotency-Key` or another, returns the dispute as it is now.
+         *
+         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (another state, or too late), `503 NETWORK_UNAVAILABLE` (the card network didn't answer: try again).
+         */
+        post: operations["acceptDisputeOutcome"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{disputeId}/escalation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the card network to decide.
+         * @description Only while the dispute is `REPRESENTED` and before `respondBy`. Idempotent by nature, like acceptance. The network rules later; if it rules for the caller, the amount is credited again.
+         *
+         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION`, `503 NETWORK_UNAVAILABLE`.
+         */
+        post: operations["escalateDispute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        DisputeRequest: {
+            /**
+             * @description The payment's `CARD_PAYMENT` (or `CARD_CLEARING`) transaction.
+             * @example txn_01JDQ7ZK3M8X4VYB2N6T9RCWHF
+             */
+            transactionId: string;
+            reasonCode: components["schemas"]["DisputeReason"];
+            /**
+             * Format: int64
+             * @description How much to dispute, in the payment's currency; by default everything not yet refunded.
+             */
+            amountMinor?: number;
+            /** @description What happened, in the caller's words; passed on to the merchant's bank. */
+            note?: string;
+        };
+        /**
+         * @description FRAUD, the caller didn't make the payment; NOT_RECEIVED, the goods or service never came; NOT_AS_DESCRIBED; DUPLICATE, charged twice; CANCELLED, cancelled and not refunded.
+         * @enum {string}
+         */
+        DisputeReason: "FRAUD" | "NOT_RECEIVED" | "NOT_AS_DESCRIBED" | "DUPLICATE" | "CANCELLED";
+        /**
+         * @description SUBMITTING, being sent to the card network; REJECTED, the network refused it (nothing was credited); OPEN, credited, waiting for the merchant; REPRESENTED, the merchant contested it and the caller must answer by `respondBy`; ARBITRATION, the network decides; CLOSED, final (see `outcome`). Clients must tolerate new values.
+         * @enum {string}
+         */
+        DisputeStatus: "SUBMITTING" | "REJECTED" | "OPEN" | "REPRESENTED" | "ARBITRATION" | "CLOSED";
+        Dispute: {
+            id: string;
+            /** @description The disputed payment's transaction. */
+            transactionId: string;
+            cardId: string;
+            last4: string;
+            merchantName: string;
+            amount: components["schemas"]["Money"];
+            reasonCode: components["schemas"]["DisputeReason"];
+            note?: string;
+            status: components["schemas"]["DisputeStatus"];
+            /** @description When REJECTED, the card network's reason, for example NOT_CLEARED. */
+            rejectionReason?: string;
+            /** @description The merchant's evidence, once it contested the dispute. */
+            merchantEvidence?: string;
+            /**
+             * @description When CLOSED, from the caller's side.
+             * @enum {string}
+             */
+            outcome?: "WON" | "LOST";
+            /** @description When CLOSED: ACQUIRER_ACCEPTED (the merchant gave in), ISSUER_ACCEPTED (the caller accepted the evidence), ACQUIRER_LATE or ISSUER_LATE (a deadline passed), ARBITRATION (the network ruled). Clients must tolerate new values. */
+            closedReason?: string;
+            /** @description When REPRESENTED, the caller's deadline to accept or escalate; silence loses. */
+            respondBy?: components["schemas"]["Timestamp"];
+            createdAt: components["schemas"]["Timestamp"];
+            updatedAt: components["schemas"]["Timestamp"];
+        };
         SignUpRequest: {
             /**
              * Format: email
@@ -578,10 +724,10 @@ export interface components {
         Transaction: {
             id: components["schemas"]["Id"];
             /**
-             * @description What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account; REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank; CARD_TOP_UP, an approved charge on a linked card; CARD_PAYMENT, a payment with one of the user's cards (held until the merchant's bank collects it); CARD_PAYMENT_REVERSAL, a card payment's money given back after it was cancelled, after it expired uncollected, or the part the merchant didn't collect; CARD_CLEARING, a card payment collected after its hold was already given back, so the money is taken again; CARD_REFUND, money a merchant gave back on a card payment. Clients must tolerate new values.
+             * @description What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account; REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank; CARD_TOP_UP, an approved charge on a linked card; CARD_PAYMENT, a payment with one of the user's cards (held until the merchant's bank collects it); CARD_PAYMENT_REVERSAL, a card payment's money given back after it was cancelled, after it expired uncollected, or the part the merchant didn't collect; CARD_CLEARING, a card payment collected after its hold was already given back, so the money is taken again; CARD_REFUND, money a merchant gave back on a card payment; CARD_CHARGEBACK, a disputed payment credited back; CARD_REPRESENTMENT, that money taken again because the merchant contested the dispute; CARD_ARBITRATION, credited again because the card network ruled for the customer. Clients must tolerate new values.
              * @enum {string}
              */
-            type: "TOP_UP" | "TRANSFER" | "WITHDRAWAL" | "REVERSAL" | "WITHDRAWAL_RETURN" | "INCOMING_TRANSFER" | "CARD_TOP_UP" | "CARD_PAYMENT" | "CARD_PAYMENT_REVERSAL" | "CARD_CLEARING" | "CARD_REFUND";
+            type: "TOP_UP" | "TRANSFER" | "WITHDRAWAL" | "REVERSAL" | "WITHDRAWAL_RETURN" | "INCOMING_TRANSFER" | "CARD_TOP_UP" | "CARD_PAYMENT" | "CARD_PAYMENT_REVERSAL" | "CARD_CLEARING" | "CARD_REFUND" | "CARD_CHARGEBACK" | "CARD_REPRESENTMENT" | "CARD_ARBITRATION";
             /** @description Human-readable, for this account's point of view: for example "Top-up", "To Ana S." or "From João M.". */
             description: string;
             amount: components["schemas"]["Money"];
@@ -594,13 +740,18 @@ export interface components {
             cardPayment?: components["schemas"]["CardPaymentRef"];
             createdAt: components["schemas"]["Timestamp"];
         };
-        /** @description On a CARD_PAYMENT, CARD_PAYMENT_REVERSAL, CARD_CLEARING or CARD_REFUND: the card used, the merchant's category group (absent if it's in none) and the state this row shows (a CARD_PAYMENT_REVERSAL row is always RELEASED, a CARD_CLEARING row COMPLETED, a CARD_REFUND row REFUNDED). PENDING: the money is held until the merchant's bank collects it. COMPLETED: the merchant's bank collected it (if it collected less, a CARD_PAYMENT_REVERSAL gives the rest back). RELEASED: the money was given back (cancelled, or uncollected for 7 days). Clients must tolerate new statuses. */
+        /** @description On a CARD_PAYMENT, CARD_PAYMENT_REVERSAL, CARD_CLEARING, CARD_REFUND or a dispute's row: the card used, the merchant's category group (absent if it's in none), the state this row shows (a CARD_PAYMENT_REVERSAL row is always RELEASED, a CARD_CLEARING row COMPLETED, a CARD_REFUND row REFUNDED, a dispute's rows COMPLETED) and the payment's dispute, if any. PENDING: the money is held until the merchant's bank collects it. COMPLETED: the merchant's bank collected it (if it collected less, a CARD_PAYMENT_REVERSAL gives the rest back). RELEASED: the money was given back (cancelled, or uncollected for 7 days). Clients must tolerate new statuses. */
         CardPaymentRef: {
             cardId: components["schemas"]["Id"];
             last4: string;
             merchantCategory?: components["schemas"]["MerchantCategory"];
             /** @enum {string} */
             status: "PENDING" | "COMPLETED" | "RELEASED" | "REFUNDED";
+            /** @description The payment's dispute, unless it was refused (then the payment can be disputed again). */
+            dispute?: {
+                id: string;
+                status: components["schemas"]["DisputeStatus"];
+            };
         };
         /** @description On a WITHDRAWAL, INCOMING_TRANSFER or CARD_TOP_UP: the operation behind it, with its current status, so a list can show "Processing" or "Returned" without fetching each operation. */
         OperationRef: {
@@ -839,6 +990,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @example dsp_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+        DisputeId: string;
         /** @example crd_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
         CardId: string;
         /** @example acc_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
@@ -1626,6 +1779,154 @@ export interface operations {
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+        };
+    };
+    listDisputes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The disputes. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Dispute"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    createDispute: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisputeRequest"];
+            };
+        };
+        responses: {
+            /** @description The dispute, `SUBMITTING`. */
+            202: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    getDispute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example dsp_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                disputeId: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dispute. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    acceptDisputeOutcome: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @example dsp_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                disputeId: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dispute, closed. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    escalateDispute: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @example dsp_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                disputeId: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dispute, in arbitration. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
 }

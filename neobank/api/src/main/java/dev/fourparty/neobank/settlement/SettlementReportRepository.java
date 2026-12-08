@@ -43,6 +43,20 @@ public class SettlementReportRepository {
                 .findFirst();
     }
 
+    /** The posting we made for a dispute step (N6), by the network's dispute id. */
+    record OurDisputePosting(long amountMinor, String currency) {}
+
+    Optional<OurDisputePosting> disputePosting(String networkDisputeId, String type) {
+        return jdbc
+                .query("""
+                        SELECT p.amount_minor, p.currency FROM card_dispute_postings p
+                        JOIN card_disputes d ON d.id = p.dispute_id
+                        WHERE d.network_dispute_id = ? AND p.type = ?
+                        """, (rs, n) -> new OurDisputePosting(rs.getLong(1), rs.getString(2)), networkDisputeId, type)
+                .stream()
+                .findFirst();
+    }
+
     /** Whether another report already settled this clearing (the network settling it twice). */
     boolean settledInAnotherReport(String clearingId, String reportId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
@@ -84,15 +98,16 @@ public class SettlementReportRepository {
             jdbc.update(
                     """
                     INSERT INTO settlement_report_lines (report_id, clearing_id, amount_minor, interchange_minor,
-                        scheme_fee_minor, type)
-                    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+                        scheme_fee_minor, type, dispute_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
                     """,
                     r.reportId(),
                     line.clearingId(),
                     line.amountMinor(),
                     line.interchangeMinor(),
                     line.schemeFeeMinor(),
-                    line.refund() ? "REFUND" : "SALE");
+                    line.type(),
+                    line.disputeId());
         }
     }
 }
