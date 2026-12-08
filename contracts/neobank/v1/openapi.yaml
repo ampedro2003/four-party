@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Neobank API
-  version: 1.12.0
+  version: 1.11.0
   description: >-
     The API of the neobank (card issuer) for its customers: users, accounts and their ledger
     history.
@@ -66,8 +66,6 @@ tags:
     description: >-
       Disputing a completed card payment: Cais files a chargeback with the card network, credits the
       money back at once, and follows the merchant's answer.
-  - name: Exchange
-    description: Accounts in other currencies, and exchanges between them at a quoted rate (since 1.12.0).
   - name: Sandbox
     description: >-
       Demo and test only. Disabled outside development, where these operations return 404.
@@ -972,211 +970,6 @@ paths:
                       $ref: '#/components/schemas/Account'
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-    post:
-      operationId: openAccount
-      tags: [Accounts]
-      summary: Open an account in another currency.
-      description: >-
-        One account per currency (since 1.12.0). The currencies Cais holds are the ones
-        `GET /v1/fx-rates` lists. Only the EUR account has an IBAN: money reaches the others by
-        exchange (`POST /v1/fx-quotes`, then `POST /v1/fx-exchanges`).
-
-
-        Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED`, `401 UNAUTHORIZED`,
-        `401 USER_BLOCKED`, `401 USER_CLOSED`, `409 ACCOUNT_ALREADY_OPEN`, `422 CURRENCY_NOT_SUPPORTED`,
-        `422 IDEMPOTENCY_KEY_REUSED`.
-      parameters:
-        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [currency]
-              additionalProperties: false
-              properties:
-                currency:
-                  $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
-      responses:
-        '201':
-          description: The new account, empty.
-          headers:
-            Request-Id:
-              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Account'
-        '400':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-        '401':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-        '409':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-        '422':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-
-
-  /v1/fx-rates:
-    get:
-      operationId: listFxRates
-      tags: [Exchange]
-      summary: What one euro buys of each currency Cais holds, now.
-      description: >-
-        Mid-market rates, for display (since 1.12.0). They move: a quote is the price you can act on,
-        and its rate is the mid less Cais's spread. The list is the currencies an account can be opened
-        in; EUR is 1.
-
-
-        Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
-      responses:
-        '200':
-          description: The rates.
-          headers:
-            Request-Id:
-              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data, asOf]
-                additionalProperties: false
-                properties:
-                  data:
-                    type: array
-                    items:
-                      type: object
-                      required: [currency, perEuro]
-                      additionalProperties: false
-                      properties:
-                        currency:
-                          $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
-                        perEuro:
-                          $ref: '#/components/schemas/Rate'
-                  asOf:
-                    $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
-        '401':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-
-  /v1/fx-quotes:
-    post:
-      operationId: createFxQuote
-      tags: [Exchange]
-      summary: Price an exchange between two of my accounts.
-      description: >-
-        Give `sellAmountMinor` (what leaves `fromAccountId`) or `buyAmountMinor` (what reaches
-        `toAccountId`), not both (since 1.12.0). The quote fixes both amounts until `expiresAt` (30
-        seconds); nothing moves until it is exchanged. Every rounding favours Cais: what you get is
-        rounded down and what you pay up, so asking to buy an amount may buy a little more. One
-        exchange is worth at most €10,000 at the mid. A quote moves nothing, so the `Idempotency-Key`
-        is required but not stored: asking again makes another quote (a documented exception to
-        conventions §6).
-
-
-        Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED` (neither or both amounts),
-        `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (an account that
-        isn't yours), `409 ACCOUNT_NOT_ACTIVE`, `422 AMOUNT_OUT_OF_RANGE`, `422 CURRENCY_MISMATCH`
-        (both accounts in one currency), `422 CURRENCY_NOT_SUPPORTED`.
-      parameters:
-        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [fromAccountId, toAccountId]
-              additionalProperties: false
-              properties:
-                fromAccountId:
-                  type: string
-                  pattern: '^acc_'
-                toAccountId:
-                  type: string
-                  pattern: '^acc_'
-                sellAmountMinor:
-                  type: integer
-                  format: int64
-                  minimum: 1
-                  description: In minor units of the from account's currency.
-                buyAmountMinor:
-                  type: integer
-                  format: int64
-                  minimum: 1
-                  description: In minor units of the to account's currency.
-      responses:
-        '201':
-          description: The quote.
-          headers:
-            Request-Id:
-              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/FxQuote'
-        '400':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-        '401':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-        '404':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-        '409':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-        '422':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-
-  /v1/fx-exchanges:
-    post:
-      operationId: createFxExchange
-      tags: [Exchange]
-      summary: Exchange a quote.
-      description: >-
-        Moves the quote's amounts between the two accounts, at once (since 1.12.0): one transaction,
-        `FX_EXCHANGE`, on both accounts' histories. The response is it as the from account shows it
-        (a debit). A quote is exchanged once; retry with the same `Idempotency-Key` to get the same
-        answer.
-
-
-        Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED`, `401 UNAUTHORIZED`,
-        `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (no such quote of yours),
-        `409 ACCOUNT_NOT_ACTIVE`, `409 QUOTE_ALREADY_USED`, `409 QUOTE_EXPIRED` (ask for a new one),
-        `409 USER_NOT_ACTIVE`, `422 IDEMPOTENCY_KEY_REUSED`, `422 INSUFFICIENT_FUNDS`.
-      parameters:
-        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [quoteId]
-              additionalProperties: false
-              properties:
-                quoteId:
-                  type: string
-                  pattern: '^fxq_'
-      responses:
-        '201':
-          description: The exchange, as the from account's history shows it.
-          headers:
-            Request-Id:
-              $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Transaction'
-        '400':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-        '401':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-        '404':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-        '409':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-        '422':
-          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
-
 
   /v1/accounts/{accountId}:
     get:
@@ -1725,50 +1518,6 @@ components:
         amount:
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
 
-    Rate:
-      type: string
-      pattern: '^[0-9]+(\.[0-9]+)?$'
-      description: >-
-        A decimal rate as a string, never a binary float (up to 12 decimal places): units of one
-        currency per unit of another.
-      example: '1.0850'
-
-    FxQuote:
-      type: object
-      required: [id, fromAccountId, toAccountId, sell, buy, rate, midRate, expiresAt, createdAt]
-      additionalProperties: false
-      description: A price for one exchange, fixed until `expiresAt` (since 1.12.0).
-      properties:
-        id:
-          type: string
-          pattern: '^fxq_'
-        fromAccountId:
-          type: string
-          pattern: '^acc_'
-        toAccountId:
-          type: string
-          pattern: '^acc_'
-        sell:
-          description: What leaves the from account.
-          allOf:
-            - $ref: '../../common/v1/common.yaml#/components/schemas/Money'
-        buy:
-          description: What reaches the to account.
-          allOf:
-            - $ref: '../../common/v1/common.yaml#/components/schemas/Money'
-        rate:
-          description: Your rate, units of the buy currency per unit of the sell currency (mid less the spread).
-          allOf:
-            - $ref: '#/components/schemas/Rate'
-        midRate:
-          description: The mid-market rate it came from, so the spread is visible.
-          allOf:
-            - $ref: '#/components/schemas/Rate'
-        expiresAt:
-          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
-        createdAt:
-          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
-
     Transaction:
       type: object
       description: >-
@@ -1794,11 +1543,10 @@ components:
             already given back, so the money is taken again; CARD_REFUND, money a merchant gave back on
             a card payment; CARD_CHARGEBACK, a disputed payment credited back; CARD_REPRESENTMENT, that
             money taken again because the merchant contested the dispute; CARD_ARBITRATION, credited
-            again because the card network ruled for the customer; FX_EXCHANGE, an exchange between two of the
-            user's accounts (since 1.12.0). Clients must tolerate new values.
+            again because the card network ruled for the customer. Clients must tolerate new values.
           enum: [TOP_UP, TRANSFER, WITHDRAWAL, REVERSAL, WITHDRAWAL_RETURN, INCOMING_TRANSFER, CARD_TOP_UP,
                  CARD_PAYMENT, CARD_PAYMENT_REVERSAL, CARD_CLEARING, CARD_REFUND, CARD_CHARGEBACK,
-                 CARD_REPRESENTMENT, CARD_ARBITRATION, FX_EXCHANGE]
+                 CARD_REPRESENTMENT, CARD_ARBITRATION]
         description:
           type: string
           description: >-

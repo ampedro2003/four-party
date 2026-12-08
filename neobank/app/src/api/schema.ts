@@ -431,79 +431,7 @@ export interface paths {
          */
         get: operations["listAccounts"];
         put?: never;
-        /**
-         * Open an account in another currency.
-         * @description One account per currency (since 1.12.0). The currencies Cais holds are the ones `GET /v1/fx-rates` lists. Only the EUR account has an IBAN: money reaches the others by exchange (`POST /v1/fx-quotes`, then `POST /v1/fx-exchanges`).
-         *
-         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `409 ACCOUNT_ALREADY_OPEN`, `422 CURRENCY_NOT_SUPPORTED`, `422 IDEMPOTENCY_KEY_REUSED`.
-         */
-        post: operations["openAccount"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/fx-rates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * What one euro buys of each currency Cais holds, now.
-         * @description Mid-market rates, for display (since 1.12.0). They move: a quote is the price you can act on, and its rate is the mid less Cais's spread. The list is the currencies an account can be opened in; EUR is 1.
-         *
-         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
-         */
-        get: operations["listFxRates"];
-        put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/fx-quotes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Price an exchange between two of my accounts.
-         * @description Give `sellAmountMinor` (what leaves `fromAccountId`) or `buyAmountMinor` (what reaches `toAccountId`), not both (since 1.12.0). The quote fixes both amounts until `expiresAt` (30 seconds); nothing moves until it is exchanged. Every rounding favours Cais: what you get is rounded down and what you pay up, so asking to buy an amount may buy a little more. One exchange is worth at most €10,000 at the mid. A quote moves nothing, so the `Idempotency-Key` is required but not stored: asking again makes another quote (a documented exception to conventions §6).
-         *
-         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED` (neither or both amounts), `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (an account that isn't yours), `409 ACCOUNT_NOT_ACTIVE`, `422 AMOUNT_OUT_OF_RANGE`, `422 CURRENCY_MISMATCH` (both accounts in one currency), `422 CURRENCY_NOT_SUPPORTED`.
-         */
-        post: operations["createFxQuote"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/fx-exchanges": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Exchange a quote.
-         * @description Moves the quote's amounts between the two accounts, at once (since 1.12.0): one transaction, `FX_EXCHANGE`, on both accounts' histories. The response is it as the from account shows it (a debit). A quote is exchanged once; retry with the same `Idempotency-Key` to get the same answer.
-         *
-         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (no such quote of yours), `409 ACCOUNT_NOT_ACTIVE`, `409 QUOTE_ALREADY_USED`, `409 QUOTE_EXPIRED` (ask for a new one), `409 USER_NOT_ACTIVE`, `422 IDEMPOTENCY_KEY_REUSED`, `422 INSUFFICIENT_FUNDS`.
-         */
-        post: operations["createFxExchange"];
         delete?: never;
         options?: never;
         head?: never;
@@ -792,35 +720,14 @@ export interface components {
         TopUpRequest: {
             amount: components["schemas"]["Money"];
         };
-        /**
-         * @description A decimal rate as a string, never a binary float (up to 12 decimal places): units of one currency per unit of another.
-         * @example 1.0850
-         */
-        Rate: string;
-        /** @description A price for one exchange, fixed until `expiresAt` (since 1.12.0). */
-        FxQuote: {
-            id: string;
-            fromAccountId: string;
-            toAccountId: string;
-            /** @description What leaves the from account. */
-            sell: components["schemas"]["Money"];
-            /** @description What reaches the to account. */
-            buy: components["schemas"]["Money"];
-            /** @description Your rate, units of the buy currency per unit of the sell currency (mid less the spread). */
-            rate: components["schemas"]["Rate"];
-            /** @description The mid-market rate it came from, so the spread is visible. */
-            midRate: components["schemas"]["Rate"];
-            expiresAt: components["schemas"]["Timestamp"];
-            createdAt: components["schemas"]["Timestamp"];
-        };
         /** @description One ledger transaction as one account sees it. The amount is always positive; `direction` says whether money came in (CREDIT) or went out (DEBIT) of this account. */
         Transaction: {
             id: components["schemas"]["Id"];
             /**
-             * @description What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account; REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank; CARD_TOP_UP, an approved charge on a linked card; CARD_PAYMENT, a payment with one of the user's cards (held until the merchant's bank collects it); CARD_PAYMENT_REVERSAL, a card payment's money given back after it was cancelled, after it expired uncollected, or the part the merchant didn't collect; CARD_CLEARING, a card payment collected after its hold was already given back, so the money is taken again; CARD_REFUND, money a merchant gave back on a card payment; CARD_CHARGEBACK, a disputed payment credited back; CARD_REPRESENTMENT, that money taken again because the merchant contested the dispute; CARD_ARBITRATION, credited again because the card network ruled for the customer; FX_EXCHANGE, an exchange between two of the user's accounts (since 1.12.0). Clients must tolerate new values.
+             * @description What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account; REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank; CARD_TOP_UP, an approved charge on a linked card; CARD_PAYMENT, a payment with one of the user's cards (held until the merchant's bank collects it); CARD_PAYMENT_REVERSAL, a card payment's money given back after it was cancelled, after it expired uncollected, or the part the merchant didn't collect; CARD_CLEARING, a card payment collected after its hold was already given back, so the money is taken again; CARD_REFUND, money a merchant gave back on a card payment; CARD_CHARGEBACK, a disputed payment credited back; CARD_REPRESENTMENT, that money taken again because the merchant contested the dispute; CARD_ARBITRATION, credited again because the card network ruled for the customer. Clients must tolerate new values.
              * @enum {string}
              */
-            type: "TOP_UP" | "TRANSFER" | "WITHDRAWAL" | "REVERSAL" | "WITHDRAWAL_RETURN" | "INCOMING_TRANSFER" | "CARD_TOP_UP" | "CARD_PAYMENT" | "CARD_PAYMENT_REVERSAL" | "CARD_CLEARING" | "CARD_REFUND" | "CARD_CHARGEBACK" | "CARD_REPRESENTMENT" | "CARD_ARBITRATION" | "FX_EXCHANGE";
+            type: "TOP_UP" | "TRANSFER" | "WITHDRAWAL" | "REVERSAL" | "WITHDRAWAL_RETURN" | "INCOMING_TRANSFER" | "CARD_TOP_UP" | "CARD_PAYMENT" | "CARD_PAYMENT_REVERSAL" | "CARD_CLEARING" | "CARD_REFUND" | "CARD_CHARGEBACK" | "CARD_REPRESENTMENT" | "CARD_ARBITRATION";
             /** @description Human-readable, for this account's point of view: for example "Top-up", "To Ana S." or "From João M.". */
             description: string;
             amount: components["schemas"]["Money"];
@@ -1774,149 +1681,6 @@ export interface operations {
                 };
             };
             401: components["responses"]["Problem"];
-        };
-    };
-    openAccount: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    currency: components["schemas"]["Currency"];
-                };
-            };
-        };
-        responses: {
-            /** @description The new account, empty. */
-            201: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Account"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            422: components["responses"]["Problem"];
-        };
-    };
-    listFxRates: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The rates. */
-            200: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: {
-                            currency: components["schemas"]["Currency"];
-                            perEuro: components["schemas"]["Rate"];
-                        }[];
-                        asOf: components["schemas"]["Timestamp"];
-                    };
-                };
-            };
-            401: components["responses"]["Problem"];
-        };
-    };
-    createFxQuote: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    fromAccountId: string;
-                    toAccountId: string;
-                    /**
-                     * Format: int64
-                     * @description In minor units of the from account's currency.
-                     */
-                    sellAmountMinor?: number;
-                    /**
-                     * Format: int64
-                     * @description In minor units of the to account's currency.
-                     */
-                    buyAmountMinor?: number;
-                };
-            };
-        };
-        responses: {
-            /** @description The quote. */
-            201: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FxQuote"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            422: components["responses"]["Problem"];
-        };
-    };
-    createFxExchange: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    quoteId: string;
-                };
-            };
-        };
-        responses: {
-            /** @description The exchange, as the from account's history shows it. */
-            201: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Transaction"];
-                };
-            };
-            400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            422: components["responses"]["Problem"];
         };
     };
     getAccount: {

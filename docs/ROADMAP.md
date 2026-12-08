@@ -31,7 +31,7 @@ Status values: `todo`, `in progress`, `done`.
 | N4 | Card authorization: issuer side of the network spec, holds, response codes, reversals, live "Pending" in the app | done |
 | N5 | Clearing and settlement: match clearing to holds, partial captures, hold expiry, pay and reconcile with the network | done |
 | N6 | Disputes: raise and track a dispute in the app | done |
-| N7 | Multi-currency and FX | done |
+| N7 | Multi-currency and FX | todo |
 | N8 | Investing: crypto, metals, stocks with mocked prices | todo |
 
 ## Card network

@@ -95,7 +95,7 @@ public class AccountTransactionsController {
         /** The external operation this transaction started (a withdrawal) or completed (incoming). */
         public record OperationRef(String id, String status) {}
 
-        public static TransactionResponse from(LedgerRepository.HistoryEntry entry) {
+        static TransactionResponse from(LedgerRepository.HistoryEntry entry) {
             boolean credit = entry.amountMinor() > 0;
             Counterparty counterparty = entry.counterpartyUserId() == null
                     ? null
