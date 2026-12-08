@@ -17,7 +17,9 @@ class PaymentRepository {
     private static final String COLUMNS = """
             id, merchant_id, reference, amount_minor, currency, entry_mode, card_bin, card_last4, exp_month,
             exp_year, status, response_code, authorization_code, decline_reason, created_at, updated_at,
-            captured_amount_minor, clearing_status, clearing_id, clearing_rejection, settled_at
+            captured_amount_minor, clearing_status, clearing_id, clearing_rejection, settled_at,
+            (SELECT coalesce(sum(r.amount_minor), 0) FROM refunds r
+             WHERE r.payment_id = payments.id AND r.status <> 'FAILED') AS refunded_minor
             """;
 
     private final JdbcTemplate jdbc;
@@ -279,6 +281,16 @@ class PaymentRepository {
                 rs.getString("clearing_rejection"),
                 rs.getTimestamp("settled_at") == null
                         ? null
-                        : rs.getTimestamp("settled_at").toInstant());
+                        : rs.getTimestamp("settled_at").toInstant(),
+                rs.getLong("refunded_minor"));
+    }
+
+    /** Whether a refund was made with this key: one key space per merchant across every POST. */
+    boolean refundKeyUsed(UUID merchantId, String idempotencyKey) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM refunds WHERE merchant_id = ? AND idempotency_key = ?)",
+                Boolean.class,
+                merchantId,
+                idempotencyKey));
     }
 }

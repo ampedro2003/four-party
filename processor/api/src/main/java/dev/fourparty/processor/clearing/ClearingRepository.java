@@ -61,15 +61,22 @@ class ClearingRepository {
     }
 
     /**
-     * Starts a run with up to {@code limit} captured payments nobody has sent yet, oldest first, and
-     * marks them SUBMITTED in it. Empty if there is nothing to clear.
+     * Starts a run with up to {@code limit} records nobody has sent yet, oldest first: captured payments,
+     * then refunds whose sale the network has accepted (ADR 0033), and marks them SUBMITTED in it. Empty
+     * if there is nothing to clear.
      */
     Optional<UUID> startRun(int limit, Instant now) {
         List<UUID> due = jdbc.queryForList("""
                 SELECT id FROM payments WHERE status = 'CAPTURED' AND clearing_status IS NULL
                 ORDER BY updated_at, id LIMIT ? FOR UPDATE
                 """, UUID.class, limit);
-        if (due.isEmpty()) {
+        List<UUID> dueRefunds =
+                due.size() >= limit ? List.of() : jdbc.queryForList("""
+                        SELECT r.id FROM refunds r JOIN payments p ON p.id = r.payment_id
+                        WHERE r.status = 'PENDING' AND r.clearing_status IS NULL AND p.clearing_status = 'ACCEPTED'
+                        ORDER BY r.created_at, r.id LIMIT ? FOR UPDATE OF r
+                        """, UUID.class, limit - due.size());
+        if (due.isEmpty() && dueRefunds.isEmpty()) {
             return Optional.empty();
         }
         UUID run = UUID.randomUUID();
@@ -77,8 +84,15 @@ class ClearingRepository {
                 "INSERT INTO clearing_runs (id, batch_id, record_count, created_at) VALUES (?, ?, ?, ?)",
                 run,
                 "clb-" + run,
-                due.size(),
+                due.size() + dueRefunds.size(),
                 Timestamp.from(now));
+        for (UUID refund : dueRefunds) {
+            jdbc.update(
+                    "UPDATE refunds SET clearing_status = 'SUBMITTED', clearing_run_id = ?, updated_at = ? WHERE id = ?",
+                    run,
+                    Timestamp.from(now),
+                    refund);
+        }
         for (UUID payment : due) {
             jdbc.update(
                     "UPDATE payments SET clearing_status = 'SUBMITTED', clearing_run_id = ?, updated_at = ? WHERE id = ?",
@@ -94,16 +108,51 @@ class ClearingRepository {
      * after a settlement report has told us a record's outcome (the network refuses a batch id with
      * different records).
      */
-    record Record(UUID paymentId, long amountMinor, String currency) {}
+    record Record(UUID paymentId, UUID refundId, long amountMinor, String currency) {
+        boolean refund() {
+            return refundId != null;
+        }
+    }
 
+    /** Payments first, then refunds, each by id: the same order on every resend. */
     List<Record> records(UUID runId) {
         return jdbc.query(
                 """
-                SELECT id, captured_amount_minor, currency FROM payments
-                WHERE clearing_run_id = ? ORDER BY id
+                SELECT id AS payment_id, NULL::uuid AS refund_id, captured_amount_minor AS amount_minor, currency,
+                    0 AS kind
+                FROM payments WHERE clearing_run_id = ?
+                UNION ALL
+                SELECT payment_id, id, amount_minor, currency, 1 FROM refunds WHERE clearing_run_id = ?
+                ORDER BY kind, refund_id, payment_id
                 """,
                 (rs, n) -> new Record(
-                        rs.getObject("id", UUID.class), rs.getLong("captured_amount_minor"), rs.getString("currency")),
+                        rs.getObject("payment_id", UUID.class),
+                        rs.getObject("refund_id", UUID.class),
+                        rs.getLong("amount_minor"),
+                        rs.getString("currency")),
+                runId,
+                runId);
+    }
+
+    boolean acceptRefund(UUID runId, UUID refundId, String clearingId, Instant now) {
+        return jdbc.update("""
+                UPDATE refunds SET clearing_status = 'ACCEPTED', clearing_id = ?, updated_at = ?
+                WHERE id = ? AND clearing_run_id = ? AND clearing_status = 'SUBMITTED'
+                """, clearingId, Timestamp.from(now), refundId, runId) == 1;
+    }
+
+    /** The network won't take the refund: it FAILED, and no money moves (ADR 0033). */
+    boolean rejectRefund(UUID runId, UUID refundId, String reason, Instant now) {
+        return jdbc.update("""
+                UPDATE refunds SET clearing_status = 'REJECTED', status = 'FAILED', failure_reason = ?, updated_at = ?
+                WHERE id = ? AND clearing_run_id = ? AND clearing_status = 'SUBMITTED'
+                """, reason, Timestamp.from(now), refundId, runId) == 1;
+    }
+
+    List<UUID> submittedRefunds(UUID runId) {
+        return jdbc.queryForList(
+                "SELECT id FROM refunds WHERE clearing_run_id = ? AND clearing_status = 'SUBMITTED' ORDER BY id",
+                UUID.class,
                 runId);
     }
 
@@ -138,6 +187,10 @@ class ClearingRepository {
                 UPDATE payments SET clearing_status = 'REJECTED', clearing_rejection = ?, updated_at = ?
                 WHERE clearing_run_id = ? AND clearing_status = 'SUBMITTED'
                 """, reason, Timestamp.from(now), runId);
+        jdbc.update("""
+                UPDATE refunds SET clearing_status = 'REJECTED', status = 'FAILED', failure_reason = ?, updated_at = ?
+                WHERE clearing_run_id = ? AND clearing_status = 'SUBMITTED'
+                """, reason, Timestamp.from(now), runId);
         jdbc.update(
                 "UPDATE clearing_runs SET status = 'FAILED', answered_at = ? WHERE id = ? AND status = 'SUBMITTED'",
                 Timestamp.from(now),
@@ -151,6 +204,10 @@ class ClearingRepository {
     void failed(UUID runId, Instant now) {
         jdbc.update("""
                 UPDATE payments SET clearing_status = NULL, clearing_run_id = NULL, updated_at = ?
+                WHERE clearing_run_id = ? AND clearing_status = 'SUBMITTED'
+                """, Timestamp.from(now), runId);
+        jdbc.update("""
+                UPDATE refunds SET clearing_status = NULL, clearing_run_id = NULL, updated_at = ?
                 WHERE clearing_run_id = ? AND clearing_status = 'SUBMITTED'
                 """, Timestamp.from(now), runId);
         jdbc.update(

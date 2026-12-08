@@ -28,4 +28,6 @@ public record Payment(
         String clearingStatus,
         String clearingId,
         String clearingRejection,
-        Instant settledAt) {}
+        Instant settledAt,
+        /** What refunds that did not fail give back (ADR 0033); zero until there are any. */
+        long refundedAmountMinor) {}

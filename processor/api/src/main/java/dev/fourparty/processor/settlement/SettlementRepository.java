@@ -99,6 +99,60 @@ class SettlementRepository {
                 .findFirst();
     }
 
+    /** A refund a report line names (ADR 0033), locked. */
+    record RefundForLine(
+            UUID id,
+            UUID merchantId,
+            UUID paymentId,
+            String status,
+            long amountMinor,
+            String currency,
+            String clearingStatus,
+            String clearingId) {}
+
+    Optional<RefundForLine> refund(UUID refundId) {
+        return jdbc
+                .query(
+                        """
+                        SELECT id, merchant_id, payment_id, status, amount_minor, currency, clearing_status, clearing_id
+                        FROM refunds WHERE id = ? FOR NO KEY UPDATE
+                        """,
+                        (rs, n) -> new RefundForLine(
+                                rs.getObject("id", UUID.class),
+                                rs.getObject("merchant_id", UUID.class),
+                                rs.getObject("payment_id", UUID.class),
+                                rs.getString("status"),
+                                rs.getLong("amount_minor"),
+                                rs.getString("currency"),
+                                rs.getString("clearing_status"),
+                                rs.getString("clearing_id")),
+                        refundId)
+                .stream()
+                .findFirst();
+    }
+
+    /** As {@link #acceptFromReport}, for a refund whose clearing answer we lost. */
+    boolean acceptRefundFromReport(UUID refundId, String clearingId, Instant now) {
+        return jdbc.update("""
+                UPDATE refunds SET clearing_status = 'ACCEPTED', clearing_id = ?, updated_at = ?
+                WHERE id = ? AND clearing_status = 'SUBMITTED'
+                """, clearingId, Timestamp.from(now), refundId) == 1;
+    }
+
+    boolean markRefundSucceeded(UUID refundId, String reportId, Instant now) {
+        return jdbc.update("""
+                UPDATE refunds SET status = 'SUCCEEDED', settlement_report_id = ?, settled_at = ?, updated_at = ?
+                WHERE id = ? AND status = 'PENDING' AND clearing_status = 'ACCEPTED'
+                """, reportId, Timestamp.from(now), Timestamp.from(now), refundId) == 1;
+    }
+
+    /** Refunds are locked after payments, each in id order, so two bookings never deadlock. */
+    void lockRefunds(List<UUID> ids) {
+        for (UUID id : ids) {
+            jdbc.query("SELECT 1 FROM refunds WHERE id = ? FOR NO KEY UPDATE", rs -> {}, id);
+        }
+    }
+
     boolean settledInAnotherReport(String clearingId, String reportId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS (SELECT 1 FROM settlement_lines WHERE clearing_id = ? AND report_id <> ?)",
@@ -142,13 +196,14 @@ class SettlementRepository {
             long amountMinor,
             String currency,
             int paymentCount,
+            long carriedMinor,
             UUID txn,
             Instant now) {
         return jdbc.queryForObject(
                 """
-                INSERT INTO payouts (merchant_id, report_id, amount_minor, currency, payment_count, status,
-                    transaction_id, created_at, paid_at)
-                VALUES (?, ?, ?, ?, ?, 'PAID', ?, ?, ?) RETURNING id
+                INSERT INTO payouts (merchant_id, report_id, amount_minor, currency, payment_count, carried_minor,
+                    status, transaction_id, created_at, paid_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'PAID', ?, ?, ?) RETURNING id
                 """,
                 UUID.class,
                 merchantId,
@@ -156,6 +211,7 @@ class SettlementRepository {
                 amountMinor,
                 currency,
                 paymentCount,
+                carriedMinor,
                 txn,
                 Timestamp.from(now),
                 Timestamp.from(now));
@@ -166,19 +222,21 @@ class SettlementRepository {
             int lineNo,
             NetworkClient.SettlementLine line,
             UUID paymentId,
+            UUID refundId,
             UUID payoutId,
             long mscMinor) {
         jdbc.update(
                 """
-                INSERT INTO settlement_lines (report_id, line_no, clearing_id, record_id, payment_id, payout_id,
-                    amount_minor, interchange_minor, scheme_fee_minor, msc_minor)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO settlement_lines (report_id, line_no, clearing_id, record_id, payment_id, refund_id,
+                    payout_id, amount_minor, interchange_minor, scheme_fee_minor, msc_minor)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 reportId,
                 lineNo,
                 line.clearingId(),
                 line.recordId(),
                 paymentId,
+                refundId,
                 payoutId,
                 line.amountMinor(),
                 line.interchangeMinor(),
@@ -213,11 +271,13 @@ class SettlementRepository {
             int paymentCount,
             String status,
             Instant createdAt,
-            Instant paidAt) {}
+            Instant paidAt,
+            long carriedMinor,
+            UUID merchantId) {}
 
     private static final String PAYOUT_SELECT = """
             SELECT po.id, po.report_id, r.business_date, po.amount_minor, po.currency, po.payment_count, po.status,
-                po.created_at, po.paid_at
+                po.created_at, po.paid_at, po.carried_minor, po.merchant_id
             FROM payouts po JOIN settlement_reports r ON r.report_id = po.report_id
             """;
 
@@ -231,7 +291,9 @@ class SettlementRepository {
                 rs.getInt("payment_count"),
                 rs.getString("status"),
                 rs.getTimestamp("created_at").toInstant(),
-                rs.getTimestamp("paid_at").toInstant());
+                rs.getTimestamp("paid_at").toInstant(),
+                rs.getLong("carried_minor"),
+                rs.getObject("merchant_id", UUID.class));
     }
 
     List<PayoutRow> payouts(UUID merchantId, int limit) {
@@ -253,13 +315,26 @@ class SettlementRepository {
                 .findFirst();
     }
 
-    record PayoutLine(UUID paymentId, long amountMinor, long mscMinor) {}
+    /** A payout's line: a payment, or a refund (its payment, the refund, a negative amount). */
+    record PayoutLine(UUID paymentId, UUID refundId, long amountMinor, long mscMinor) {}
 
     List<PayoutLine> payoutLines(UUID payoutId) {
         return jdbc.query(
-                "SELECT payment_id, amount_minor, msc_minor FROM settlement_lines WHERE payout_id = ? ORDER BY line_no",
+                """
+                SELECT coalesce(l.payment_id, r.payment_id) AS payment_id, l.refund_id, l.amount_minor, l.msc_minor
+                FROM settlement_lines l LEFT JOIN refunds r ON r.id = l.refund_id
+                WHERE l.payout_id = ? ORDER BY l.line_no
+                """,
                 (rs, n) -> new PayoutLine(
-                        rs.getObject("payment_id", UUID.class), rs.getLong("amount_minor"), rs.getLong("msc_minor")),
+                        rs.getObject("payment_id", UUID.class),
+                        rs.getObject("refund_id", UUID.class),
+                        rs.getLong("amount_minor"),
+                        rs.getLong("msc_minor")),
                 payoutId);
+    }
+
+    Optional<PayoutRow> payoutById(UUID id) {
+        return jdbc.query(PAYOUT_SELECT + " WHERE po.id = ?", SettlementRepository::payout, id).stream()
+                .findFirst();
     }
 }

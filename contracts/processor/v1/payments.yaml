@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Processor — merchant API
-  version: 1.3.0
+  version: 1.4.0
   description: >-
     How merchants take card payments through the processor (PR2 design; ADR 0025).
 
@@ -23,12 +23,24 @@ info:
     the payment becomes `SETTLED`, and the merchant is paid what settled minus the processor's charge
     in one payout per settlement (`/v1/payouts`). Payments taken through a terminal session are captured
     as soon as they are approved (since 1.3.0; before, they stayed `AUTHORIZED` for the merchant to
-    capture or cancel). Giving money back after that is a refund (PR6).
+    capture or cancel).
+
+
+    **Refunds** (since 1.4.0; ADR 0033) give back all or part of a captured payment, as many times as
+    the captured amount allows (`refundedAmount` is the running total). A refund is `PENDING` until
+    the network settles it (`SUCCEEDED`), or `FAILED` when the network rejects it. The merchant pays
+    it at settlement: it is deducted from that payout, and when refunds outweigh sales the rest is
+    carried to later payouts (`carriedOver`). The processor's charge on the payment is not given back.
+
+
+    **Webhooks** (since 1.4.0; ADR 0034). Register up to 5 endpoints; the processor POSTs an event to
+    each when a payment, refund or payout changes (see `webhooks`). Delivery is at least once:
+    deduplicate by the event `id`. Every event can also be read from `GET /v1/events`.
 
 
     **Idempotency** (every POST): send an `Idempotency-Key` (1–255 characters, a UUID is
-    recommended), unique per merchant across the payment operations (create, capture, cancel);
-    terminal sessions have their own keys. Keys starting with `ts-` are reserved for the processor
+    recommended), unique per merchant across the payment operations (create, capture, cancel,
+    refund); terminal sessions and webhook endpoints have their own keys. Keys starting with `ts-` are reserved for the processor
     (`400 IDEMPOTENCY_KEY_REQUIRED`). Retrying with the same key and body
     never authorizes, captures or cancels twice: it returns `Idempotent-Replayed: true` and the
     payment **as it is now** (a retried create of a payment captured since shows `CAPTURED`). This
@@ -47,7 +59,7 @@ info:
 
 
     Public IDs are prefixed strings: `mer_` merchant, `pay_` payment, `ts_` terminal session, `po_`
-    payout.
+    payout, `re_` refund, `we_` webhook endpoint, `evt_` event.
 
 
     Card numbers are never stored or returned: only the first six and last four digits.
@@ -69,6 +81,8 @@ tags:
   - name: Payments
   - name: Terminal sessions
   - name: Payouts
+  - name: Refunds
+  - name: Webhooks
 
 paths:
   /v1/merchant:
@@ -243,6 +257,105 @@ paths:
         '422':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
+  /v1/payments/{id}/refunds:
+    parameters:
+      - $ref: '#/components/parameters/PaymentId'
+    post:
+      operationId: createRefund
+      tags: [Refunds]
+      summary: Give back all or part of a captured payment.
+      description: >-
+        Without `amount`, refunds all that is left (captured minus refunded so far). The refund goes to
+        the network with the next clearing run, after the payment itself was accepted there. Errors:
+        `400 VALIDATION_FAILED` (an amount in another currency), `400 IDEMPOTENCY_KEY_REQUIRED`,
+        `404 NOT_FOUND`, `409 PAYMENT_NOT_REFUNDABLE` (not `CAPTURED` or `SETTLED`, or its clearing
+        was rejected), `422 REFUND_EXCEEDS_CAPTURE` (more than is left to refund),
+        `422 IDEMPOTENCY_KEY_REUSED` (also a key used for another payment operation).
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRefundRequest'
+      responses:
+        '201':
+          description: The refund, `PENDING` (or as it is now, on a replay).
+          headers:
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refund'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+    get:
+      operationId: listPaymentRefunds
+      tags: [Refunds]
+      summary: The payment's refunds, oldest first.
+      description: "Every refund of the payment, failed ones included. Errors: `404 NOT_FOUND`."
+      responses:
+        '200':
+          description: The refunds.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundList'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/refunds:
+    get:
+      operationId: listRefunds
+      tags: [Refunds]
+      summary: The merchant's latest refunds, newest first, at most 50.
+      description: Across all payments, failed ones included.
+      responses:
+        '200':
+          description: The refunds.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundList'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/refunds/{id}:
+    get:
+      operationId: getRefund
+      tags: [Refunds]
+      summary: One refund.
+      description: "Errors: `404 NOT_FOUND` (also for another merchant's refund)."
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+      responses:
+        '200':
+          description: The refund.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refund'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
   /v1/payouts:
     get:
       operationId: listPayouts
@@ -285,6 +398,160 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payout'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/webhook-endpoints:
+    post:
+      operationId: createWebhookEndpoint
+      tags: [Webhooks]
+      summary: Register a URL to receive events.
+      description: >-
+        Answers with the endpoint and its signing `secret`, shown only here (and on a replay). Every
+        event from now on is sent to it. Errors: `400 VALIDATION_FAILED` (not an absolute `http` or `https`
+        URL; production will require `https`), `400 IDEMPOTENCY_KEY_REQUIRED`,
+        `409 TOO_MANY_WEBHOOK_ENDPOINTS` (5 enabled already), `422 IDEMPOTENCY_KEY_REUSED`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              additionalProperties: false
+              properties:
+                url:
+                  type: string
+                  format: uri
+                  maxLength: 2048
+      responses:
+        '201':
+          description: The endpoint, with its secret.
+          headers:
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpoint'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+    get:
+      operationId: listWebhookEndpoints
+      tags: [Webhooks]
+      summary: The merchant's enabled endpoints, without their secrets.
+      description: Deleted endpoints are not listed. A lost secret means a new endpoint.
+      responses:
+        '200':
+          description: The endpoints.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WebhookEndpoint'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/webhook-endpoints/{id}:
+    delete:
+      operationId: deleteWebhookEndpoint
+      tags: [Webhooks]
+      summary: Stop sending events to an endpoint.
+      description: >-
+        Deliveries not yet made to it are abandoned. Errors: `404 NOT_FOUND` (also for another
+        merchant's endpoint, or one deleted before).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/events:
+    get:
+      operationId: listEvents
+      tags: [Webhooks]
+      summary: The merchant's events, newest first.
+      description: >-
+        Exactly what was (or will be) delivered to webhook endpoints. Pass `nextCursor` back as
+        `cursor` for older ones. Errors: `400 VALIDATION_FAILED` (a `limit` out of range or an unknown
+        cursor).
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A page of events.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Event'
+                  nextCursor:
+                    type: string
+                    description: Present when there are older events.
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/events/{id}:
+    get:
+      operationId: getEvent
+      tags: [Webhooks]
+      summary: One event.
+      description: "Exactly as delivered. Errors: `404 NOT_FOUND` (also for another merchant's event)."
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+      responses:
+        '200':
+          description: The event.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '404':
@@ -370,6 +637,47 @@ paths:
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '404':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+webhooks:
+  event:
+    post:
+      operationId: receiveEvent
+      tags: [Webhooks]
+      summary: An event, POSTed to each of the merchant's endpoints.
+      description: >-
+        Headers: `Mooring-Event-Id` and `Mooring-Event-Type`, and `Mooring-Signature:
+        t=<unix seconds>,v1=<hex>` where `v1` is the HMAC-SHA256, keyed with the endpoint's secret,
+        of `<t>.<raw body>`. Check it (in constant time) and reject a `t` more than 5 minutes old.
+        Answer any `2xx` within 10 seconds; anything else, or no answer, is retried after 5 seconds,
+        doubling up to an hour, 12 attempts in all. Events can arrive more than once and out of order:
+        deduplicate by `id`, and read `data.object` as the resource at `createdAt`.
+      security: []
+      parameters:
+        - name: Mooring-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: '^t=[0-9]+,v1=[0-9a-f]{64}$'
+        - name: Mooring-Event-Id
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: Mooring-Event-Type
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Event'
+      responses:
+        '2XX':
+          description: Received; any other answer is retried.
 
 components:
   parameters:
@@ -566,6 +874,11 @@ components:
           type: string
           format: date-time
           description: When the network's settlement paid it (`SETTLED`).
+        refundedAmount:
+          description: >-
+            Once captured, the total of its refunds that have not failed (pending or succeeded); at
+            most `capturedAmount`. Since 1.4.0.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
 
     Payout:
       type: object
@@ -573,7 +886,10 @@ components:
       additionalProperties: false
       description: >-
         What one settlement paid the merchant: the settled payments minus the processor's charge on
-        each. `PAID` once sent to the merchant's bank account. Clients must tolerate new statuses.
+        each, minus its settled refunds and anything refunds left owing before (`carriedOver`).
+        `PAID` once sent to the merchant's bank account. A settlement whose refunds outweigh its
+        payments makes no payout: the difference is deducted from the next. Clients must tolerate new
+        statuses.
       properties:
         id:
           type: string
@@ -586,6 +902,7 @@ components:
         paymentCount:
           type: integer
           minimum: 1
+          description: The payments and refunds in it.
         settlementReportId:
           type: string
           description: The card network's settlement report this payout comes from.
@@ -599,6 +916,11 @@ components:
         paidAt:
           type: string
           format: date-time
+        carriedOver:
+          description: >-
+            What earlier refunds left the merchant owing, deducted from this payout. Absent when
+            nothing was. Since 1.4.0.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         payments:
           type: array
           description: Every payment in the payout. Present only when the payout is fetched by id.
@@ -610,6 +932,11 @@ components:
               paymentId:
                 type: string
                 pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$'
+              refundId:
+                type: string
+                description: >-
+                  When the line is a refund of `paymentId` (its amount is then negative). Since 1.4.0.
+                pattern: '^re_[0-9A-HJKMNP-TV-Z]{26}$'
               amount:
                 description: What settled.
                 $ref: '../../common/v1/common.yaml#/components/schemas/Money'
@@ -619,6 +946,125 @@ components:
               net:
                 description: What the merchant got for it.
                 $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+
+    CreateRefundRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        amount:
+          type: object
+          description: How much to give back. Absent means all that is left to refund.
+          required: [amountMinor, currency]
+          additionalProperties: false
+          properties:
+            amountMinor:
+              type: integer
+              format: int64
+              minimum: 1
+            currency:
+              $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
+        reason:
+          type: string
+          description: The merchant's note, for itself.
+          minLength: 1
+          maxLength: 140
+
+    Refund:
+      type: object
+      required: [id, paymentId, amount, status, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: '^re_[0-9A-HJKMNP-TV-Z]{26}$'
+        paymentId:
+          type: string
+          pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$'
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        status:
+          type: string
+          description: >-
+            `PENDING` until the network settles it (`SUCCEEDED`) or rejects it (`FAILED`). Clients must
+            tolerate new values.
+          enum: [PENDING, SUCCEEDED, FAILED]
+        reason:
+          type: string
+        failureReason:
+          type: string
+          description: When `FAILED`, the network's reason (or `BATCH_REFUSED_<status>`).
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        settledAt:
+          type: string
+          format: date-time
+
+    RefundList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Refund'
+
+    WebhookEndpoint:
+      type: object
+      required: [id, url, status, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: '^we_[0-9A-HJKMNP-TV-Z]{26}$'
+        url:
+          type: string
+        status:
+          type: string
+          description: Clients must tolerate new values.
+          enum: [ENABLED, DISABLED]
+        createdAt:
+          type: string
+          format: date-time
+        secret:
+          type: string
+          description: The signing secret (`whsec_…`). Only in the answer to the create.
+          pattern: '^whsec_[A-Za-z0-9_-]+$'
+
+    Event:
+      type: object
+      required: [id, type, createdAt, data]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: '^evt_[0-9A-HJKMNP-TV-Z]{26}$'
+        type:
+          type: string
+          description: >-
+            What happened. Clients must ignore types they don't know (new ones are added in minor
+            versions).
+          enum: [payment.authorized, payment.declined, payment.failed, payment.captured,
+            payment.cancelled, payment.settled, refund.created, refund.succeeded, refund.failed,
+            payout.paid]
+        createdAt:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required: [object]
+          additionalProperties: false
+          properties:
+            object:
+              description: The resource as this API showed it when the event happened.
+              oneOf:
+                - $ref: '#/components/schemas/Payment'
+                - $ref: '#/components/schemas/Refund'
+                - $ref: '#/components/schemas/Payout'
 
     TerminalSession:
       type: object

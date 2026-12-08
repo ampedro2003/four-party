@@ -70,3 +70,41 @@ export function settlingTotal(
     .filter((p) => p.status === "CAPTURED" && p.clearing?.status !== "REJECTED")
     .reduce((sum, p) => sum + (p.capturedAmount?.amountMinor ?? 0), 0);
 }
+
+/** What is left to refund of a payment, or 0 when it can't be refunded (ADR 0033). */
+export function refundable(p: {
+  status: string;
+  capturedAmount?: { amountMinor: number };
+  refundedAmount?: { amountMinor: number };
+  clearing?: { status: string };
+}): number {
+  if (p.status !== "CAPTURED" && p.status !== "SETTLED") return 0;
+  if (p.clearing?.status === "REJECTED") return 0;
+  return Math.max(0, (p.capturedAmount?.amountMinor ?? 0) - (p.refundedAmount?.amountMinor ?? 0));
+}
+
+/** "5", "5.5" or "5.50" in major units to minor units; null when it isn't an amount. */
+export function parseAmount(text: string): number | null {
+  const match = /^(\d{1,9})(?:[.,](\d{1,2}))?$/.exec(text.trim());
+  if (!match) return null;
+  const cents = (match[2] ?? "").padEnd(2, "0");
+  return Number(match[1]) * 100 + Number(cents);
+}
+
+/** A refund's state in the merchant's words. */
+export function refundState(r: { status: string; failureReason?: string }): {
+  label: string;
+  tone: Tone;
+  hint?: string;
+} {
+  switch (r.status) {
+    case "PENDING":
+      return { label: "Pending", tone: "wait", hint: "Goes with the next clearing" };
+    case "SUCCEEDED":
+      return { label: "Refunded", tone: "ok" };
+    case "FAILED":
+      return { label: "Failed", tone: "bad", hint: r.failureReason };
+    default:
+      return { label: r.status, tone: "muted" };
+  }
+}

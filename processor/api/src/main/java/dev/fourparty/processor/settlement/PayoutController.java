@@ -25,8 +25,13 @@ public class PayoutController {
         this.settlement = settlement;
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PayoutPaymentResponse(
-            String paymentId, Map<String, Object> amount, Map<String, Object> fee, Map<String, Object> net) {}
+            String paymentId,
+            String refundId,
+            Map<String, Object> amount,
+            Map<String, Object> fee,
+            Map<String, Object> net) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PayoutResponse(
@@ -38,6 +43,7 @@ public class PayoutController {
             String businessDate,
             String createdAt,
             String paidAt,
+            Map<String, Object> carriedOver,
             List<PayoutPaymentResponse> payments) {
 
         static PayoutResponse from(SettlementService.Payout p, List<PayoutPaymentResponse> payments) {
@@ -50,6 +56,7 @@ public class PayoutController {
                     p.businessDate().toString(),
                     ApiTime.format(p.createdAt()),
                     p.paidAt() == null ? null : ApiTime.format(p.paidAt()),
+                    p.carriedMinor() == 0 ? null : money(p.carriedMinor(), p.currency()),
                     payments);
         }
     }
@@ -71,6 +78,7 @@ public class PayoutController {
         List<PayoutPaymentResponse> payments = settlement.payoutPayments(payoutId).stream()
                 .map(l -> new PayoutPaymentResponse(
                         PublicId.encode(PublicId.PAYMENT, l.paymentId()),
+                        l.refundId() == null ? null : PublicId.encode(PublicId.REFUND, l.refundId()),
                         money(l.amountMinor(), payout.currency()),
                         money(l.feeMinor(), payout.currency()),
                         money(l.amountMinor() - l.feeMinor(), payout.currency())))

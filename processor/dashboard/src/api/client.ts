@@ -4,6 +4,7 @@ import type { components, paths } from "./schema";
 export type Merchant = components["schemas"]["Merchant"];
 export type Payment = components["schemas"]["Payment"];
 export type Payout = components["schemas"]["Payout"];
+export type Refund = components["schemas"]["Refund"];
 
 /** A failed call. The screen branches on `code` (conventions §5), never on the text. */
 export class ApiError extends Error {
@@ -54,6 +55,16 @@ export function merchantApi(key: string) {
     payouts: () => call(() => api.GET("/v1/payouts", { headers })).then((page) => page.data),
     payout: (id: string) =>
       call(() => api.GET("/v1/payouts/{id}", { headers, params: { path: { id } } })),
+    refunds: () => call(() => api.GET("/v1/refunds", { headers })).then((page) => page.data),
+    /** One key per refund the merchant means to make: a retry with it never refunds twice. */
+    refund: (paymentId: string, amountMinor: number, currency: string, idempotencyKey: string) =>
+      call(() =>
+        api.POST("/v1/payments/{id}/refunds", {
+          headers,
+          params: { path: { id: paymentId }, header: { "Idempotency-Key": idempotencyKey } },
+          body: { amount: { amountMinor, currency } },
+        }),
+      ),
   };
 }
 

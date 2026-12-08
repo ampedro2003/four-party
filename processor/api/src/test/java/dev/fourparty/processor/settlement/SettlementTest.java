@@ -89,10 +89,23 @@ class SettlementTest {
         poll();
         assertThat(jdbc.queryForObject("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entries", Long.class))
                 .isZero();
-        // Merchants are paid everything a report credits them, at once.
+        // Merchants are paid everything they are owed, at once; refunds may leave them owing (ADR 0033).
         assertThat(jdbc.queryForList("""
                 SELECT a.id FROM ledger_accounts a JOIN ledger_entries e ON e.account_id = a.id
-                WHERE a.kind = 'MERCHANT' GROUP BY a.id HAVING sum(e.amount_minor) <> 0
+                WHERE a.kind = 'MERCHANT' GROUP BY a.id HAVING sum(e.amount_minor) > 0
+                """, UUID.class)).isEmpty();
+        // Every succeeded refund is in exactly one line, for minus its amount.
+        assertThat(jdbc.queryForList("""
+                SELECT r.id FROM refunds r
+                WHERE r.status = 'SUCCEEDED' AND 1 <> (
+                    SELECT count(*) FROM settlement_lines l
+                    WHERE l.refund_id = r.id AND l.amount_minor = -r.amount_minor)
+                """, UUID.class)).isEmpty();
+        // Refunds never exceed what was captured.
+        assertThat(jdbc.queryForList("""
+                SELECT p.id FROM payments p
+                WHERE (SELECT coalesce(sum(r.amount_minor), 0) FROM refunds r
+                       WHERE r.payment_id = p.id AND r.status <> 'FAILED') > coalesce(p.captured_amount_minor, 0)
                 """, UUID.class)).isEmpty();
         // Every settled payment is in exactly one paid-out line, for its captured amount.
         assertThat(jdbc.queryForList("""
@@ -384,7 +397,237 @@ class SettlementTest {
                 .isEqualTo(404);
     }
 
+    // --- Refunds (ADR 0033).
+
+    @Test
+    void aRefundIsClearedAfterItsPaymentSettledAndDeductedFromThePayout() {
+        String sale = capture(authorize(1_000), null);
+        clearingRun();
+        NETWORK.settleAll();
+        poll();
+
+        HttpResponse<String> created = refund(sale, 400L, UUID.randomUUID().toString());
+
+        assertThat(created.statusCode()).isEqualTo(201);
+        JsonNode refund = ApiClient.json(created);
+        assertThat(refund.get("status").asString()).isEqualTo("PENDING");
+        assertThat(refund.get("paymentId").asString()).isEqualTo(sale);
+        assertThat(payment(sale).get("refundedAmount").get("amountMinor").asLong())
+                .isEqualTo(400);
+
+        String next = capture(authorize(2_000), null);
+        clearingRun();
+        JsonNode record = recordWithId("ref-" + refundUuid(refund));
+        assertThat(record.get("type").asString()).isEqualTo("REFUND");
+        assertThat(record.get("originalMessageId").asString()).isEqualTo("pay-" + uuid(sale));
+        assertThat(record.get("amount").get("amountMinor").asLong()).isEqualTo(400);
+
+        String report = NETWORK.settleAll();
+        poll();
+
+        assertThat(reconciliation(report)).isEqualTo("MATCHED");
+        JsonNode settled = refundById(refund.get("id").asString());
+        assertThat(settled.get("status").asString()).isEqualTo("SUCCEEDED");
+        assertThat(settled.get("settledAt")).isNotNull();
+        assertThat(payment(next).get("status").asString()).isEqualTo("SETTLED");
+        JsonNode payouts =
+                ApiClient.json(api.get("/v1/payouts").bearer(key).send()).get("data");
+        assertThat(payouts).hasSize(2);
+        // 2000 less 1.40% (28), less the 400 given back: no charge on a refund, none returned.
+        JsonNode latest = payouts.get(0);
+        assertThat(latest.get("amount").get("amountMinor").asLong()).isEqualTo(1_972 - 400);
+        assertThat(latest.has("carriedOver")).isFalse();
+        JsonNode lines = ApiClient.json(
+                        api.get("/v1/payouts/" + latest.get("id").asString())
+                                .bearer(key)
+                                .send())
+                .get("payments");
+        JsonNode refundLine = null;
+        for (JsonNode line : lines) {
+            if (line.has("refundId")) {
+                refundLine = line;
+            }
+        }
+        assertThat(refundLine).isNotNull();
+        assertThat(refundLine.get("paymentId").asString()).isEqualTo(sale);
+        assertThat(refundLine.get("amount").get("amountMinor").asLong()).isEqualTo(-400);
+        assertThat(refundLine.get("fee").get("amountMinor").asLong()).isZero();
+
+        // Each step was recorded for webhooks (ADR 0034), with the resource as the API shows it.
+        List<String> types = new java.util.ArrayList<>();
+        ApiClient.json(api.get("/v1/events?limit=100").bearer(key).send())
+                .get("data")
+                .forEach(e -> types.add(e.get("type").asString()));
+        assertThat(types)
+                .contains("refund.created", "refund.succeeded", "payment.settled", "payout.paid")
+                .doesNotContain("refund.failed");
+    }
+
+    @Test
+    void aRefundWaitsForItsPaymentToBeAcceptedInClearing() {
+        String sale = capture(authorize(900), null);
+        String refundId = ApiClient.json(refund(sale, null, UUID.randomUUID().toString()))
+                .get("id")
+                .asString();
+
+        clearingRun();
+        assertThat(recordIds(NETWORK.clearingBatches().getLast().body().get("records")))
+                .contains("pay-" + uuid(sale))
+                .doesNotContain("ref-" + refundUuid(refundId));
+
+        clearingRun();
+        assertThat(recordIds(NETWORK.clearingBatches().getLast().body().get("records")))
+                .contains("ref-" + refundUuid(refundId));
+
+        NETWORK.settleAll();
+        poll();
+
+        assertThat(refundById(refundId).get("status").asString()).isEqualTo("SUCCEEDED");
+        // The sale and its full refund settled together: the merchant owes our charge, so no payout.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payouts WHERE merchant_id = ?", Long.class, merchantId))
+                .isZero();
+    }
+
+    @Test
+    void refundsAreIdempotentAndNeverExceedTheCapture() {
+        String sale = authorize(1_000);
+        String captureKey = UUID.randomUUID().toString();
+        assertThat(captureCall(sale, captureKey, 800).statusCode()).isEqualTo(200);
+
+        String key1 = UUID.randomUUID().toString();
+        JsonNode first = ApiClient.json(refund(sale, 300L, key1));
+        HttpResponse<String> replay = refund(sale, 300L, key1);
+        assertThat(replay.statusCode()).isEqualTo(201);
+        assertThat(replay.headers().firstValue("Idempotent-Replayed")).hasValue("true");
+        assertThat(ApiClient.json(replay).get("id").asString())
+                .isEqualTo(first.get("id").asString());
+        assertThat(problem(refund(sale, 400L, key1))).isEqualTo("422 IDEMPOTENCY_KEY_REUSED");
+        // A key is unique across the payment operations, both ways.
+        assertThat(problem(refund(sale, 100L, captureKey))).isEqualTo("422 IDEMPOTENCY_KEY_REUSED");
+        assertThat(problem(captureCall(authorize(500), key1, 500))).isEqualTo("422 IDEMPOTENCY_KEY_REUSED");
+
+        assertThat(problem(refund(sale, 501L, UUID.randomUUID().toString()))).isEqualTo("422 REFUND_EXCEEDS_CAPTURE");
+        JsonNode rest = ApiClient.json(refund(sale, null, UUID.randomUUID().toString()));
+        assertThat(rest.get("amount").get("amountMinor").asLong()).isEqualTo(500);
+        assertThat(problem(refund(sale, 1L, UUID.randomUUID().toString()))).isEqualTo("422 REFUND_EXCEEDS_CAPTURE");
+        assertThat(problem(refund(sale, null, UUID.randomUUID().toString()))).isEqualTo("422 REFUND_EXCEEDS_CAPTURE");
+
+        JsonNode list = ApiClient.json(
+                        api.get("/v1/payments/" + sale + "/refunds").bearer(key).send())
+                .get("data");
+        assertThat(list).hasSize(2);
+        assertThat(list.get(0).get("id").asString()).isEqualTo(first.get("id").asString());
+        assertThat(payment(sale).get("refundedAmount").get("amountMinor").asLong())
+                .isEqualTo(800);
+    }
+
+    @Test
+    void onlyACapturedPaymentCanBeRefunded() {
+        String authorized = authorize(700);
+        assertThat(problem(refund(authorized, null, UUID.randomUUID().toString())))
+                .isEqualTo("409 PAYMENT_NOT_REFUNDABLE");
+        assertThat(problem(refund(
+                        PublicId.encode(PublicId.PAYMENT, UUID.randomUUID()),
+                        null,
+                        UUID.randomUUID().toString())))
+                .isEqualTo("404 NOT_FOUND");
+        assertThat(problem(api.post("/v1/payments/" + capture(authorize(700), null) + "/refunds")
+                        .bearer(key)
+                        .idempotencyKey(UUID.randomUUID().toString())
+                        .body("{\"amount\": {\"amountMinor\": 100, \"currency\": \"USD\"}}")
+                        .send()))
+                .isEqualTo("400 VALIDATION_FAILED");
+    }
+
+    @Test
+    void aRejectedRefundFailsAndFreesTheAmount() {
+        String sale = capture(authorize(1_200), null);
+        clearingRun();
+        JsonNode refund = ApiClient.json(refund(sale, null, UUID.randomUUID().toString()));
+        NETWORK.rejections.put("ref-" + refundUuid(refund), "REFUND_EXCEEDS_CLEARED");
+
+        clearingRun();
+
+        JsonNode failed = refundById(refund.get("id").asString());
+        assertThat(failed.get("status").asString()).isEqualTo("FAILED");
+        assertThat(failed.get("failureReason").asString()).isEqualTo("REFUND_EXCEEDS_CLEARED");
+        assertThat(payment(sale).get("refundedAmount").get("amountMinor").asLong())
+                .isZero();
+        assertThat(refund(sale, 1_200L, UUID.randomUUID().toString()).statusCode())
+                .isEqualTo(201);
+    }
+
+    @Test
+    void refundsOutweighingSalesAreCarriedToTheNextPayout() {
+        String sale = capture(authorize(1_000), null);
+        clearingRun();
+        NETWORK.settleAll();
+        poll();
+        refund(sale, null, UUID.randomUUID().toString());
+        clearingRun();
+
+        String refundReport = NETWORK.settleAll();
+        poll();
+
+        assertThat(reconciliation(refundReport)).isEqualTo("MATCHED");
+        assertThat(jdbc.queryForObject(
+                        "SELECT direction FROM settlement_reports WHERE report_id = ?", String.class, refundReport))
+                .isEqualTo("PAY");
+        JsonNode payouts =
+                ApiClient.json(api.get("/v1/payouts").bearer(key).send()).get("data");
+        assertThat(payouts).hasSize(1);
+
+        capture(authorize(3_000), null);
+        clearingRun();
+        NETWORK.settleAll();
+        poll();
+
+        payouts = ApiClient.json(api.get("/v1/payouts").bearer(key).send()).get("data");
+        assertThat(payouts).hasSize(2);
+        // 3000 less 42, less the 1000 the refund left owing.
+        assertThat(payouts.get(0).get("amount").get("amountMinor").asLong()).isEqualTo(2_958 - 1_000);
+        assertThat(payouts.get(0).get("carriedOver").get("amountMinor").asLong())
+                .isEqualTo(1_000);
+    }
+
     // --- Helpers.
+
+    private HttpResponse<String> refund(String paymentId, Long amountMinor, String idempotencyKey) {
+        ApiClient.Call call =
+                api.post("/v1/payments/" + paymentId + "/refunds").bearer(key).idempotencyKey(idempotencyKey);
+        if (amountMinor != null) {
+            call.body("{\"amount\": {\"amountMinor\": %d, \"currency\": \"EUR\"}}".formatted(amountMinor));
+        }
+        return call.send();
+    }
+
+    private JsonNode refundById(String id) {
+        return ApiClient.json(api.get("/v1/refunds/" + id).bearer(key).send());
+    }
+
+    private static String problem(HttpResponse<String> response) {
+        return response.statusCode() + " "
+                + ApiClient.json(response).get("code").asString();
+    }
+
+    private static UUID refundUuid(JsonNode refund) {
+        return refundUuid(refund.get("id").asString());
+    }
+
+    private static UUID refundUuid(String refundId) {
+        return PublicId.decode(PublicId.REFUND, refundId).orElseThrow();
+    }
+
+    private JsonNode recordWithId(String recordId) {
+        for (FakeNetwork.Received batch : NETWORK.clearingBatches()) {
+            for (JsonNode record : batch.body().get("records")) {
+                if (record.get("recordId").asString().equals(recordId)) {
+                    return record;
+                }
+            }
+        }
+        throw new AssertionError("No clearing record " + recordId);
+    }
 
     private String authorize(long amountMinor) {
         JsonNode payment = ApiClient.json(api.post("/v1/payments")

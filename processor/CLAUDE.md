@@ -54,6 +54,12 @@ Clearing and settlement (PR5, ADR 0031): the clearing run is daily at 21:00 UTC
 (`processor.settlement.*`). The operator can run either now: `POST /admin/v1/clearing-runs`,
 `POST /admin/v1/settlement-polls`. The merchant ledger is double-entry and append-only (V4).
 
+Refunds and webhooks (PR6, ADRs 0033 and 0034): a refund is a `ref-<refund>` clearing record of type
+`REFUND`, sent once its payment was accepted in clearing, and deducted from the merchant's payout at
+settlement (a negative balance is carried). Webhook events are written in the same transaction as
+the change and sent by `WebhookDeliveryWorker` (`processor.webhooks.*`), signed with
+`Mooring-Signature`.
+
 Stack notes: JdbcTemplate only, no JPA (PR1 design). The merchant API (`/v1`) needs
 `Authorization: Bearer <API key>`; the admin API (`/admin/v1`) needs the operator key
 (`processor.operator.key`). The terminal page's API (`/terminal/v1`) is open at the filter and

@@ -111,13 +111,14 @@ class HttpNetworkClient implements NetworkClient {
                 batchId,
                 "records",
                 records.stream()
-                        .map(r -> Map.of(
-                                "recordId",
-                                r.recordId(),
-                                "originalMessageId",
-                                r.originalMessageId(),
-                                "amount",
-                                Map.of("amountMinor", r.amountMinor(), "currency", r.currency())))
+                        .map(r -> {
+                            Map<String, Object> record = new java.util.LinkedHashMap<>();
+                            record.put("recordId", r.recordId());
+                            record.put("originalMessageId", r.originalMessageId());
+                            record.put("amount", Map.of("amountMinor", r.amountMinor(), "currency", r.currency()));
+                            record.put("type", r.refund() ? "REFUND" : "SALE");
+                            return record;
+                        })
                         .toList());
         Reply reply = send(post("/v1/clearing-batches", body).timeout(properties.clearingTimeout()), batchId);
         if (reply.status() >= 400 && reply.status() < 500) {
@@ -182,7 +183,8 @@ class HttpNetworkClient implements NetworkClient {
                             l.get("amount").get("amountMinor").asLong(),
                             l.get("amount").get("currency").asString(),
                             l.get("interchange").get("amountMinor").asLong(),
-                            l.get("schemeFee").get("amountMinor").asLong()));
+                            l.get("schemeFee").get("amountMinor").asLong(),
+                            l.has("type") && "REFUND".equals(l.get("type").asString())));
                 }
                 return Optional.of(new SettlementReport(
                         r.get("reportId").asString(),

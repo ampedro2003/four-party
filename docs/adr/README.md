@@ -44,3 +44,5 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0030](0030-issuer-clearing-hold-expiry-and-settlement-accounting.md) | The issuer clears from the hold, debits late presentments, expires holds after 7 days and books settlement as reported | Accepted |
 | [0031](0031-acquirer-clearing-settlement-and-merchant-payouts.md) | The processor clears captured payments daily, credits merchants only from settlement reports, and pays out per report | Accepted |
 | [0032](0032-merchant-dashboard-signs-in-with-the-merchant-key.md) | The merchant dashboard is a static page that signs in with the merchant's secret key, kept only in the tab | Accepted |
+| [0033](0033-refunds-are-credit-clearing-records.md) | Refunds are credit clearing records, netted at settlement | Accepted |
+| [0034](0034-webhooks-through-a-transactional-outbox.md) | Webhooks are sent from a transactional outbox, signed, at least once | Accepted |
