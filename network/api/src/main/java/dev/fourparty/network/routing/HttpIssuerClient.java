@@ -1,6 +1,9 @@
 package dev.fourparty.network.routing;
 
 import dev.fourparty.network.registry.RegistryService.IssuerConnection;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.java11.instrument.binder.jdk.MicrometerHttpClient;
+import io.micrometer.observation.ObservationRegistry;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -32,12 +35,31 @@ public class HttpIssuerClient implements IssuerClient {
     private final JsonMapper json;
     private final Clock clock;
 
-    public HttpIssuerClient(RoutingProperties properties, JsonMapper json, Clock clock) {
+    public HttpIssuerClient(
+            RoutingProperties properties,
+            JsonMapper json,
+            Clock clock,
+            ObservationRegistry observations,
+            MeterRegistry meters) {
         this.properties = properties;
         this.json = json;
         this.clock = clock;
-        this.http = HttpClient.newBuilder()
-                .connectTimeout(properties.issuerTimeout())
+        this.http = observed(
+                HttpClient.newBuilder()
+                        .connectTimeout(properties.issuerTimeout())
+                        .build(),
+                observations,
+                meters);
+    }
+
+    /**
+     * Traced and timed (PL5, ADR 0039): each call is a span whose context goes out as {@code traceparent},
+     * so one trace follows a payment across products. Metrics name the path with ids collapsed.
+     */
+    static HttpClient observed(HttpClient http, ObservationRegistry observations, MeterRegistry meters) {
+        return MicrometerHttpClient.instrumentationBuilder(http, meters)
+                .observationRegistry(observations)
+                .uriMapper(request -> request.uri().getPath().replaceAll("/(?=[^/]{8,})[^/]*[0-9][^/]*", "/{id}"))
                 .build();
     }
 

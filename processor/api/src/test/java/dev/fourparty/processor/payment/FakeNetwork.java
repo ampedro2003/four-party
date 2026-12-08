@@ -49,7 +49,7 @@ public final class FakeNetwork implements AutoCloseable {
     /** Requests that broke the network's spec; tests assert this stays empty. */
     public final List<String> specViolations = new CopyOnWriteArrayList<>();
 
-    public record Received(String path, JsonNode body, String authorization) {}
+    public record Received(String path, JsonNode body, String authorization, String traceparent) {}
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -554,7 +554,8 @@ public final class FakeNetwork implements AutoCloseable {
         received.add(new Received(
                 exchange.getRequestURI().getPath(),
                 body,
-                exchange.getRequestHeaders().getFirst("Authorization")));
+                exchange.getRequestHeaders().getFirst("Authorization"),
+                exchange.getRequestHeaders().getFirst("traceparent")));
         return body;
     }
 

@@ -101,6 +101,26 @@ neobank:
     late-answer: PT4S
 
 management:
+  # PL5 (ADR 0039): Prometheus scrapes /actuator/prometheus; every request is traced, and traces go
+  # over OTLP to MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT when it is set (Compose's
+  # observability profile). Metrics and logs are not pushed.
+  metrics:
+    distribution:
+      # Latency buckets, so Grafana can show percentiles across pods (PL5).
+      percentiles-histogram:
+        http.server.requests: true
+        http.client.requests: true
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  logging:
+    export:
+      otlp:
+        enabled: false
   endpoint:
     health:
       probes:
@@ -114,8 +134,8 @@ management:
   endpoints:
     web:
       exposure:
-        # Only the health endpoint is reachable over HTTP. It reports DOWN if Postgres is unreachable.
-        include: health
+        # Only health (and the probes) and the Prometheus scrape are reachable over HTTP. It reports DOWN if Postgres is unreachable.
+        include: health,prometheus
 
 server:
   # Stop taking new requests on SIGTERM, finish those in flight, then stop (PL4).
