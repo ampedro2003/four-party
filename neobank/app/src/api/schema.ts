@@ -740,7 +740,7 @@ export interface components {
             cardPayment?: components["schemas"]["CardPaymentRef"];
             createdAt: components["schemas"]["Timestamp"];
         };
-        /** @description On a CARD_PAYMENT, CARD_PAYMENT_REVERSAL, CARD_CLEARING, CARD_REFUND or a dispute's row: the card used, the merchant's category group (absent if it's in none), the state this row shows (a CARD_PAYMENT_REVERSAL row is always RELEASED, a CARD_CLEARING row COMPLETED, a CARD_REFUND row REFUNDED, a dispute's rows COMPLETED) and the payment's dispute, if any. PENDING: the money is held until the merchant's bank collects it. COMPLETED: the merchant's bank collected it (if it collected less, a CARD_PAYMENT_REVERSAL gives the rest back). RELEASED: the money was given back (cancelled, or uncollected for 7 days). Clients must tolerate new statuses. */
+        /** @description On a CARD_PAYMENT, CARD_PAYMENT_REVERSAL, CARD_CLEARING, CARD_REFUND or a dispute's row: the card used, the merchant's category group (absent if it's in none), the state this row shows (a CARD_PAYMENT_REVERSAL row is always RELEASED, a CARD_CLEARING row COMPLETED, a CARD_REFUND row REFUNDED, a dispute's rows COMPLETED) and, on the CARD_PAYMENT, CARD_CLEARING and dispute rows, the payment's dispute, if any. PENDING: the money is held until the merchant's bank collects it. COMPLETED: the merchant's bank collected it (if it collected less, a CARD_PAYMENT_REVERSAL gives the rest back). RELEASED: the money was given back (cancelled, or uncollected for 7 days). Clients must tolerate new statuses. */
         CardPaymentRef: {
             cardId: components["schemas"]["Id"];
             last4: string;
