@@ -244,12 +244,76 @@ class FxTest {
         assertProblem(quoteResponse(eur, usd, null, null), 400, "VALIDATION_FAILED");
         assertProblem(quoteResponse(eur, eur, 100L, null), 422, "CURRENCY_MISMATCH");
         assertProblem(quoteResponse(eur, usd, 1_000_001L, null), 422, "AMOUNT_OUT_OF_RANGE");
+        assertProblem(quoteResponse(eur, usd, 0L, null), 400, "VALIDATION_FAILED");
+        assertProblem(quoteResponse(eur, usd, null, -5L), 400, "VALIDATION_FAILED");
+        // Amounts that would overflow the arithmetic are refused, not a 500.
+        String jpy = accountIn("JPY");
+        assertProblem(quoteResponse(eur, jpy, 9_000_000_000_000_000_000L, null), 422, "AMOUNT_OUT_OF_RANGE");
+        assertProblem(quoteResponse(eur, usd, null, Long.MAX_VALUE), 422, "AMOUNT_OUT_OF_RANGE");
         assertThat(api.post("/v1/fx-quotes")
                         .bearer(user.token())
                         .body(quoteBody(eur, usd, 100L, null))
                         .send()
                         .statusCode())
                 .isEqualTo(400); // no Idempotency-Key
+    }
+
+    @Test
+    void onlyAVerifiedUserOpensAccountsAndNeverASecondMainOne() {
+        TestUsers.CreatedUser pending = users.pending(api);
+        HttpResponse<String> early = api.post("/v1/accounts")
+                .bearer(pending.token())
+                .idempotencyKey(UUID.randomUUID().toString())
+                .body("{\"currency\": \"USD\"}")
+                .send();
+        assertProblem(early, 409, "USER_NOT_ACTIVE");
+        // EUR opens only with the identity check's approval, with its IBAN: asking for it is refused.
+        assertProblem(open("EUR", UUID.randomUUID().toString()), 422, "CURRENCY_NOT_SUPPORTED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM accounts WHERE user_id = ?", Long.class, pending.id()))
+                .isZero();
+    }
+
+    @Test
+    void leftoversTooSmallToBuyBackLeaveAllAtOnceForNothing() {
+        String usd = accountIn("USD");
+        exchange(
+                quote(eur, usd, null, 1L).get("id").asString(),
+                UUID.randomUUID().toString());
+        assertThat(TestUsers.balance(api, user, usd)).isEqualTo(1); // $0.01 buys less than a euro cent
+        long eurBefore = TestUsers.balance(api, user, eur);
+
+        JsonNode sweep = quote(usd, eur, 1L, null);
+        assertThat(sweep.get("buy").get("amountMinor").asLong()).isZero();
+        HttpResponse<String> swept =
+                exchange(sweep.get("id").asString(), UUID.randomUUID().toString());
+        assertThat(swept.statusCode()).as(swept.body()).isEqualTo(201);
+
+        assertThat(TestUsers.balance(api, user, usd)).isZero();
+        assertThat(TestUsers.balance(api, user, eur)).isEqualTo(eurBefore);
+        assertThat(jdbc.queryForObject(
+                        "SELECT count(*) FROM ledger_entries WHERE transaction_id = (SELECT transaction_id FROM fx_quotes"
+                                + " WHERE id = ?)",
+                        Long.class,
+                        PublicId.decode(PublicId.FX_QUOTE, sweep.get("id").asString())
+                                .orElseThrow()))
+                .isEqualTo(2);
+    }
+
+    @Test
+    void dustLeavesOnlyAsTheWholeBalance() {
+        String usd = accountIn("USD");
+        exchange(
+                quote(eur, usd, null, 1L).get("id").asString(),
+                UUID.randomUUID().toString());
+        String sweep = quote(usd, eur, 1L, null).get("id").asString();
+        exchange(
+                quote(eur, usd, null, 1L).get("id").asString(),
+                UUID.randomUUID().toString());
+
+        // Part of the balance can't go for nothing, and the sweep priced before the balance grew is stale.
+        assertProblem(quoteResponse(usd, eur, 1L, null), 422, "AMOUNT_OUT_OF_RANGE");
+        assertProblem(exchange(sweep, UUID.randomUUID().toString()), 409, "QUOTE_EXPIRED");
+        assertThat(TestUsers.balance(api, user, usd)).isEqualTo(2);
     }
 
     // --- Helpers

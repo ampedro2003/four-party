@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Account, FxQuote } from "../api/client";
 import { parseAmount } from "../money/money";
 import { Currencies } from "./Currencies";
-import { Exchange } from "./Exchange";
+import { Exchange, showRate } from "./Exchange";
 
 const EUR = "acc_01JDQ7ZK3M8X4VYB2N6T9RCWHF";
 const JPY = "acc_01JDQ7ZK3M8X4VYB2N6T9RCWHG";
@@ -149,7 +149,7 @@ describe("Exchange", () => {
 
     const price = await screen.findByRole("region", { name: "Your price" });
     expect(price).toHaveTextContent("¥3,231");
-    expect(price).toHaveTextContent("1 EUR = 161.58800 JPY · market 162.40000");
+    expect(price).toHaveTextContent("1 EUR = 161.588 JPY · market 162.400");
     expect(price).toHaveTextContent(/This price holds for (29|30)s/);
     expect(posts[0]?.body).toEqual({
       fromAccountId: EUR,
@@ -215,6 +215,53 @@ describe("Exchange", () => {
     const exchanges = posts.filter((p) => p.path === "/v1/fx-exchanges");
     expect(exchanges).toHaveLength(2);
     expect(exchanges[1]?.key).toBe(exchanges[0]?.key);
+  });
+
+  it("coming back after a lost answer shows the same quote and only Try again, with the same key", async () => {
+    let lose = true;
+    const posts = fakeApi((request) => {
+      if (path(request) === "/v1/fx-quotes") return Response.json(quote(), { status: 201 });
+      if (path(request) === "/v1/fx-exchanges") {
+        if (lose) {
+          lose = false;
+          return "network-error";
+        }
+        return Response.json(
+          {
+            id: "txn_01JDQ7ZK3M8X4VYB2N6T9RCWHF",
+            type: "FX_EXCHANGE",
+            description: "Exchange EUR to JPY",
+            amount: { amountMinor: 2_000, currency: "EUR" },
+            direction: "DEBIT",
+            createdAt: new Date().toISOString(),
+          },
+          { status: 201 },
+        );
+      }
+      return undefined;
+    });
+    const first = renderAt("/exchange");
+    await userEvent.type(await screen.findByLabelText("You sell"), "20");
+    await userEvent.click(screen.getByRole("button", { name: "Get a price" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Exchange now" }));
+    await screen.findByRole("button", { name: "Try again" });
+    first.unmount();
+
+    renderAt("/exchange");
+    expect(await screen.findByRole("region", { name: "Your price" })).toHaveTextContent("¥3,231");
+    expect(screen.queryByRole("button", { name: /price/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText(/¥3,231 added/)).toBeInTheDocument();
+    const exchanges = posts.filter((p) => p.path === "/v1/fx-exchanges");
+    expect(exchanges).toHaveLength(2);
+    expect(exchanges[1]?.key).toBe(exchanges[0]?.key);
+    expect(posts.filter((p) => p.path === "/v1/fx-quotes")).toHaveLength(1);
+  });
+
+  it("shows small rates to six significant digits", () => {
+    expect(showRate("0.006157635468")).toBe("0.00615764");
+    expect(showRate("1.0795")).toBe("1.07950");
   });
 
   it("refuses more than the balance before asking for a price", async () => {

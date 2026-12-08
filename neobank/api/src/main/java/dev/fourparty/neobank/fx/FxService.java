@@ -11,7 +11,6 @@ import dev.fourparty.neobank.ledger.Posting;
 import dev.fourparty.neobank.ledger.TransactionType;
 import dev.fourparty.neobank.user.UserService;
 import java.math.BigDecimal;
-import java.math.MathContext;
 import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
@@ -60,6 +59,9 @@ public class FxService {
         this.clock = clock;
     }
 
+    /** The largest amount a quote accepts, in minor units: far above the cap, far below overflow. */
+    static final long MAX_MINOR = 1_000_000_000_000_000L;
+
     public record Rate(String currency, BigDecimal perEuro) {}
 
     /** What one euro buys of each currency now, at the mid (for display; quotes add the spread). */
@@ -88,6 +90,11 @@ public class FxService {
         if (from.status() != AccountStatus.ACTIVE || to.status() != AccountStatus.ACTIVE) {
             throw new ApiException(ErrorCode.ACCOUNT_NOT_ACTIVE, "Both accounts must be open.");
         }
+        long given = sellMinor != null ? sellMinor : buyMinor;
+        if (given < 1 || given > MAX_MINOR) {
+            // Bounded before any arithmetic, so nothing a client sends can overflow a long (500).
+            throw new ApiException(ErrorCode.AMOUNT_OUT_OF_RANGE, "That amount is out of range.");
+        }
         Instant now = clock.instant();
         BigDecimal mid = rates.mid(from.currency(), to.currency(), now);
         BigDecimal rate = customerRate(mid);
@@ -102,7 +109,12 @@ public class FxService {
             // Rounding the sell up may buy a little more than asked; the customer gets what they pay for.
             buy = buyFor(sell, rate, from.currency(), to.currency());
         }
-        if (sell < 1 || buy < 1 || eurosAtMid(sell, from.currency(), now).compareTo(properties.maxSellEur()) > 0) {
+        // Leftovers too small to buy one unit back ("dust", say $0.01 to euros) can still leave, but only
+        // all of them at once, for nothing: otherwise the account could never be emptied and closed.
+        boolean dust = buy == 0 && sellMinor != null && sell == from.balanceMinor();
+        if (sell < 1
+                || (buy < 1 && !dust)
+                || eurosAtMid(sell, from.currency(), now).compareTo(properties.maxSellEur()) > 0) {
             throw new ApiException(
                     ErrorCode.AMOUNT_OUT_OF_RANGE,
                     "An exchange is worth at most " + properties.maxSellEur().toPlainString()
@@ -144,15 +156,20 @@ public class FxService {
             throw new ApiException(ErrorCode.QUOTE_EXPIRED, "This quote has expired; ask for a new one.");
         }
         UUID sellPosition = position(q.sellCurrency());
-        UUID buyPosition = position(q.buyCurrency());
+        List<Posting> postings = new java.util.ArrayList<>(List.of(
+                Posting.voluntaryDebit(q.fromAccountId(), q.sellAmountMinor(), q.sellCurrency()),
+                Posting.forcedCredit(sellPosition, q.sellAmountMinor(), q.sellCurrency())));
+        if (q.buyAmountMinor() > 0) {
+            UUID buyPosition = position(q.buyCurrency());
+            postings.add(Posting.forcedDebit(buyPosition, q.buyAmountMinor(), q.buyCurrency()));
+            postings.add(Posting.credit(q.toAccountId(), q.buyAmountMinor(), q.buyCurrency()));
+        }
         UUID transactionId = ledgerService.post(
-                TransactionType.FX_EXCHANGE,
-                "Exchange " + q.sellCurrency() + " to " + q.buyCurrency(),
-                List.of(
-                        Posting.voluntaryDebit(q.fromAccountId(), q.sellAmountMinor(), q.sellCurrency()),
-                        Posting.forcedCredit(sellPosition, q.sellAmountMinor(), q.sellCurrency()),
-                        Posting.forcedDebit(buyPosition, q.buyAmountMinor(), q.buyCurrency()),
-                        Posting.credit(q.toAccountId(), q.buyAmountMinor(), q.buyCurrency())));
+                TransactionType.FX_EXCHANGE, "Exchange " + q.sellCurrency() + " to " + q.buyCurrency(), postings);
+        if (q.buyAmountMinor() == 0 && accounts.get(userId, q.fromAccountId()).balanceMinor() != 0) {
+            // A dust sweep is only ever the whole balance; it grew since the quote, so price it again.
+            throw new ApiException(ErrorCode.QUOTE_EXPIRED, "Your balance changed; ask for a new quote.");
+        }
         if (!quotes.use(q.id(), transactionId, now)) {
             throw new IllegalStateException("Quote " + q.id() + " used while locked");
         }
@@ -163,7 +180,7 @@ public class FxService {
     /** The mid less the spread, rounded down: the customer's rate is never better than it should be. */
     BigDecimal customerRate(BigDecimal mid) {
         BigDecimal keep = BigDecimal.ONE.subtract(BigDecimal.valueOf(properties.spreadBps(), 4));
-        return mid.multiply(keep, MathContext.DECIMAL64).setScale(FxRates.SCALE, RoundingMode.DOWN);
+        return mid.multiply(keep).setScale(FxRates.SCALE, RoundingMode.DOWN); // exact product, then down
     }
 
     /** What selling {@code sell} minor units buys, in minor units of {@code to}, rounded down. */
@@ -178,11 +195,11 @@ public class FxService {
 
     /** What buying {@code buy} minor units costs, in minor units of {@code from}, rounded up. */
     static long sellFor(long buy, BigDecimal rate, String from, String to) {
+        // The exact ceiling: no intermediate rounding could land just below a whole unit.
         return BigDecimal.valueOf(buy)
                 .movePointLeft(digits(to))
-                .divide(rate, MathContext.DECIMAL128)
                 .movePointRight(digits(from))
-                .setScale(0, RoundingMode.UP)
+                .divide(rate, 0, RoundingMode.UP)
                 .longValueExact();
     }
 

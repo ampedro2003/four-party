@@ -7,6 +7,7 @@ import dev.fourparty.neobank.error.ErrorCode;
 import dev.fourparty.neobank.fx.FxRates;
 import dev.fourparty.neobank.idempotency.IdempotentExecutor;
 import dev.fourparty.neobank.idempotency.RequestFingerprint;
+import dev.fourparty.neobank.user.UserService;
 import dev.fourparty.neobank.web.ApiTime;
 import dev.fourparty.neobank.web.Money;
 import dev.fourparty.neobank.web.PublicId;
@@ -33,14 +34,21 @@ import tools.jackson.databind.json.JsonMapper;
 public class AccountController {
 
     private final AccountService accounts;
+    private final UserService users;
     private final FxRates rates;
     private final IdempotentExecutor idempotency;
     private final JsonMapper json;
     private final Clock clock;
 
     public AccountController(
-            AccountService accounts, FxRates rates, IdempotentExecutor idempotency, JsonMapper json, Clock clock) {
+            AccountService accounts,
+            UserService users,
+            FxRates rates,
+            IdempotentExecutor idempotency,
+            JsonMapper json,
+            Clock clock) {
         this.accounts = accounts;
+        this.users = users;
         this.rates = rates;
         this.idempotency = idempotency;
         this.json = json;
@@ -59,13 +67,13 @@ public class AccountController {
         UUID userId = CurrentUser.id(jwt);
         String hash = RequestFingerprint.of(json, "POST", "/v1/accounts", request);
         return idempotency
-                .execute(
-                        userId,
-                        idempotencyKey,
-                        hash,
-                        HttpStatus.CREATED.value(),
-                        () -> AccountResponse.from(accounts.openCurrencyAccount(
-                                userId, request.currency(), rates.currencies(), clock.instant())))
+                .execute(userId, idempotencyKey, hash, HttpStatus.CREATED.value(), () -> {
+                    if (!users.lockWhileActive(java.util.List.of(userId))) {
+                        throw new ApiException(ErrorCode.USER_NOT_ACTIVE, "Only a verified user can open an account.");
+                    }
+                    return AccountResponse.from(accounts.openCurrencyAccount(
+                            userId, request.currency(), rates.currencies(), clock.instant()));
+                })
                 .toResponseEntity();
     }
 

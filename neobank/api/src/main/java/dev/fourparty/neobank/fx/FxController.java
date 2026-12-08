@@ -33,8 +33,10 @@ public class FxController {
     private final FxService fx;
     private final IdempotentExecutor idempotency;
     private final JsonMapper json;
+    private final java.time.Clock clock;
 
-    public FxController(FxService fx, IdempotentExecutor idempotency, JsonMapper json) {
+    public FxController(FxService fx, IdempotentExecutor idempotency, JsonMapper json, java.time.Clock clock) {
+        this.clock = clock;
         this.fx = fx;
         this.idempotency = idempotency;
         this.json = json;
@@ -51,11 +53,14 @@ public class FxController {
                         .map(r -> new RateResponse(
                                 r.currency(), r.perEuro().stripTrailingZeros().toPlainString()))
                         .toList(),
-                ApiTime.format(java.time.Instant.now()));
+                ApiTime.format(clock.instant()));
     }
 
     public record QuoteRequest(
-            @NotNull String fromAccountId, @NotNull String toAccountId, Long sellAmountMinor, Long buyAmountMinor) {}
+            @NotNull String fromAccountId,
+            @NotNull String toAccountId,
+            @jakarta.validation.constraints.Positive Long sellAmountMinor,
+            @jakarta.validation.constraints.Positive Long buyAmountMinor) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record QuoteResponse(

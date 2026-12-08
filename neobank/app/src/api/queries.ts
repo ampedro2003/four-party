@@ -466,3 +466,10 @@ export function useExchange() {
     },
   });
 }
+
+/** The main account (EUR, with the IBAN and the cards), whatever other currencies are open (N7). */
+export function mainAccount<A extends { currency: string }>(
+  accounts: A[] | undefined,
+): A | undefined {
+  return accounts?.find((a) => a.currency === "EUR") ?? accounts?.[0];
+}

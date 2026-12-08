@@ -1,7 +1,7 @@
 import { Navigate, Route, Routes } from "react-router";
 import type { Account, User } from "./api/client";
 import { ApiError } from "./api/client";
-import { useAccounts, useMe } from "./api/queries";
+import { mainAccount, useAccounts, useMe } from "./api/queries";
 import { AccountDetails } from "./screens/AccountDetails";
 import { AddMoney } from "./screens/AddMoney";
 import { CardDetails, Cards } from "./screens/Cards";
@@ -115,7 +115,7 @@ function SignedIn() {
 /** The money screens work on the main account; they wait for it (a skeleton) instead of guessing. */
 function WithMainAccount({ children }: { children: (account: Account) => React.ReactNode }) {
   const accounts = useAccounts();
-  const main = accounts.data?.data[0];
+  const main = mainAccount(accounts.data?.data);
   if (!main) {
     return (
       <Screen label="Loading">

@@ -27,9 +27,9 @@ export function useSecondsLeft(
   return seconds;
 }
 
-/** "1.08312" → shown to 5 significant decimals; the server's string is the rate, never a float sum. */
-function showRate(rate: string): string {
-  return Number(rate).toFixed(5);
+/** "1.08312" or "0.00615763" → 6 significant digits, for display only; the server's string is the rate. */
+export function showRate(rate: string): string {
+  return Number(rate).toPrecision(6);
 }
 
 /**
@@ -50,10 +50,13 @@ export function Exchange() {
   const [error, setError] = useState<string>();
   const quote = useFxQuote();
   const exchange = useExchange();
-  const attempt = useAttempt<{ quoteId: string }>("fx-exchange");
-  const shown: FxQuote | undefined = quote.data;
-  const secondsLeft = useSecondsLeft(shown?.expiresAt);
+  // The attempt keeps the whole quote: coming back after a lost answer shows that same quote, and
+  // "Try again" resends it with the same key. No new price can be asked for until it resolves.
+  const attempt = useAttempt<FxQuote>("fx-exchange");
   const locked = attempt.ambiguous;
+  const shown: FxQuote | undefined = locked ? attempt.attempt?.body : quote.data;
+  const secondsLeft = useSecondsLeft(shown?.expiresAt);
+  const [done, setDone] = useState<FxQuote>();
 
   if (!from || !to) {
     return (
@@ -66,6 +69,7 @@ export function Exchange() {
 
   const price = (event?: FormEvent) => {
     event?.preventDefault();
+    if (locked) return;
     const parsed = parseAmount(text, from.currency);
     if (!parsed.ok) return setError(parsed.reason);
     if (parsed.amountMinor > from.balance.amountMinor)
@@ -80,23 +84,26 @@ export function Exchange() {
 
   const confirm = () => {
     if (!shown) return;
-    const current = attempt.begin({ quoteId: shown.id });
+    const current = attempt.begin(shown);
     exchange.mutate(
-      { quoteId: current.body.quoteId, idempotencyKey: current.key },
+      { quoteId: current.body.id, idempotencyKey: current.key },
       {
-        onSuccess: () => attempt.succeeded(),
+        onSuccess: () => {
+          attempt.succeeded();
+          setDone(current.body);
+        },
         onError: (failure) => attempt.failed(current, failure),
       },
     );
   };
 
-  if (exchange.isSuccess && shown) {
+  if (done) {
     return (
       <Screen label="Exchanged">
         <div className={ui.grow} />
-        <Outcome ok title={`${formatMoney(shown.buy)} added`}>
+        <Outcome ok title={`${formatMoney(done.buy)} added`}>
           <p className={ui.lead}>
-            {formatMoney(shown.sell)} from your {currencyName(shown.sell.currency)} account.
+            {formatMoney(done.sell)} from your {currencyName(done.sell.currency)} account.
           </p>
         </Outcome>
         <div className={ui.footer}>

@@ -36,7 +36,9 @@ an hour, whole minutes, so a minute's quotes agree). The customer's rate is the 
 rounded **down** to 12 decimals. Amounts round in the bank's favour: what the customer gets is rounded
 down, what they pay is rounded up (asking to buy ¥1,000 may buy ¥1,001), using each currency's ISO 4217
 minor units (JPY has none). Arithmetic is `BigDecimal` throughout; rates travel as decimal strings,
-never binary floats. One exchange is worth at most €10,000 at the mid.
+never binary floats (the mock market's wave is `StrictMath`, cut to 9 decimals). One exchange is
+worth at most €10,000 at the mid. A balance too small to buy one unit back leaves only whole, for
+nothing: a two-entry `FX_EXCHANGE` into the sell currency's position.
 
 **Quotes:** `POST /v1/fx-quotes` stores both amounts, the rate and the mid, valid 30 seconds
 (`fx_quotes`). It moves nothing: its Idempotency-Key is required (conventions §6) but not stored.

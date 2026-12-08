@@ -52,8 +52,12 @@ public class FxRates {
         // One cycle an hour, each currency at its own phase; whole minutes, so a minute's quotes agree.
         double minutes = Math.floorDiv(at.getEpochSecond(), 60);
         double phase = (currency.hashCode() & 0xff) / 255.0 * 2 * Math.PI;
-        double drift = Math.sin(2 * Math.PI * minutes / 60 + phase)
-                * properties.wobble().doubleValue();
-        return centre.multiply(BigDecimal.valueOf(1 + drift), MathContext.DECIMAL64);
+        // StrictMath gives the same bits on every JVM, and the drift is cut to 9 decimals, so every
+        // replica quotes the same mid. A mock market: the result is a decimal from here on.
+        double wave = StrictMath.sin(2 * Math.PI * minutes / 60 + phase);
+        BigDecimal drift = BigDecimal.valueOf(wave)
+                .setScale(9, java.math.RoundingMode.HALF_EVEN)
+                .multiply(properties.wobble());
+        return centre.multiply(BigDecimal.ONE.add(drift), MathContext.DECIMAL64);
     }
 }

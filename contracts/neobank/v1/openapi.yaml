@@ -11,7 +11,7 @@ info:
 
 
     Public IDs are prefixed strings (conventions §2): `usr_` user, `acc_` account,
-    `txn_` ledger transaction, `op_` external operation, `bac_` linked bank account, `dsp_` dispute.
+    `txn_` ledger transaction, `op_` external operation, `bac_` linked bank account, `dsp_` dispute, `fxq_` FX quote.
 
 
     Authentication: `POST /v1/sessions` returns a JWT, valid for 24 hours; every other operation
@@ -19,10 +19,11 @@ info:
     `CLOSED` is refused with `401` and code `USER_BLOCKED` or `USER_CLOSED`, even before it expires.
 
 
-    Idempotency follows conventions §6, with one documented exception: after
+    Idempotency follows conventions §6, with two documented exceptions: after
     `POST /v1/users/me/close` succeeds, the user is `CLOSED`, so a retry is refused with
     `401 USER_CLOSED` instead of replaying the stored response. That code itself confirms the close
-    happened.
+    happened. And `POST /v1/fx-quotes` requires the key but doesn't store it: a quote moves no money,
+    so asking again just prices again (since 1.12.0).
 
 
     Every response carries a `Request-Id` header, echoed from the request if the client sent one.
@@ -977,13 +978,15 @@ paths:
       tags: [Accounts]
       summary: Open an account in another currency.
       description: >-
-        One account per currency (since 1.12.0). The currencies Cais holds are the ones
-        `GET /v1/fx-rates` lists. Only the EUR account has an IBAN: money reaches the others by
-        exchange (`POST /v1/fx-quotes`, then `POST /v1/fx-exchanges`).
+        One account per currency (since 1.12.0), for a verified (`ACTIVE`) user. The currencies Cais
+        holds are the ones `GET /v1/fx-rates` lists, except EUR: the EUR account, the only one with an
+        IBAN, opens with the identity check's approval. Money reaches the others by exchange
+        (`POST /v1/fx-quotes`, then `POST /v1/fx-exchanges`).
 
 
-        Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED`, `401 UNAUTHORIZED`,
-        `401 USER_BLOCKED`, `401 USER_CLOSED`, `409 ACCOUNT_ALREADY_OPEN`, `422 CURRENCY_NOT_SUPPORTED`,
+        Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 MALFORMED_REQUEST`, `400 VALIDATION_FAILED`,
+        `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `409 ACCOUNT_ALREADY_OPEN`,
+        `409 USER_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 CURRENCY_NOT_SUPPORTED` (including EUR),
         `422 IDEMPOTENCY_KEY_REUSED`.
       parameters:
         - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
@@ -1004,6 +1007,8 @@ paths:
           headers:
             Request-Id:
               $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -1013,6 +1018,8 @@ paths:
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '422':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
@@ -1069,15 +1076,18 @@ paths:
         `toAccountId`), not both (since 1.12.0). The quote fixes both amounts until `expiresAt` (30
         seconds); nothing moves until it is exchanged. Every rounding favours Cais: what you get is
         rounded down and what you pay up, so asking to buy an amount may buy a little more. One
-        exchange is worth at most €10,000 at the mid. A quote moves nothing, so the `Idempotency-Key`
+        exchange is worth at most €10,000 at the mid. Leftovers too small to buy one unit back (say
+        $0.01 to euros) can be sold only all at once, for nothing: `sellAmountMinor` the whole balance
+        gives a quote whose `buy` is 0, and exchanging it empties the account (refused with
+        `409 QUOTE_EXPIRED` if the balance changed meanwhile). A quote moves nothing, so the `Idempotency-Key`
         is required but not stored: asking again makes another quote (a documented exception to
         conventions §6).
 
 
-        Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED` (neither or both amounts),
-        `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (an account that
+        Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 MALFORMED_REQUEST`, `400 VALIDATION_FAILED`
+        (neither or both amounts), `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (an account that
         isn't yours), `409 ACCOUNT_NOT_ACTIVE`, `422 AMOUNT_OUT_OF_RANGE`, `422 CURRENCY_MISMATCH`
-        (both accounts in one currency), `422 CURRENCY_NOT_SUPPORTED`.
+        (both accounts in one currency), `422 CURRENCY_NOT_SUPPORTED`, `415 UNSUPPORTED_MEDIA_TYPE`.
       parameters:
         - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1123,6 +1133,8 @@ paths:
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '409':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '422':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
@@ -1138,10 +1150,12 @@ paths:
         answer.
 
 
-        Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED`, `401 UNAUTHORIZED`,
-        `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (no such quote of yours),
+        Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 MALFORMED_REQUEST`, `400 VALIDATION_FAILED`,
+        `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (no such quote of
+        yours),
         `409 ACCOUNT_NOT_ACTIVE`, `409 QUOTE_ALREADY_USED`, `409 QUOTE_EXPIRED` (ask for a new one),
-        `409 USER_NOT_ACTIVE`, `422 IDEMPOTENCY_KEY_REUSED`, `422 INSUFFICIENT_FUNDS`.
+        `409 USER_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 IDEMPOTENCY_KEY_REUSED`,
+        `422 INSUFFICIENT_FUNDS`.
       parameters:
         - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1162,6 +1176,8 @@ paths:
           headers:
             Request-Id:
               $ref: '../../common/v1/common.yaml#/components/headers/RequestId'
+            Idempotent-Replayed:
+              $ref: '../../common/v1/common.yaml#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -1173,6 +1189,8 @@ paths:
         '404':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '422':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'

@@ -45,3 +45,26 @@ ends with the invariants: each transaction zero per currency, balances equal to 
 its mid. `LedgerInvariantsTest`'s conservation check is now per currency. App: yen amounts, the
 Currencies screen opening an account, pricing and exchanging with the countdown, an expired price,
 "Try again" with the same key after a lost answer, a balance check before pricing.
+
+## Reviews
+
+Money and contract reviews (no money created or lost; contract additive). Fixed:
+
+- **A pending user could open a EUR account** with no IBAN, which then broke their approval (the
+  unique index) and, uncaught, stalled the identity check for everyone after them. Opening an account
+  now needs an `ACTIVE` user (`409 USER_NOT_ACTIVE`), EUR is never opened this way (`422
+  CURRENCY_NOT_SUPPORTED`), and the verification job logs an ALERT and goes on per user.
+- **Cards** are issued on the main-currency account, never on a currency account that happens to be
+  first; the app picks the main account by currency too.
+- **Dust:** a balance too small to buy one unit back can leave only whole, for nothing (a two-entry
+  `FX_EXCHANGE` to the position, `buy` 0), and only if the balance is still exactly that when
+  exchanged; otherwise a USD or JPY account could never be emptied and closed.
+- **Overflow:** amounts over 10^15 minor units are `422` before any arithmetic (they were a `500`);
+  zero or negative ones are `400`.
+- **Rounding:** the customer rate is the exact product rounded down; the sell for a bought amount is
+  the exact ceiling. The mock market uses `StrictMath` and a 9-decimal drift, so replicas agree.
+- **App:** an exchange whose answer was lost keeps its quote; coming back shows that quote and only
+  "Try again" with the same key, never a new price. Rates show six significant digits.
+- **Spec:** `fxq_` prefix, `Idempotent-Replayed`, `400 MALFORMED_REQUEST` and `415` on the new POSTs,
+  the quote's key exception in conventions §6 and `info.description`.
+

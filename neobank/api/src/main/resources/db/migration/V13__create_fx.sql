@@ -39,7 +39,7 @@ CREATE TABLE fx_quotes (
     CONSTRAINT fx_quotes_from_account FOREIGN KEY (from_account_id, sell_currency) REFERENCES accounts (id, currency),
     CONSTRAINT fx_quotes_to_account FOREIGN KEY (to_account_id, buy_currency) REFERENCES accounts (id, currency),
     CONSTRAINT fx_quotes_two_currencies CHECK (sell_currency <> buy_currency),
-    CONSTRAINT fx_quotes_amounts_positive CHECK (sell_amount_minor > 0 AND buy_amount_minor > 0),
+    CONSTRAINT fx_quotes_amounts_positive CHECK (sell_amount_minor > 0 AND buy_amount_minor >= 0),
     CONSTRAINT fx_quotes_rates_positive CHECK (rate > 0 AND mid_rate > 0),
     -- The customer's rate is never better than the mid: the spread only ever goes to the bank.
     CONSTRAINT fx_quotes_rate_not_above_mid CHECK (rate <= mid_rate),

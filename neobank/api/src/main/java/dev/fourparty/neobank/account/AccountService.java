@@ -41,7 +41,8 @@ public class AccountService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public Account openCurrencyAccount(UUID userId, String currency, java.util.Set<String> supported, Instant now) {
-        if (!supported.contains(currency)) {
+        if (currency.equals(properties.mainCurrency()) || !supported.contains(currency)) {
+            // The main account only ever opens with the identity check's approval, with its IBAN.
             throw new ApiException(ErrorCode.CURRENCY_NOT_SUPPORTED, currency + " isn't a currency Cais holds.");
         }
         if (accounts.findCustomerAccounts(userId).stream()
@@ -54,6 +55,11 @@ public class AccountService {
             // Another request opened it a moment ago (the unique index on user and currency).
             throw new ApiException(ErrorCode.ACCOUNT_ALREADY_OPEN, "You already have a " + currency + " account.");
         }
+    }
+
+    /** The currency of the main account, the one with the IBAN and the cards (EUR). */
+    public String mainCurrency() {
+        return properties.mainCurrency();
     }
 
     @Transactional(readOnly = true)
