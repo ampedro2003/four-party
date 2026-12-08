@@ -53,8 +53,9 @@ info:
 
 
     **Settlement** (ADR 0029): when a settlement cycle closes, the network pushes each issuer one report
-    per currency, only after all of that issuer's clearing in the cycle was delivered. Every line is a
-    clearing record the issuer has already received, with its interchange (paid to the issuer) and the
+    per currency, only after all of that issuer's clearing in the cycle, and the dispute updates behind
+    its dispute lines, were delivered. Every line is a clearing record the issuer has already received
+    or a dispute record (below), with its interchange (paid to the issuer) and the
     issuer's scheme fee (basis points of the amount, rounded half up to a minor unit). The issuer pays
     `gross − interchange + schemeFees`; a refund line's amount and interchange are negative, its scheme
     fee positive, so a report with more refunds than sales has the issuer receive. `reportId` is the idempotency key; answer `200` once the report
@@ -67,17 +68,21 @@ info:
     **Disputes** (ADR 0036): the issuer files chargebacks through the network's issuer API
     (issuer-api.yaml). The network pushes every change to a dispute the issuer didn't make itself, a
     representment (`REPRESENTED`) or a closure (`CLOSED`: the acquirer accepted, a deadline passed, or
-    the operator ruled), to `POST /v1/dispute-updates`, with the dispute as the issuer sees it.
-    `updateId` is the idempotency key; answer `200` naming it once the update is recorded. Anything
-    else is retried with backoff from 1 second doubling up to a minute, and an issuer's settlement
-    report waits until the updates behind its lines are delivered. Updates for one dispute may arrive
-    out of order or twice; its `status` and `updatedAt` tell which is newer.
+    the operator ruled), to `POST /v1/dispute-updates`, with the dispute as the issuer sees it at the
+    time of sending. `updateId` is the idempotency key; answer `200` naming it once the update is
+    recorded. The network waits 30 seconds for an answer; anything else is retried with backoff from 1
+    second doubling up to a minute, and an issuer's settlement report waits until the updates behind its
+    lines are delivered. Updates for one dispute may arrive out of order or twice, and a redelivery of
+    one `updateId` may carry a newer snapshot: keep the dispute with the latest `updatedAt`.
 
 
     Dispute money settles as records with no interchange and no scheme fees: `CHARGEBACK` (filed; the
     issuer receives, so its amount is negative on the report), `REPRESENTMENT` (the issuer pays,
     positive) and `ARBITRATION` (ruled for the issuer; negative). Their lines carry `disputeId`, the
-    network's id for the dispute.
+    network's id for the dispute (`id` on the dispute, not the issuer's `issuerDisputeId`): reconcile
+    them by it, not by `clearingId`, which the issuer never received. The report's `rates` don't apply
+    to them. A line of a `type` the issuer doesn't know still carries money: the sign of its `amount`
+    is authoritative, so book it and set it aside for a human rather than refuse the report.
 
 
     Authentication: `Authorization: Bearer <key>`, the key the issuer registered with the network

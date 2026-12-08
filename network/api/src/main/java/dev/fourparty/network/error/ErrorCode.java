@@ -23,6 +23,7 @@ public enum ErrorCode {
     DISPUTE_ID_REUSED(HttpStatus.UNPROCESSABLE_ENTITY, "Dispute id reused with a different request"),
     NOT_CLEARED(HttpStatus.UNPROCESSABLE_ENTITY, "No cleared sale to dispute"),
     DISPUTE_EXCEEDS_CLEARED(HttpStatus.UNPROCESSABLE_ENTITY, "More than is left to dispute"),
+    DISPUTES_NOT_SUPPORTED(HttpStatus.UNPROCESSABLE_ENTITY, "The acquirer doesn't take disputes yet"),
     INVALID_TRANSITION(HttpStatus.CONFLICT, "Not possible in the dispute's state"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");

@@ -129,7 +129,7 @@ public class HttpIssuerClient implements IssuerClient {
 
     @Override
     public boolean deliverDisputeUpdate(IssuerConnection issuer, String updateId, Object update) {
-        return post(issuer, "/v1/dispute-updates", update, updateId, properties.issuerTimeout())
+        return post(issuer, "/v1/dispute-updates", update, updateId, BATCH_TIMEOUT)
                 .filter(answer -> answer.has("updateId")
                         && updateId.equals(answer.get("updateId").asString()))
                 .isPresent();

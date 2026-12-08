@@ -32,7 +32,13 @@ class DisputeRepository {
     }
 
     /** What a sale has left to dispute; read after locking its authorization. */
-    record Disputable(UUID authorizationId, UUID acquirerId, String currency, long clearedMinor, long takenMinor) {}
+    record Disputable(
+            UUID authorizationId,
+            UUID acquirerId,
+            boolean acquirerTakesDisputes,
+            String currency,
+            long clearedMinor,
+            long takenMinor) {}
 
     /**
      * Locks the issuer's authorization, then reads its sale, refunds and disputes in a new statement (a
@@ -50,23 +56,25 @@ class DisputeRepository {
         return jdbc
                 .query(
                         """
-                        SELECT s.authorization_id, s.acquirer_id, s.currency, s.amount_minor AS cleared,
+                        SELECT s.authorization_id, s.acquirer_id, q.disputes_enabled, s.currency, s.amount_minor AS cleared,
                             (SELECT coalesce(sum(r.amount_minor), 0) FROM clearing_records r
                              WHERE r.authorization_id = s.authorization_id AND r.type = 'REFUND')
                           + (SELECT coalesce(sum(d.amount_minor), 0) FROM disputes d
                              WHERE d.authorization_id = s.authorization_id) AS taken
-                        FROM clearing_records s WHERE s.authorization_id = ? AND s.type = 'SALE'
+                        FROM clearing_records s JOIN members q ON q.id = s.acquirer_id
+                        WHERE s.authorization_id = ? AND s.type = 'SALE'
                         """,
                         (rs, n) -> new Disputable(
                                 rs.getObject("authorization_id", UUID.class),
                                 rs.getObject("acquirer_id", UUID.class),
+                                rs.getBoolean("disputes_enabled"),
                                 rs.getString("currency"),
                                 rs.getLong("cleared"),
                                 rs.getLong("taken")),
                         authorizationId)
                 .stream()
                 .findFirst()
-                .or(() -> Optional.of(new Disputable(authorizationId, null, null, 0, 0)));
+                .or(() -> Optional.of(new Disputable(authorizationId, null, false, null, 0, 0)));
     }
 
     /** Serialises filings under one issuer id, so a replay and its original can't both insert. */
@@ -88,6 +96,15 @@ class DisputeRepository {
                 .findFirst();
     }
 
+    /**
+     * Numbers dispute changes in commit order (C5 contract review): every writer takes this lock before
+     * taking a change number and holds it to commit, so an acquirer polling "after n" never misses a
+     * change that committed later with a smaller number.
+     */
+    private void serializeChanges() {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended('dispute-changes', 0))", rs -> {});
+    }
+
     UUID insert(
             UUID authorizationId,
             UUID issuerId,
@@ -100,6 +117,7 @@ class DisputeRepository {
             String note,
             Instant respondBy,
             Instant now) {
+        serializeChanges();
         return jdbc.queryForObject(
                 """
                 INSERT INTO disputes (authorization_id, issuer_id, acquirer_id, issuer_dispute_id, request_hash,
@@ -150,23 +168,28 @@ class DisputeRepository {
         return find(id);
     }
 
-    /** Moves a dispute on; every change takes the next change number. */
+    /**
+     * Moves a dispute on from {@code from}; every change takes the next change number. Guarded (ADR 0008):
+     * callers lock and check first, so a dispute that moved meanwhile fails loudly, never overwritten.
+     */
     void update(
             UUID id,
+            String from,
             String status,
             String evidence,
             String outcome,
             String closedReason,
             Instant respondBy,
             Instant now) {
-        jdbc.update(
+        serializeChanges();
+        int changed = jdbc.update(
                 """
                 UPDATE disputes SET status = ?, evidence = coalesce(?, evidence),
                     represented_at = CASE WHEN ?::text IS NOT NULL AND represented_at IS NULL THEN ?::timestamptz ELSE represented_at END,
                     outcome = ?, closed_reason = ?, respond_by = coalesce(?::timestamptz, respond_by),
                     closed_at = CASE WHEN ?::text = 'CLOSED' THEN ?::timestamptz END,
                     change_seq = nextval('dispute_changes'), updated_at = ?
-                WHERE id = ?
+                WHERE id = ? AND status = ?
                 """,
                 status,
                 evidence,
@@ -178,7 +201,11 @@ class DisputeRepository {
                 status,
                 Timestamp.from(now),
                 Timestamp.from(now),
-                id);
+                id,
+                from);
+        if (changed != 1) {
+            throw new IllegalStateException("Dispute " + id + " was not " + from);
+        }
     }
 
     void notifyIssuer(Dispute d, String event, Instant now) {

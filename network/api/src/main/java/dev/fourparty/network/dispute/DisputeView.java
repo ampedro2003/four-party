@@ -5,13 +5,13 @@ import dev.fourparty.network.web.PublicId;
 import java.time.Instant;
 
 /**
- * A dispute as one member sees it (ADR 0036). The issuer sees its own {@code disputeId} and the
+ * A dispute as one member sees it (ADR 0036). The issuer sees its own {@code issuerDisputeId} and the
  * message id the network gave it ({@code nw-…}); the acquirer sees its own message id and the change
  * {@code sequence} it polls by; the operator sees both. Absent fields are omitted.
  */
 public record DisputeView(
         String id,
-        String disputeId,
+        String issuerDisputeId,
         String issuerId,
         String acquirerId,
         String originalMessageId,
@@ -44,10 +44,10 @@ public record DisputeView(
     }
 
     private static DisputeView of(
-            Dispute d, String disputeId, String issuer, String acquirer, String messageId, Long sequence) {
+            Dispute d, String issuerDisputeId, String issuer, String acquirer, String messageId, Long sequence) {
         return new DisputeView(
                 PublicId.encode(PublicId.DISPUTE, d.id()),
-                disputeId,
+                issuerDisputeId,
                 issuer,
                 acquirer,
                 messageId,

@@ -4,6 +4,10 @@
 ALTER TABLE members DROP CONSTRAINT members_acquirer_columns;
 ALTER TABLE members ADD CONSTRAINT members_acquirer_columns CHECK (role <> 'ACQUIRER' OR inbound_key_sha256 IS NOT NULL);
 
+-- Disputes reach an acquirer only once it has said it can settle dispute lines (a rollout guard: its
+-- settlement reports would otherwise carry line types it doesn't know). Issuers opt in by filing.
+ALTER TABLE members ADD COLUMN disputes_enabled boolean NOT NULL DEFAULT false;
+
 -- Every change to any dispute gets the next number: acquirers poll "everything after n".
 CREATE SEQUENCE dispute_changes;
 
@@ -62,6 +66,12 @@ ALTER TABLE clearing_records ADD CONSTRAINT clearing_records_batch_or_dispute CH
     CASE WHEN type IN ('SALE', 'REFUND')
          THEN clearing_batch_id IS NOT NULL AND issuer_batch_id IS NOT NULL AND dispute_id IS NULL
          ELSE clearing_batch_id IS NULL AND issuer_batch_id IS NULL AND dispute_id IS NOT NULL END);
+-- Acquirer record ids are unique among the acquirer's own records only. A dispute record's id is made
+-- by the network, in the same character set, so an acquirer could otherwise take it first and block the
+-- dispute's next step (C5 money review).
+ALTER TABLE clearing_records DROP CONSTRAINT clearing_records_acquirer_record_unique;
+CREATE UNIQUE INDEX clearing_records_acquirer_record_unique ON clearing_records (acquirer_id, acquirer_record_id)
+    WHERE dispute_id IS NULL;
 CREATE UNIQUE INDEX clearing_records_one_per_dispute_step ON clearing_records (dispute_id, type)
     WHERE dispute_id IS NOT NULL;
 

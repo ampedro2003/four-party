@@ -17,7 +17,7 @@ import org.springframework.stereotype.Repository;
 public class RegistryRepository {
 
     private static final String MEMBER_COLUMNS = """
-            m.id, m.code, m.name, m.role, m.status, m.endpoint, m.created_at,
+            m.id, m.code, m.name, m.role, m.status, m.endpoint, m.disputes_enabled, m.created_at,
             coalesce((SELECT array_agg(b.prefix ORDER BY b.prefix) FROM bin_ranges b WHERE b.issuer_id = m.id),
                      '{}') AS bins
             """;
@@ -82,6 +82,14 @@ public class RegistryRepository {
 
     void setStatus(UUID id, String status, Instant now) {
         jdbc.update("UPDATE members SET status = ?, updated_at = ? WHERE id = ?", status, Timestamp.from(now), id);
+    }
+
+    void setDisputesEnabled(UUID id, boolean enabled, Instant now) {
+        jdbc.update(
+                "UPDATE members SET disputes_enabled = ?, updated_at = ? WHERE id = ?",
+                enabled,
+                Timestamp.from(now),
+                id);
     }
 
     void setInboundKey(UUID id, String sha256, Instant now) {
@@ -174,6 +182,7 @@ public class RegistryRepository {
                 rs.getString("status"),
                 rs.getString("endpoint"),
                 Arrays.asList((String[]) bins.getArray()),
+                rs.getBoolean("disputes_enabled"),
                 rs.getTimestamp("created_at").toInstant());
     }
 

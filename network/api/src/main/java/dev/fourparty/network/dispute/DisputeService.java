@@ -79,6 +79,10 @@ public class DisputeService {
             DisputeRepository.Disputable sale = disputes.lockDisputable(issuer.id(), authorizationId)
                     .filter(d -> d.acquirerId() != null)
                     .orElseThrow(() -> new ApiException(ErrorCode.NOT_CLEARED, "No cleared sale has this message id."));
+            if (!sale.acquirerTakesDisputes()) {
+                throw new ApiException(
+                        ErrorCode.DISPUTES_NOT_SUPPORTED, "The acquirer of this sale doesn't take disputes yet.");
+            }
             if (!sale.currency().equals(f.currency())) {
                 throw new ApiException(ErrorCode.VALIDATION_FAILED, "A dispute is in the sale's currency.");
             }
@@ -116,7 +120,7 @@ public class DisputeService {
                 "REPRESENTED",
                 d -> d.closedReason() != null && d.closedReason().equals("ISSUER_ACCEPTED"),
                 (d, now) -> {
-                    disputes.update(d.id(), "CLOSED", null, "ACQUIRER_WON", "ISSUER_ACCEPTED", null, now);
+                    disputes.update(d.id(), d.status(), "CLOSED", null, "ACQUIRER_WON", "ISSUER_ACCEPTED", null, now);
                 });
     }
 
@@ -127,7 +131,7 @@ public class DisputeService {
                 "REPRESENTED",
                 d -> d.status().equals("ARBITRATION") || "ARBITRATION".equals(d.closedReason()),
                 (d, now) -> {
-                    disputes.update(d.id(), "ARBITRATION", null, null, null, null, now);
+                    disputes.update(d.id(), d.status(), "ARBITRATION", null, null, null, null, now);
                 });
     }
 
@@ -138,7 +142,7 @@ public class DisputeService {
                 "OPEN",
                 d -> "ACQUIRER_ACCEPTED".equals(d.closedReason()),
                 (d, now) -> {
-                    disputes.update(d.id(), "CLOSED", null, "ISSUER_WON", "ACQUIRER_ACCEPTED", null, now);
+                    disputes.update(d.id(), d.status(), "CLOSED", null, "ISSUER_WON", "ACQUIRER_ACCEPTED", null, now);
                     disputes.notifyIssuer(d, "CLOSED", now);
                 });
     }
@@ -152,6 +156,7 @@ public class DisputeService {
                 (d, now) -> {
                     disputes.update(
                             d.id(),
+                            d.status(),
                             "REPRESENTED",
                             evidence,
                             null,
@@ -171,7 +176,7 @@ public class DisputeService {
                 "ARBITRATION",
                 d -> "ARBITRATION".equals(d.closedReason()) && winner.equals(d.outcome()),
                 (d, now) -> {
-                    disputes.update(d.id(), "CLOSED", null, winner, "ARBITRATION", null, now);
+                    disputes.update(d.id(), d.status(), "CLOSED", null, winner, "ARBITRATION", null, now);
                     if (winner.equals("ISSUER_WON")) {
                         disputes.insertRecord(d, "ARBITRATION", recordId(d, "ARBITRATION"), now);
                     }
@@ -190,9 +195,9 @@ public class DisputeService {
                     return false;
                 }
                 if (d.status().equals("OPEN")) {
-                    disputes.update(d.id(), "CLOSED", null, "ISSUER_WON", "ACQUIRER_LATE", null, now);
+                    disputes.update(d.id(), d.status(), "CLOSED", null, "ISSUER_WON", "ACQUIRER_LATE", null, now);
                 } else {
-                    disputes.update(d.id(), "CLOSED", null, "ACQUIRER_WON", "ISSUER_LATE", null, now);
+                    disputes.update(d.id(), d.status(), "CLOSED", null, "ACQUIRER_WON", "ISSUER_LATE", null, now);
                 }
                 disputes.notifyIssuer(d, "CLOSED", now);
                 log.info(
@@ -238,7 +243,7 @@ public class DisputeService {
     /**
      * Runs one transition: the dispute must be the caller's ({@code mine}, else 404) and in state
      * {@code from}; if it is already where this step leads ({@code done}), it is returned unchanged;
-     * otherwise {@code 409 INVALID_TRANSITION}.
+     * otherwise {@code 409 INVALID_TRANSITION}, as is an answer after the deadline.
      */
     private Dispute step(
             UUID id,
@@ -254,7 +259,12 @@ public class DisputeService {
                 }
                 throw new ApiException(ErrorCode.INVALID_TRANSITION, "The dispute is " + d.status() + ".");
             }
-            apply.apply(d, clock.instant());
+            Instant now = clock.instant();
+            // Late answers lose, even before the sweeper gets to them (C5 money review).
+            if (d.deadline() != null && !d.deadline().isAfter(now)) {
+                throw new ApiException(ErrorCode.INVALID_TRANSITION, "The deadline to answer has passed.");
+            }
+            apply.apply(d, now);
             return disputes.find(id).orElseThrow();
         });
     }

@@ -55,7 +55,7 @@ public class ClearingRepository {
     Optional<UUID> acceptedRecord(UUID acquirerId, String recordId) {
         return jdbc
                 .queryForList(
-                        "SELECT id FROM clearing_records WHERE acquirer_id = ? AND acquirer_record_id = ?",
+                        "SELECT id FROM clearing_records WHERE acquirer_id = ? AND acquirer_record_id = ? AND dispute_id IS NULL",
                         UUID.class,
                         acquirerId,
                         recordId)

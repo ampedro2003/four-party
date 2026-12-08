@@ -105,6 +105,20 @@ public class RegistryService {
     }
 
     /**
+     * Whether an acquirer takes disputes (ADR 0036): until it does, issuers can't dispute its sales, so
+     * its settlement reports never carry dispute lines it can't read. Idempotent.
+     */
+    @Transactional
+    public Member setDisputesEnabled(String code, boolean enabled) {
+        Member member = registry.lock(code).orElseThrow(RegistryService::notFound);
+        if (member.isIssuer()) {
+            throw new ApiException(ErrorCode.NOT_AN_ACQUIRER, "Issuers take part in disputes by filing them.");
+        }
+        registry.setDisputesEnabled(member.id(), enabled, clock.instant());
+        return registry.find(code).orElseThrow();
+    }
+
+    /**
      * A new key for a member to call the network with: an acquirer's interface, or an issuer's API for
      * disputes (ADR 0036). The old one stops working when this commits.
      */

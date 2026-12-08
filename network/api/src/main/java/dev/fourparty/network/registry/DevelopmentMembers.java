@@ -24,7 +24,8 @@ public class DevelopmentMembers implements ApplicationRunner {
             String issuerEndpoint,
             String issuerOutboundKey,
             String issuerInboundKey,
-            String acquirerKey) {
+            String acquirerKey,
+            boolean acquirerDisputes) {
         @Override
         public String toString() {
             return "Properties[" + enabled + ", " + issuerEndpoint + ", key <hidden>]";
@@ -50,6 +51,7 @@ public class DevelopmentMembers implements ApplicationRunner {
         // A known development key instead of the generated one, so local tools can use it (never logged).
         registry.setMemberKey("stub-acquirer", properties.acquirerKey());
         registry.setMemberKey("cais", properties.issuerInboundKey());
+        registry.setDisputesEnabled("stub-acquirer", properties.acquirerDisputes());
         log.info("Development members ready: cais (BIN 489537), stub-acquirer");
     }
 }

@@ -22,7 +22,9 @@ info:
     cycle with no records is valid.
 
 
-    **Disputes** (ADR 0036): the operator sees every dispute and rules on those in `ARBITRATION`
+    **Disputes** (ADR 0036): an acquirer's sales can be disputed only once the operator turns disputes
+    on for it (`PUT /v1/members/{code}/disputes`, when the acquirer says it can settle dispute lines);
+    `DELETE` turns them off for new disputes. The operator sees every dispute and rules on those in `ARBITRATION`
     (issuer-api.yaml describes the lifecycle). Ruling the same way again returns the dispute; another
     ruling, or a ruling on a dispute not in arbitration, is `409 INVALID_TRANSITION`.
 
@@ -160,6 +162,46 @@ paths:
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/members/{code}/disputes:
+    parameters:
+      - $ref: '#/components/parameters/MemberCode'
+    put:
+      operationId: enableDisputes
+      tags: [Members]
+      summary: Let issuers dispute this acquirer's sales.
+      description: Idempotent. Errors `404 NOT_FOUND`, `409 NOT_AN_ACQUIRER`.
+      responses:
+        '200':
+          description: The member.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+    delete:
+      operationId: disableDisputes
+      tags: [Members]
+      summary: Stop new disputes on this acquirer's sales; open ones go on.
+      description: Idempotent. Errors `404 NOT_FOUND`, `409 NOT_AN_ACQUIRER`.
+      responses:
+        '200':
+          description: The member.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
   /v1/members/{code}/key-rotations:
@@ -519,6 +561,9 @@ components:
         issuedKey:
           type: string
           description: Only in the response that created an acquirer. Shown once.
+        disputesEnabled:
+          type: boolean
+          description: Acquirers only. Whether issuers may dispute its sales (ADR 0036).
         createdAt:
           $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
 

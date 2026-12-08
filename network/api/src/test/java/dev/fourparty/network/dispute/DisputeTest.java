@@ -81,6 +81,9 @@ class DisputeTest {
                 .body("{\"name\": \"Acquirer\", \"role\": \"ACQUIRER\"}")
                 .send();
         acquirerKey = issuedKey(acquirerCode);
+        api.put("/v1/members/" + acquirerCode + "/disputes")
+                .bearer(OPERATOR_KEY)
+                .send();
     }
 
     @AfterEach
@@ -108,7 +111,7 @@ class DisputeTest {
         String id = dispute.get("id").asString();
         assertThat(id).startsWith("dsp_");
         assertThat(dispute.get("status").asString()).isEqualTo("OPEN");
-        assertThat(dispute.get("disputeId").asString()).isEqualTo("d-1");
+        assertThat(dispute.get("issuerDisputeId").asString()).isEqualTo("d-1");
         assertThat(dispute.get("originalMessageId").asString()).startsWith("nw-");
         assertThat(dispute.has("respondBy")).isTrue();
 
@@ -117,7 +120,7 @@ class DisputeTest {
         JsonNode seen = find(changes.get("data"), id);
         assertThat(seen.get("originalMessageId").asString()).isEqualTo(auth);
         assertThat(seen.get("issuerId").asString()).isEqualTo(issuerCode);
-        assertThat(seen.has("disputeId")).isFalse();
+        assertThat(seen.has("issuerDisputeId")).isFalse();
         long after = changes.get("nextAfter").asLong();
         assertThat(ApiClient.json(acquirerGet("/acquirer/v1/disputes?after=" + after))
                         .get("data")
@@ -259,6 +262,25 @@ class DisputeTest {
         assertThat(report.get("gross").get("amountMinor").asLong()).isEqualTo(3_000);
         // Once the acquirer won, the sale can be refunded again.
         assertThat(refund(auth, 3_000)).isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void anAcquirerThatDoesNotTakeDisputesCantBeDisputed() {
+        String auth = authorizeAndClear(1_000);
+        JsonNode off = ApiClient.json(api.delete("/v1/members/" + acquirerCode + "/disputes")
+                .bearer(OPERATOR_KEY)
+                .send());
+        assertThat(off.get("disputesEnabled").asBoolean()).isFalse();
+
+        HttpResponse<String> refused = file("d-20", auth, 1_000, "FRAUD");
+
+        assertThat(refused.statusCode()).isEqualTo(422);
+        assertThat(code(refused)).isEqualTo("DISPUTES_NOT_SUPPORTED");
+        assertThat(api.put("/v1/members/" + issuerCode + "/disputes")
+                        .bearer(OPERATOR_KEY)
+                        .send()
+                        .statusCode())
+                .isEqualTo(409);
     }
 
     @Test
@@ -420,6 +442,107 @@ class DisputeTest {
                 .isEqualTo(200);
     }
 
+    @Test
+    void anAcquirerCantBlockARulingByTakingTheDisputeRecordsId() {
+        String auth = authorizeAndClear(4_000);
+        String other = authorizeAndClear(1_000);
+        String id = ApiClient.json(file("d-17", auth, 4_000, "FRAUD")).get("id").asString();
+        acquirerPost("/acquirer/v1/disputes/" + id + "/representment", "{\"evidence\": \"Receipt\"}", 200);
+        issuerPost("/issuer/v1/disputes/" + id + "/escalation", 200);
+
+        // The acquirer clears a 1-cent refund under the id the arbitration record will have.
+        JsonNode squat = ApiClient.json(api.post("/acquirer/v1/clearing-batches")
+                        .against(ApiClient.ACQUIRER)
+                        .bearer(acquirerKey)
+                        .body("""
+                                {"batchId": "b-%s", "records": [{"recordId": "%s-arbitration", "originalMessageId": "%s",
+                                 "amount": {"amountMinor": 1, "currency": "EUR"}, "type": "REFUND"}]}
+                                """.formatted(UUID.randomUUID(), id, other))
+                        .send())
+                .get("records")
+                .get(0);
+        assertThat(squat.get("status").asString()).isEqualTo("ACCEPTED");
+
+        HttpResponse<String> ruled = api.post("/v1/disputes/" + id + "/ruling")
+                .bearer(OPERATOR_KEY)
+                .body("{\"outcome\": \"ISSUER_WON\"}")
+                .send();
+        assertThat(ruled.statusCode()).isEqualTo(200);
+        assertThat(line(acquirerReport(closeCycle()), "ARBITRATION")
+                        .get("amount")
+                        .get("amountMinor")
+                        .asLong())
+                .isEqualTo(-4_000);
+    }
+
+    @Test
+    void aRefundRacingAFilingNeverLetsBothTakeTheLastEuro() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            String auth = authorizeAndClear(1_000);
+            String disputeId = "race-" + round;
+            var pool = Executors.newFixedThreadPool(2);
+            try {
+                Future<Integer> filing =
+                        pool.submit(() -> file(disputeId, auth, 1_000, "FRAUD").statusCode());
+                Future<String> refunded = pool.submit(() -> refund(auth, 1_000));
+                boolean filed = filing.get() == 201;
+                boolean refundAccepted = refunded.get().equals("ACCEPTED");
+                assertThat(filed && refundAccepted).as("round %d", round).isFalse();
+                assertThat(filed || refundAccepted).as("round %d", round).isTrue();
+            } finally {
+                pool.shutdown();
+            }
+        }
+    }
+
+    @Test
+    void racingAnswersLeaveOneOutcomeAndOneRecord() throws Exception {
+        String auth = authorizeAndClear(2_000);
+        String id = ApiClient.json(file("d-18", auth, 2_000, "FRAUD")).get("id").asString();
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> accept = pool.submit(() -> api.post("/acquirer/v1/disputes/" + id + "/acceptance")
+                    .against(ApiClient.ACQUIRER)
+                    .bearer(acquirerKey)
+                    .send()
+                    .statusCode());
+            Future<Integer> represent = pool.submit(() -> api.post("/acquirer/v1/disputes/" + id + "/representment")
+                    .against(ApiClient.ACQUIRER)
+                    .bearer(acquirerKey)
+                    .body("{\"evidence\": \"Receipt\"}")
+                    .send()
+                    .statusCode());
+            assertThat(List.of(accept.get(), represent.get())).containsExactlyInAnyOrder(200, 409);
+        } finally {
+            pool.shutdown();
+        }
+        long representments = jdbc.queryForObject(
+                "SELECT count(*) FROM clearing_records WHERE type = 'REPRESENTMENT' AND authorization_id = ?",
+                Long.class,
+                UUID.fromString(issuerMessageId(auth).substring(3)));
+        String status = ApiClient.json(issuerGet("/issuer/v1/disputes/" + id))
+                .get("status")
+                .asString();
+        assertThat(representments).isEqualTo(status.equals("REPRESENTED") ? 1 : 0);
+    }
+
+    @Test
+    void anAnswerAfterTheDeadlineIsRefusedEvenBeforeTheSweeper() {
+        String id = ApiClient.json(file("d-19", authorizeAndClear(1_000), 1_000, "FRAUD"))
+                .get("id")
+                .asString();
+        jdbc.update(
+                "UPDATE disputes SET respond_by = now() - interval '1 second' WHERE id = ?",
+                dev.fourparty.network.web.PublicId.decode("dsp", id).orElseThrow());
+
+        assertThat(code(acquirerPost("/acquirer/v1/disputes/" + id + "/representment", "{\"evidence\": \"x\"}", 409)))
+                .isEqualTo("INVALID_TRANSITION");
+        assertThat(ApiClient.json(issuerGet("/issuer/v1/disputes/" + id))
+                        .get("status")
+                        .asString())
+                .isEqualTo("OPEN");
+    }
+
     // --- Helpers.
 
     private String issuedKey(String member) {
@@ -479,7 +602,7 @@ class DisputeTest {
 
     private static String body(String disputeId, String messageId, long amount, String currency, String reason) {
         return """
-                {"disputeId": "%s", "originalMessageId": "%s", "amount": {"amountMinor": %d, "currency": "%s"},
+                {"issuerDisputeId": "%s", "originalMessageId": "%s", "amount": {"amountMinor": %d, "currency": "%s"},
                  "reasonCode": "%s", "note": "Cardholder says so"}
                 """.formatted(disputeId, messageId, amount, currency, reason);
     }

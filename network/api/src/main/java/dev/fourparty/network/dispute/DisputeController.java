@@ -42,7 +42,7 @@ public class DisputeController {
             @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency) {}
 
     public record FileRequest(
-            @NotNull @Pattern(regexp = ID) String disputeId,
+            @NotNull @Pattern(regexp = ID) String issuerDisputeId,
             @NotNull @Pattern(regexp = ID) String originalMessageId,
             @NotNull @Valid Amount amount,
 
@@ -69,7 +69,7 @@ public class DisputeController {
         DisputeService.Filed filed = disputes.file(
                 IssuerKeyFilter.issuer(http),
                 new DisputeService.Filing(
-                        body.disputeId(),
+                        body.issuerDisputeId(),
                         body.originalMessageId(),
                         body.amount().amountMinor(),
                         body.amount().currency(),

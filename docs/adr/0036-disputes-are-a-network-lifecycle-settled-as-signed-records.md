@@ -40,6 +40,12 @@ refunds, with no interchange and no scheme fees:
 They carry the dispute's id and no clearing batch. Report lines gain `disputeId`. The positions,
 reports, reconciliation and signed-amount rules of ADR 0029 and ADR 0033 apply unchanged.
 
+**Rollout:** dispute lines are new line types in settlement reports, and a member that can't read them
+would refuse a whole report. So the operator turns disputes on per acquirer
+(`PUT /v1/members/{code}/disputes`) once it can settle them; until then its sales can't be disputed
+(`422 DISPUTES_NOT_SUPPORTED`). An issuer opts in by filing. The specs also say what to do with a line
+of an unknown type: its sign is authoritative; book it and set it aside.
+
 **Who can file:** the issuer of a cleared sale, for at most what was cleared less refunds and earlier
 disputes. Reason codes: `FRAUD`, `NOT_RECEIVED`, `NOT_AS_DESCRIBED`, `DUPLICATE`, `CANCELLED`.
 
@@ -53,9 +59,10 @@ disputes. Reason codes: `FRAUD`, `NOT_RECEIVED`, `NOT_AS_DESCRIBED`, `DUPLICATE`
 - **Acquirers pull** (`GET /acquirer/v1/disputes?after=<sequence>`), as they pull settlement reports:
   every change gets a new sequence number, so a poller resumes exactly where it stopped.
 
-**Idempotency:** the issuer names each dispute (`disputeId`, its own id, like a clearing `batchId`):
+**Idempotency:** the issuer names each dispute (`issuerDisputeId`, its own id, like a clearing `batchId`):
 the same id and body replays, another body is `422`. Accept, represent, escalate and rule repeat
-safely: the same action on a dispute already there returns it; another is `409 INVALID_TRANSITION`.
+safely: the same action on a dispute already there returns it; another, or an answer after the deadline, is `409 INVALID_TRANSITION`. Change numbers are taken
+under one lock held to commit, so they follow commit order and a poller never skips a change.
 
 **At the members:** the neobank (N6) files the chargeback when the cardholder disputes in the app,
 credits them provisionally, and lets them accept or escalate a representment; the processor (PR7)
@@ -68,3 +75,6 @@ submit evidence before the deadline.
 - Disputes reuse settlement end to end; a dispute record is just a signed line.
 - Issuers now hold a network key; the development bootstrap gives Cais one.
 - Simplified on purpose: one representment, no pre-arbitration, no dispute fees, evidence as text.
+  A chargeback doesn't move interchange back (a refund does): the issuer keeps the sale's interchange.
+- Every dispute change in the network is serialised by one lock; fine at this scale, a partitioned
+  sequence later if it isn't.

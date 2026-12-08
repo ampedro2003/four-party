@@ -62,3 +62,5 @@ network:
     # The key Cais calls the network's issuer API with (disputes, ADR 0036).
     issuer-inbound-key: ${NETWORK_CAIS_INBOUND_KEY:dev-cais-network-key-change-me}
     acquirer-key: ${NETWORK_STUB_ACQUIRER_KEY:dev-acquirer-key-change-me}
+    # Whether the stub acquirer takes disputes (ADR 0036): on once the processor reads dispute lines (PR7).
+    acquirer-disputes: ${NETWORK_STUB_ACQUIRER_DISPUTES:false}

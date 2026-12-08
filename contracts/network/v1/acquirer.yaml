@@ -59,7 +59,7 @@ info:
 
     **Settlement** (ADR 0029): when a settlement cycle closes, the network makes one report per acquirer
     and currency, which the acquirer reads (the network doesn't push to acquirers). Each line is an
-    accepted clearing record with its interchange (paid by the acquirer to the issuer) and the
+    accepted clearing record, or a dispute record once the acquirer takes disputes (below), with its interchange (paid by the acquirer to the issuer) and the
     acquirer's scheme fee, both basis points of the amount rounded half up to a minor unit. A refund
     line's amount and interchange are negative (the money goes back to the cardholder, and the issuer
     returns the interchange); its
@@ -67,15 +67,20 @@ info:
     negative (it then pays). Reports never change once made.
 
 
-    **Disputes** (ADR 0036): an issuer may dispute a cleared sale (see issuer-api.yaml for the
-    lifecycle). The acquirer polls `GET /v1/disputes?after=<sequence>`: every change to any of its
-    disputes gets a new, larger `sequence`, so polling with the last `nextAfter` returns exactly what
-    changed since, oldest first, each dispute as it is now. The acquirer has until `respondBy` to
-    **accept** a chargeback (`CLOSED`, `ISSUER_WON`) or **represent** it with evidence; silence loses.
-    Repeating either returns the dispute as it is; either on a dispute in another state is
-    `409 INVALID_TRANSITION`. Dispute money settles with no interchange and no scheme fees:
+    **Disputes** (ADR 0036): once the network's operator has turned disputes on for the acquirer (it
+    asks for this when it can settle dispute lines), an issuer may dispute its cleared sales (see
+    issuer-api.yaml for the lifecycle); until then there are no dispute lines in its reports. The acquirer polls `GET /v1/disputes?after=<sequence>`: every change to any of its
+    disputes gets a new, larger `sequence`, numbered in the order changes commit, so polling with the
+    last `nextAfter` returns exactly what changed since, oldest first, each dispute as it is now. The
+    acquirer has until `respondBy` to **accept** a chargeback (`CLOSED`, `ISSUER_WON`) or **represent**
+    it with evidence; silence loses. Repeating either returns the dispute as it is; either on a dispute
+    in another state, or after `respondBy`, is `409 INVALID_TRANSITION`. Dispute money settles with no interchange and no scheme fees:
     `CHARGEBACK` and `ARBITRATION` lines are negative (the acquirer pays), `REPRESENTMENT` positive.
-    Their lines carry `disputeId`; their `recordId` is made by the network from the dispute's id.
+    Their lines carry `disputeId` (reconcile them by it); their `recordId` is made by the network, the
+    dispute's id and the lowercased type (`dsp_…-chargeback`, `-representment`, `-arbitration`), and
+    doesn't clash with the acquirer's own record ids. The report's `rates` don't apply to them. A line
+    of a `type` the acquirer doesn't know still carries money: the sign of its `amount` is
+    authoritative, so book it and set it aside for a human rather than refuse the report.
 
 
     Authentication: `Authorization: Bearer <key>`, the key the network issued to the acquirer
