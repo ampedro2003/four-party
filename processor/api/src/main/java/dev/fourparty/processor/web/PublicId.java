@@ -23,6 +23,7 @@ public final class PublicId {
     public static final String REFUND = "re";
     public static final String WEBHOOK_ENDPOINT = "we";
     public static final String EVENT = "evt";
+    public static final String DISPUTE = "dp";
 
     private static final String ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     private static final int LENGTH = 26;

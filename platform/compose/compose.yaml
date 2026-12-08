@@ -82,6 +82,8 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://network-db:5432/network
       NETWORK_CAIS_ENDPOINT: http://neobank:8080/network
+      # The processor settles dispute lines (PR7), so the stub acquirer takes disputes (ADR 0036).
+      NETWORK_STUB_ACQUIRER_DISPUTES: "true"
     ports:
       - "8081:8081"
     depends_on:

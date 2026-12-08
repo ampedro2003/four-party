@@ -128,6 +128,8 @@ identifiers instead of a header; that is defined in the network spec (C2).
 - **Breaking** changes (removed or renamed field, new required field, changed type or meaning,
   changed status code) need an ADR and a new major version.
 - Clients must tolerate new enum values in responses (treat unknown values as "other").
+- Clients must skip an event whose `type` they don't know without decoding its `data.object`: a new
+  kind of object in an event is additive (ADR 0037).
 
 ## 10. Headers
 

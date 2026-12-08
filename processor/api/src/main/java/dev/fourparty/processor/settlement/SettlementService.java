@@ -1,6 +1,7 @@
 package dev.fourparty.processor.settlement;
 
 import dev.fourparty.processor.clearing.ClearingService;
+import dev.fourparty.processor.dispute.DisputeService;
 import dev.fourparty.processor.payment.NetworkClient;
 import dev.fourparty.processor.payment.PaymentEvents;
 import dev.fourparty.processor.webhook.WebhookEvents;
@@ -42,6 +43,7 @@ public class SettlementService {
     static final int MAX_PAGES = 20;
 
     private final SettlementRepository reports;
+    private final DisputeService disputes;
     private final Ledger ledger;
     private final NetworkClient network;
     private final PaymentEvents paymentEvents;
@@ -52,6 +54,7 @@ public class SettlementService {
 
     SettlementService(
             SettlementRepository reports,
+            DisputeService disputes,
             Ledger ledger,
             NetworkClient network,
             PaymentEvents paymentEvents,
@@ -60,6 +63,7 @@ public class SettlementService {
             JsonMapper json,
             Clock clock) {
         this.reports = reports;
+        this.disputes = disputes;
         this.ledger = ledger;
         this.network = network;
         this.paymentEvents = paymentEvents;
@@ -82,6 +86,10 @@ public class SettlementService {
      * (logged as an alert), and the next poll starts again from there. Returns what it booked.
      */
     public List<Booked> poll() {
+        // Disputes first, so a report's dispute lines name disputes we know (PR7). If that fails,
+        // reports are still booked: a line of a dispute we don't know goes to SUSPENSE, and so does
+        // every later step of it (EARLIER_STEP_UNSETTLED), so the merchant is never moved twice.
+        pollDisputes();
         List<String> unseen = new ArrayList<>();
         String cursor = null;
         boolean complete = false;
@@ -118,6 +126,7 @@ public class SettlementService {
                 break;
             }
             try {
+                knowDisputesOf(report.get());
                 book(report.get()).ifPresent(booked::add);
             } catch (RuntimeException e) {
                 log.error("ALERT: settlement report {} couldn't be booked; trying next poll", id, e);
@@ -125,6 +134,27 @@ public class SettlementService {
             }
         }
         return booked;
+    }
+
+    private void pollDisputes() {
+        try {
+            disputes.poll();
+        } catch (RuntimeException e) {
+            log.error("ALERT: dispute changes couldn't be applied; booking settlement reports anyway", e);
+        }
+    }
+
+    /**
+     * Before booking, polls disputes again if the report names one we don't know: it may have opened
+     * after the first poll and before the report's cycle closed.
+     */
+    private void knowDisputesOf(NetworkClient.SettlementReport report) {
+        boolean unknown = report.lines().stream()
+                .anyMatch(l ->
+                        l.disputeId() != null && reports.dispute(l.disputeId()).isEmpty());
+        if (unknown) {
+            pollDisputes();
+        }
     }
 
     Optional<Booked> book(NetworkClient.SettlementReport report) {
@@ -159,15 +189,24 @@ public class SettlementService {
         long receivable = r.grossMinor() - r.interchangeMinor() - r.schemeFeeMinor();
         return !r.lines().isEmpty()
                 && r.lines().size() == r.recordCount()
-                // A sale's amount is positive, a refund's negative (ADR 0033).
-                && r.lines().stream()
-                        .allMatch(l -> l.currency().equals(r.currency())
-                                && (l.refund() ? l.amountMinor() < 0 : l.amountMinor() > 0))
+                // Every line moves money, signed by its type (ADRs 0033, 0036); a type added later is
+                // signed by its amount, which acquirer.yaml says is authoritative.
+                && r.lines().stream().allMatch(l -> l.currency().equals(r.currency()) && signedAsItsType(l))
                 && gross == r.grossMinor()
                 && interchange == r.interchangeMinor()
                 && fees == r.schemeFeeMinor()
                 && r.netMinor() == Math.abs(receivable)
                 && r.direction().equals(receivable >= 0 ? "RECEIVE" : "PAY");
+    }
+
+    static final java.util.Set<String> DISPUTE_STEPS = java.util.Set.of("CHARGEBACK", "REPRESENTMENT", "ARBITRATION");
+
+    private static boolean signedAsItsType(NetworkClient.SettlementLine l) {
+        return switch (l.type()) {
+            case "SALE", "REPRESENTMENT" -> l.amountMinor() > 0;
+            case "REFUND", "CHARGEBACK", "ARBITRATION" -> l.amountMinor() < 0;
+            default -> l.amountMinor() != 0;
+        };
     }
 
     /** The network's fee rule (ADR 0029), which we use for our own charge too. */
@@ -184,12 +223,15 @@ public class SettlementService {
 
     /**
      * What one line pays: a merchant's payment (with our charge), a merchant's refund (no charge: we keep
-     * the one on the sale, ADR 0033), or SUSPENSE (neither).
+     * the one on the sale, ADR 0033), a step of a dispute of one (no charge, PR7), or SUSPENSE (none).
      */
     private record Decision(
-            SettlementRepository.PaymentForLine payment, SettlementRepository.RefundForLine refund, long mscMinor) {
+            SettlementRepository.PaymentForLine payment,
+            SettlementRepository.RefundForLine refund,
+            SettlementRepository.DisputeForLine dispute,
+            long mscMinor) {
         UUID merchantId() {
-            return payment != null ? payment.merchantId() : refund.merchantId();
+            return payment != null ? payment.merchantId() : refund != null ? refund.merchantId() : dispute.merchantId();
         }
     }
 
@@ -212,17 +254,29 @@ public class SettlementService {
         List<Decision> decisions = new ArrayList<>();
         Map<UUID, MerchantShare> shares = new LinkedHashMap<>();
         Set<String> seen = new HashSet<>();
+        // What this report has paid so far ("sale:<payment>", "<dispute>:<step>"): a dispute step may
+        // follow the step it undoes in the same report (the network lists records as they happened).
+        Set<String> paidHere = new HashSet<>();
         long msc = 0;
         long suspenseMinor = 0;
         for (NetworkClient.SettlementLine line : r.lines()) {
             Decision decision;
-            if (refundId(line.recordId()).isPresent()) {
+            if (!line.type().equals("SALE") && !line.refund() && !DISPUTE_STEPS.contains(line.type())) {
+                // A type added after us: booked as reported, to SUSPENSE, for a human (acquirer.yaml).
+                seen.add(line.clearingId());
+                differences.add(new Difference(line.clearingId(), "UNKNOWN_TYPE"));
+                decision = null;
+            } else if (DISPUTE_STEPS.contains(line.type())) {
+                decision = disputable(line, seen, paidHere, differences)
+                        .map(dispute -> new Decision(null, null, dispute, 0))
+                        .orElse(null);
+            } else if (refundId(line.recordId()).isPresent()) {
                 decision = refundable(r, line, seen, differences, now)
-                        .map(refund -> new Decision(null, refund, 0))
+                        .map(refund -> new Decision(null, refund, null, 0))
                         .orElse(null);
             } else {
                 decision = payable(r, line, seen, differences, now)
-                        .map(payment -> new Decision(payment, null, fee(line.amountMinor(), payment.mscBps())))
+                        .map(payment -> new Decision(payment, null, null, fee(line.amountMinor(), payment.mscBps())))
                         .orElse(null);
             }
             if (decision == null) {
@@ -232,11 +286,18 @@ public class SettlementService {
             }
             MerchantShare share = shares.computeIfAbsent(decision.merchantId(), m -> new MerchantShare());
             share.creditMinor += line.amountMinor() - decision.mscMinor();
-            if (decision.payment() != null) {
-                share.lines++; // a payout's paymentCount counts its sales; refunds are listed apart
+            if (decision.payment() != null || decision.dispute() != null) {
+                // A payout's paymentCount counts the payments it moves: sales and dispute steps (so a
+                // payout of a representment alone counts one). Refunds are listed apart.
+                share.lines++;
             }
             decisions.add(decision);
             msc += decision.mscMinor();
+            if (decision.payment() != null) {
+                paidHere.add("sale:" + decision.payment().id());
+            } else if (decision.dispute() != null) {
+                paidHere.add(decision.dispute().id() + ":" + line.type());
+            }
         }
 
         List<Ledger.Entry> entries = new ArrayList<>();
@@ -294,13 +355,25 @@ public class SettlementService {
             NetworkClient.SettlementLine line = r.lines().get(i);
             Decision decision = decisions.get(i);
             if (decision == null) {
-                reports.insertLine(r.reportId(), i + 1, line, null, null, null, 0);
+                reports.insertLine(r.reportId(), i + 1, line, null, null, null, null, 0);
                 continue;
             }
             UUID payout = shares.get(decision.merchantId()).payout;
+            if (decision.dispute() != null) {
+                reports.insertLine(
+                        r.reportId(),
+                        i + 1,
+                        line,
+                        null,
+                        null,
+                        decision.dispute().id(),
+                        payout,
+                        0);
+                continue;
+            }
             if (decision.refund() != null) {
                 UUID refundId = decision.refund().id();
-                reports.insertLine(r.reportId(), i + 1, line, null, refundId, payout, 0);
+                reports.insertLine(r.reportId(), i + 1, line, null, refundId, null, payout, 0);
                 if (!reports.markRefundSucceeded(refundId, r.reportId(), now)) {
                     throw new IllegalStateException("Refund " + refundId + " changed while settling");
                 }
@@ -308,7 +381,7 @@ public class SettlementService {
                 continue;
             }
             UUID paymentId = decision.payment().id();
-            reports.insertLine(r.reportId(), i + 1, line, paymentId, null, payout, decision.mscMinor());
+            reports.insertLine(r.reportId(), i + 1, line, paymentId, null, null, payout, decision.mscMinor());
             if (!reports.markSettled(paymentId, r.reportId(), now)) {
                 throw new IllegalStateException("Payment " + paymentId + " changed while settling");
             }
@@ -469,6 +542,62 @@ public class SettlementService {
         return Optional.of(refund);
     }
 
+    /**
+     * The dispute a line settles a step of, if the merchant can be charged or paid for it (PR7): one of
+     * ours with a payment, the line's amount exactly the dispute's (negative for a chargeback or an
+     * arbitration, positive for a representment), and the step not paid before. Anything else goes to
+     * SUSPENSE: the merchant is never charged more than its payment's dispute. Interchange and fees must
+     * be zero (ADR 0036); a difference there is flagged, and the line is paid as reported.
+     */
+    private Optional<SettlementRepository.DisputeForLine> disputable(
+            NetworkClient.SettlementLine line, Set<String> seen, Set<String> paidHere, List<Difference> differences) {
+        String clearingId = line.clearingId();
+        if (!seen.add(clearingId)) {
+            differences.add(new Difference(clearingId, "DUPLICATE_LINE"));
+            return Optional.empty();
+        }
+        if (line.interchangeMinor() != 0) {
+            differences.add(new Difference(clearingId, "INTERCHANGE_MISMATCH"));
+        }
+        if (line.schemeFeeMinor() != 0) {
+            differences.add(new Difference(clearingId, "SCHEME_FEE_MISMATCH"));
+        }
+        Optional<SettlementRepository.DisputeForLine> found = reports.dispute(line.disputeId());
+        if (found.isEmpty()) {
+            differences.add(new Difference(clearingId, "UNKNOWN_DISPUTE"));
+            return Optional.empty();
+        }
+        SettlementRepository.DisputeForLine d = found.get();
+        if (d.merchantId() == null) {
+            differences.add(new Difference(clearingId, "UNKNOWN_PAYMENT"));
+            return Optional.empty();
+        }
+        if (reports.disputeStepSettled(d.id(), line.type())) {
+            differences.add(new Difference(clearingId, "ALREADY_SETTLED"));
+            return Optional.empty();
+        }
+        // Each step undoes the one before it, so the merchant is moved only if that one moved it: no
+        // representment for a chargeback it never paid, no chargeback of a sale it was never paid.
+        boolean earlierPaid = switch (line.type()) {
+            case "CHARGEBACK" -> paidHere.contains("sale:" + d.paymentId()) || reports.salePaid(d.paymentId());
+            case "REPRESENTMENT" ->
+                paidHere.contains(d.id() + ":CHARGEBACK") || reports.disputeStepSettled(d.id(), "CHARGEBACK");
+            case "ARBITRATION" ->
+                paidHere.contains(d.id() + ":REPRESENTMENT") || reports.disputeStepSettled(d.id(), "REPRESENTMENT");
+            default -> true;
+        };
+        if (!earlierPaid) {
+            differences.add(new Difference(clearingId, "EARLIER_STEP_UNSETTLED"));
+            return Optional.empty();
+        }
+        long expected = line.type().equals("REPRESENTMENT") ? d.amountMinor() : -d.amountMinor();
+        if (line.amountMinor() != expected || !d.currency().equals(line.currency())) {
+            differences.add(new Difference(clearingId, "AMOUNT_MISMATCH"));
+            return Optional.empty();
+        }
+        return found;
+    }
+
     // --- Payouts, for the merchant API.
 
     public record Payout(
@@ -488,7 +617,8 @@ public class SettlementService {
      * One line of a payout: a payment (what was settled, our charge, what the merchant got), or a refund
      * of one (negative amount, no charge).
      */
-    public record PayoutPayment(UUID paymentId, UUID refundId, long amountMinor, long feeMinor) {}
+    public record PayoutPayment(
+            UUID paymentId, UUID refundId, UUID disputeId, String type, long amountMinor, long feeMinor) {}
 
     public List<Payout> payouts(UUID merchantId) {
         return reports.payouts(merchantId, 50).stream()
@@ -502,7 +632,8 @@ public class SettlementService {
 
     public List<PayoutPayment> payoutPayments(UUID payoutId) {
         return reports.payoutLines(payoutId).stream()
-                .map(l -> new PayoutPayment(l.paymentId(), l.refundId(), l.amountMinor(), l.mscMinor()))
+                .map(l -> new PayoutPayment(
+                        l.paymentId(), l.refundId(), l.disputeId(), l.type(), l.amountMinor(), l.mscMinor()))
                 .toList();
     }
 

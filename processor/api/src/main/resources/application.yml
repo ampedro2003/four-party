@@ -54,6 +54,11 @@ processor:
     # How often the network's settlement reports are read (ADR 0031).
     poll-enabled: true
     poll-interval: ${PROCESSOR_SETTLEMENT_POLL_INTERVAL:PT5M}
+  disputes:
+    # How often the network's dispute changes are read (PR7 design). Settlement reads them first too,
+    # so a dispute line never names a dispute we haven't heard of.
+    poll-enabled: true
+    poll-interval: ${PROCESSOR_DISPUTES_POLL_INTERVAL:PT5S}
   webhooks:
     # Deliveries to merchants' endpoints (ADR 0034): checked every second, 10 s per attempt, retried
     # after 5 s doubling up to an hour, 12 attempts (about 4 hours) before giving up.

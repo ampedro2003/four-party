@@ -18,7 +18,7 @@ class PaymentRepository {
             id, merchant_id, reference, amount_minor, currency, entry_mode, card_bin, card_last4, exp_month,
             exp_year, status, response_code, authorization_code, decline_reason, created_at, updated_at,
             captured_amount_minor, clearing_status, clearing_id, clearing_rejection, settled_at,
-            refunded_amount_minor AS refunded_minor
+            refunded_amount_minor AS refunded_minor, disputed_amount_minor AS disputed_minor
             """;
 
     /**
@@ -29,7 +29,7 @@ class PaymentRepository {
     boolean reserveRefund(UUID paymentId, long amountMinor) {
         return jdbc.update("""
                 UPDATE payments SET refunded_amount_minor = refunded_amount_minor + ?
-                WHERE id = ? AND refunded_amount_minor + ? <= captured_amount_minor
+                WHERE id = ? AND refunded_amount_minor + disputed_amount_minor + ? <= captured_amount_minor
                 """, amountMinor, paymentId, amountMinor) == 1;
     }
 
@@ -293,7 +293,8 @@ class PaymentRepository {
                 rs.getTimestamp("settled_at") == null
                         ? null
                         : rs.getTimestamp("settled_at").toInstant(),
-                rs.getLong("refunded_minor"));
+                rs.getLong("refunded_minor"),
+                rs.getLong("disputed_minor"));
     }
 
     /** Whether a refund was made with this key: refunds share the payment operations' key space. */
