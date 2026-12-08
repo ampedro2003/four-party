@@ -20,12 +20,14 @@ import time
 import uuid
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "demo"))
-from m1_check import TERMINAL, TILL, Customer, call, expect  # noqa: E402
+from m1_check import NEOBANK, TERMINAL, TILL, Customer, call, expect  # noqa: E402
 
 NAMESPACE = os.environ.get("NAMESPACE", "four-party")
 WORKERS = int(os.environ.get("WORKERS", "2"))
 RESTARTS = ["neobank", "network", "processor", "till", "terminal"]
 AMOUNT = 10  # €0.10: never ends in .13, the sandbox's late answer (M1)
+PACE = 0.25  # seconds between one worker's payments: five rollouts take minutes, the money must last
+TOP_UPS = 9  # €100 each on top of the customer's first: about €1,000, well under the card's €2,000 a day
 
 
 class Load:
@@ -41,6 +43,7 @@ class Load:
     def run(self):
         while not self.stop.is_set():
             outcome = self.one()
+            self.stop.wait(PACE)
             with self.lock:
                 if outcome is None:
                     self.approved += 1
@@ -77,6 +80,10 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     print("Setting up a Cais customer")
     customer = Customer()
+    for _ in range(TOP_UPS):
+        status, _, _ = call("POST", f"{NEOBANK}/v1/accounts/{customer.account}/top-ups",
+                            {"amount": {"amountMinor": 10_000, "currency": "EUR"}}, customer.token, str(uuid.uuid4()))
+        expect(status in (200, 201), "they add another €100", status)
     start = customer.balance()
 
     load = Load(customer.card)
