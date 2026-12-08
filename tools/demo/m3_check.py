@@ -185,9 +185,9 @@ def run(secret):
     arrived = eventually(lambda: all(oid in object_ids(t) for t, oid in wanted.items()), 30, 0.5)
     expect(arrived, "payment, refund and payout events arrived", sorted({d["headers"]["Mooring-Event-Type"] for d in Receiver.deliveries}))
     expect(all(signed(d, secret) for d in Receiver.deliveries), "every delivery's signature checks out")
-    for d in [d for d in Receiver.deliveries if d["answered"] == 200]:
-        status, logged, _ = merchant("GET", f"/v1/events/{d['headers']['Mooring-Event-Id']}")
-        expect(status == 200 and logged == json.loads(d["body"]), "the event log serves what was delivered", logged)
+    mismatched = [d["headers"]["Mooring-Event-Id"] for d in Receiver.deliveries if d["answered"] == 200
+                  and merchant("GET", f"/v1/events/{d['headers']['Mooring-Event-Id']}")[1] != json.loads(d["body"])]
+    expect(not mismatched, "the event log serves exactly what was delivered", mismatched)
 
     print("9. A delivery the endpoint fails is sent again")
     Receiver.failures = 1
