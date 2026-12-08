@@ -15,6 +15,7 @@ export type MerchantCategory = components["schemas"]["MerchantCategory"];
 export type UpdateCard = components["schemas"]["UpdateCardRequest"];
 export type Dispute = components["schemas"]["Dispute"];
 export type DisputeReason = components["schemas"]["DisputeReason"];
+export type FxQuote = components["schemas"]["FxQuote"];
 export type Problem = {
   code: string;
   title: string;

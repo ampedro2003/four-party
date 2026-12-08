@@ -34,6 +34,28 @@ public class AccountService {
         return accounts.saveAndFlush(Account.customer(userId, properties.mainCurrency(), iban, now));
     }
 
+    /**
+     * Opens an account in another currency (N7), with no IBAN: money reaches it by exchange. In the
+     * IdempotentExecutor's transaction (MANDATORY). One per currency, by the unique index; asking again
+     * for one the user has is {@code 409 ACCOUNT_ALREADY_OPEN}.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Account openCurrencyAccount(UUID userId, String currency, java.util.Set<String> supported, Instant now) {
+        if (!supported.contains(currency)) {
+            throw new ApiException(ErrorCode.CURRENCY_NOT_SUPPORTED, currency + " isn't a currency Cais holds.");
+        }
+        if (accounts.findCustomerAccounts(userId).stream()
+                .anyMatch(a -> a.currency().equals(currency))) {
+            throw new ApiException(ErrorCode.ACCOUNT_ALREADY_OPEN, "You already have a " + currency + " account.");
+        }
+        try {
+            return accounts.saveAndFlush(Account.customer(userId, currency, null, now));
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            // Another request opened it a moment ago (the unique index on user and currency).
+            throw new ApiException(ErrorCode.ACCOUNT_ALREADY_OPEN, "You already have a " + currency + " account.");
+        }
+    }
+
     @Transactional(readOnly = true)
     public List<Account> list(UUID userId) {
         return accounts.findCustomerAccounts(userId);
