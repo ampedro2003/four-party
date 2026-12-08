@@ -26,5 +26,7 @@ public enum TransactionType {
      */
     CARD_CLEARING,
     /** Internal only: a settlement report booked (N5): owed to the network, interchange, fees, paid. */
-    CARD_SETTLEMENT
+    CARD_SETTLEMENT,
+    /** A merchant's refund (ADR 0033): what we will get from the network, credited to the customer. */
+    CARD_REFUND
 }

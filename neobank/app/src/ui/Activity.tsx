@@ -64,6 +64,7 @@ function iconFor(transaction: Transaction) {
     case "CARD_CLEARING":
       return "card";
     case "CARD_PAYMENT_REVERSAL":
+    case "CARD_REFUND":
       return "arrowIn";
     default:
       return transaction.direction === "CREDIT" ? "arrowIn" : "card";

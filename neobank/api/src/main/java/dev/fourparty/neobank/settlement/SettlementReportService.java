@@ -57,8 +57,18 @@ public class SettlementReportService {
         this.clock = clock;
     }
 
+    /** A refund line's amount and interchange are negative, its scheme fee positive (ADR 0033). */
     public record Line(
-            String clearingId, String currency, long amountMinor, long interchangeMinor, long schemeFeeMinor) {}
+            String clearingId,
+            String currency,
+            long amountMinor,
+            long interchangeMinor,
+            long schemeFeeMinor,
+            boolean refund) {
+        public Line(String clearingId, String currency, long amountMinor, long interchangeMinor, long schemeFeeMinor) {
+            this(clearingId, currency, amountMinor, interchangeMinor, schemeFeeMinor, false);
+        }
+    }
 
     /** Thrown for a report whose money is not all in the report's currency (N5 review). */
     public static ApiException mixedCurrencies(String reportId) {
@@ -121,8 +131,9 @@ public class SettlementReportService {
                 && interchange == r.interchangeMinor()
                 && fees == r.schemeFeeMinor()
                 && r.lines().size() == r.recordCount()
-                // Every line is a payment, so it has an amount (a zero gross could not be booked).
-                && r.lines().stream().allMatch(l -> l.amountMinor() > 0)
+                // Every line is a payment or a refund, so it has an amount: positive for a sale,
+                // negative for a refund (ADR 0033).
+                && r.lines().stream().allMatch(l -> l.refund() ? l.amountMinor() < 0 : l.amountMinor() > 0)
                 && r.lines().stream().allMatch(l -> l.currency().equals(r.currency()))
                 && r.netMinor() == Math.abs(payable)
                 && r.direction().equals(payable > 0 ? "PAY" : "RECEIVE");
@@ -148,14 +159,20 @@ public class SettlementReportService {
             } else if (reports.settledInAnotherReport(line.clearingId(), r.reportId())) {
                 // Booked anyway, as the report says; invariant 13 still holds, the difference is for a human.
                 differences.add(new Difference(line.clearingId(), "ALREADY_SETTLED"));
-            } else if (ours.get().amountMinor() != line.amountMinor()
+            } else if (ours.get().refund() != line.refund()
+                    || (ours.get().refund()
+                                    ? -ours.get().amountMinor()
+                                    : ours.get().amountMinor())
+                            != line.amountMinor()
                     || !ours.get().currency().equals(line.currency())) {
                 differences.add(new Difference(line.clearingId(), "AMOUNT_MISMATCH"));
             }
-            if (line.interchangeMinor() != fee(line.amountMinor(), r.interchangeBps())) {
+            long magnitude = Math.abs(line.amountMinor());
+            long interchange = fee(magnitude, r.interchangeBps());
+            if (line.interchangeMinor() != (line.refund() ? -interchange : interchange)) {
                 differences.add(new Difference(line.clearingId(), "INTERCHANGE_MISMATCH"));
             }
-            if (line.schemeFeeMinor() != fee(line.amountMinor(), r.schemeFeeBps())) {
+            if (line.schemeFeeMinor() != fee(magnitude, r.schemeFeeBps())) {
                 differences.add(new Difference(line.clearingId(), "SCHEME_FEE_MISMATCH"));
             }
         }
@@ -167,12 +184,24 @@ public class SettlementReportService {
         return (amountMinor * bps + 5000) / 10000;
     }
 
+    /**
+     * Gross and interchange are signed (refunds, ADR 0033): what we owe the network goes down by gross
+     * (up, when refunds were larger), interchange income up by interchange (down, likewise).
+     */
     private UUID book(Report r) {
         String ccy = r.currency();
         List<Posting> postings = new ArrayList<>();
-        postings.add(Posting.forcedDebit(internal("NETWORK_SETTLEMENT_", ccy), r.grossMinor(), ccy));
+        UUID network = internal("NETWORK_SETTLEMENT_", ccy);
+        if (r.grossMinor() > 0) {
+            postings.add(Posting.forcedDebit(network, r.grossMinor(), ccy));
+        } else if (r.grossMinor() < 0) {
+            postings.add(Posting.forcedCredit(network, -r.grossMinor(), ccy));
+        }
+        UUID income = internal("INTERCHANGE_INCOME_", ccy);
         if (r.interchangeMinor() > 0) {
-            postings.add(Posting.credit(internal("INTERCHANGE_INCOME_", ccy), r.interchangeMinor(), ccy));
+            postings.add(Posting.credit(income, r.interchangeMinor(), ccy));
+        } else if (r.interchangeMinor() < 0) {
+            postings.add(Posting.forcedDebit(income, -r.interchangeMinor(), ccy));
         }
         if (r.schemeFeeMinor() > 0) {
             postings.add(Posting.forcedDebit(internal("SCHEME_FEES_", ccy), r.schemeFeeMinor(), ccy));

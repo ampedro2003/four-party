@@ -214,9 +214,9 @@ public class LedgerRepository {
                    tr.note, cu.id AS counterparty_user_id,
                    cu.first_name AS counterparty_first_name, cu.last_name AS counterparty_last_name,
                    op.id AS operation_id, op.status AS operation_status,
-                   coalesce(ah.card_id, ar.card_id, ac.card_id) AS card_id, crd.last4 AS card_last4,
-                   coalesce(ah.mcc, ar.mcc, ac.mcc) AS card_mcc,
-                   coalesce(ah.status, ar.status, ac.status) AS card_payment_status
+                   coalesce(ah.card_id, ar.card_id, ac.card_id, af.card_id) AS card_id, crd.last4 AS card_last4,
+                   coalesce(ah.mcc, ar.mcc, ac.mcc, af.mcc) AS card_mcc,
+                   coalesce(ah.status, ar.status, ac.status, af.status) AS card_payment_status
             FROM ledger_entries e
             JOIN ledger_transactions t ON t.id = e.transaction_id
             LEFT JOIN transfers tr ON tr.transaction_id = e.transaction_id
@@ -227,7 +227,9 @@ public class LedgerRepository {
             LEFT JOIN card_authorizations ah ON ah.hold_transaction_id = e.transaction_id
             LEFT JOIN card_authorizations ar ON ar.release_transaction_id = e.transaction_id
             LEFT JOIN card_authorizations ac ON ac.clearing_transaction_id = e.transaction_id
-            LEFT JOIN cards crd ON crd.id = coalesce(ah.card_id, ar.card_id, ac.card_id)
+            LEFT JOIN card_clearings rc ON rc.transaction_id = e.transaction_id
+            LEFT JOIN card_authorizations af ON af.id = rc.authorization_id
+            LEFT JOIN cards crd ON crd.id = coalesce(ah.card_id, ar.card_id, ac.card_id, af.card_id)
             """;
 
     private HistoryEntry historyEntry(ResultSet rs, int rowNum) throws SQLException {

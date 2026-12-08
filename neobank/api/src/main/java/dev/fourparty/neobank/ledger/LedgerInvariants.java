@@ -168,14 +168,15 @@ public class LedgerInvariants {
     }
 
     /**
-     * 13. What we owe the network (N5): NETWORK_SETTLEMENT is credited with every matched clearing and
-     * debited with every settlement report's gross, and by nothing else. Returns how far off it is.
+     * 13. What we owe the network (N5): NETWORK_SETTLEMENT is credited with every matched sale, debited
+     * with every matched refund (ADR 0033) and with every settlement report's gross (signed), and by
+     * nothing else. Returns how far off it is.
      * (Whether a report's lines match our clearing is reconciliation's job, not this invariant's.)
      */
     public long networkSettlementDifference(String currency) {
         Long open = jdbc.queryForObject("""
-                SELECT (SELECT coalesce(sum(amount_minor), 0) FROM card_clearings
-                        WHERE outcome <> 'UNMATCHED' AND currency = ?)
+                SELECT (SELECT coalesce(sum(CASE WHEN type = 'REFUND' THEN -amount_minor ELSE amount_minor END), 0)
+                        FROM card_clearings WHERE outcome <> 'UNMATCHED' AND currency = ?)
                      - (SELECT coalesce(sum(gross_minor), 0) FROM settlement_reports WHERE currency = ?)
                 """, Long.class, currency, currency);
         return internalBalance("NETWORK_SETTLEMENT_" + currency) - (open == null ? 0 : open);
@@ -189,7 +190,7 @@ public class LedgerInvariants {
     public List<UUID> clearingsNotMatchingLedger() {
         return jdbc.queryForList("""
                 SELECT a.id FROM card_authorizations a
-                JOIN card_clearings c ON c.authorization_id = a.id
+                JOIN card_clearings c ON c.authorization_id = a.id AND c.type = 'SALE'
                 WHERE NOT EXISTS (
                     SELECT 1 FROM ledger_entries e JOIN accounts acc ON acc.id = e.account_id
                     WHERE e.transaction_id = a.clearing_transaction_id
@@ -207,6 +208,34 @@ public class LedgerInvariants {
                    OR NOT EXISTS (SELECT 1 FROM ledger_transactions t
                                   WHERE t.id = a.clearing_transaction_id AND t.type = 'CARD_CLEARING')
                 """, UUID.class);
+    }
+
+    /**
+     * 15. Every applied refund (ADR 0033) is one CARD_REFUND posting that takes its amount from what we
+     * owe the network and gives it to the customer (REFUND) or to unapplied refunds (REFUND_CLOSED), and
+     * an authorization's refunds never total more than its sale. Returns the clearing ids that don't.
+     */
+    public List<String> refundsNotMatchingLedger() {
+        return jdbc.queryForList("""
+                SELECT c.clearing_id FROM card_clearings c JOIN card_authorizations a ON a.id = c.authorization_id
+                WHERE c.type = 'REFUND' AND c.outcome <> 'UNMATCHED' AND (
+                    NOT EXISTS (SELECT 1 FROM ledger_transactions t
+                                WHERE t.id = c.transaction_id AND t.type = 'CARD_REFUND')
+                    OR NOT EXISTS (
+                        SELECT 1 FROM ledger_entries e JOIN accounts acc ON acc.id = e.account_id
+                        WHERE e.transaction_id = c.transaction_id AND e.amount_minor = -c.amount_minor
+                          AND acc.internal_code = 'NETWORK_SETTLEMENT_' || c.currency)
+                    OR NOT EXISTS (
+                        SELECT 1 FROM ledger_entries e JOIN accounts acc ON acc.id = e.account_id
+                        WHERE e.transaction_id = c.transaction_id AND e.amount_minor = c.amount_minor
+                          AND CASE c.outcome
+                              WHEN 'REFUND' THEN acc.id = a.account_id
+                              ELSE acc.internal_code = 'UNAPPLIED_REFUNDS_' || c.currency END)
+                    OR a.cleared_amount_minor IS NULL
+                    OR (SELECT sum(r.amount_minor) FROM card_clearings r
+                        WHERE r.authorization_id = a.id AND r.type = 'REFUND' AND r.outcome <> 'UNMATCHED')
+                       > a.cleared_amount_minor)
+                """, String.class);
     }
 
     /** 9. Operations with the external bank for longer than {@code olderThan}: reported for a human (ADR 0014). */

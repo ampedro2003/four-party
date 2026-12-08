@@ -80,6 +80,7 @@ class ClearingTest {
         assertThat(invariants.authorizationsNotMatchingLedger()).isEmpty();
         assertThat(invariants.clearingsNotMatchingLedger()).isEmpty();
         assertThat(invariants.networkSettlementDifference("EUR")).isZero();
+        assertThat(invariants.refundsNotMatchingLedger()).isEmpty();
     }
 
     @Test
@@ -313,7 +314,133 @@ class ClearingTest {
                 .isZero();
     }
 
+    @Test
+    void aRefundCreditsTheCustomerUpToWhatWasCleared() {
+        String auth = authorize(3_000);
+        clear(record(clearingId(), auth, 2_500)); // 500 released
+        String first = clearingId();
+        String tooMuch = clearingId();
+
+        clear(refund(first, auth, 1_000));
+        clear(refund(tooMuch, auth, 1_501), refund(clearingId(), auth, 1_500));
+
+        assertThat(balance()).isEqualTo(10_000 - 2_500 + 1_000 + 1_500);
+        assertThat(outcome(first)).isEqualTo("REFUND");
+        assertThat(outcome(tooMuch)).isEqualTo("UNMATCHED");
+        JsonNode latest = transactions().get(0);
+        assertThat(latest.get("type").asString()).isEqualTo("CARD_REFUND");
+        assertThat(latest.get("direction").asString()).isEqualTo("CREDIT");
+        assertThat(latest.get("description").asString()).isEqualTo("Refund: Coffee Corner");
+        assertThat(latest.get("cardPayment").get("status").asString()).isEqualTo("REFUNDED");
+    }
+
+    @Test
+    void aRefundForAPaymentNotClearedPostsNothing() {
+        String auth = authorize(1_000);
+        String id = clearingId();
+
+        clear(refund(id, auth, 500), refund(clearingId(), "nw-unknown", 500));
+
+        assertThat(outcome(id)).isEqualTo("UNMATCHED");
+        assertThat(balance()).isEqualTo(9_000); // still held, nothing credited
+    }
+
+    @Test
+    void aRefundDeliveredTwiceIsAppliedOnce() {
+        String auth = authorize(2_000);
+        clear(record(clearingId(), auth, 2_000));
+        String batch = batch("nwc-" + UUID.randomUUID(), refund(clearingId(), auth, 700));
+
+        assertThat(post("/network/v1/clearing-batches", batch).statusCode()).isEqualTo(200);
+        assertThat(post("/network/v1/clearing-batches", batch).statusCode()).isEqualTo(200);
+
+        assertThat(balance()).isEqualTo(10_000 - 2_000 + 700);
+    }
+
+    @Test
+    void aRefundForAClosedAccountWaitsInUnappliedRefunds() {
+        String auth = authorize(10_000);
+        clear(record(clearingId(), auth, 10_000));
+        assertThat(api.post("/v1/users/me/close")
+                        .bearer(user.token())
+                        .idempotencyKey(UUID.randomUUID().toString())
+                        .send()
+                        .statusCode())
+                .isEqualTo(200);
+        long unapplied = invariants.internalBalance("UNAPPLIED_REFUNDS_EUR");
+        String id = clearingId();
+
+        clear(refund(id, auth, 4_000));
+
+        assertThat(outcome(id)).isEqualTo("REFUND_CLOSED");
+        assertThat(invariants.internalBalance("UNAPPLIED_REFUNDS_EUR")).isEqualTo(unapplied + 4_000);
+    }
+
+    @Test
+    void aReportWithMoreRefundsThanSalesIsReceivedAndMatched() {
+        String auth = authorize(5_000);
+        String sale = clearingId();
+        clear(record(sale, auth, 5_000));
+        post("/network/v1/settlement-reports", report(line(sale, 5_000, 10, 1)));
+        String refund = clearingId();
+        clear(refund(refund, auth, 5_000));
+        long network = invariants.internalBalance("NETWORK_SETTLEMENT_EUR");
+        long income = invariants.internalBalance("INTERCHANGE_INCOME_EUR");
+        long bank = invariants.internalBalance("SETTLEMENT_BANK_EUR");
+
+        // Refund 5 000: interchange 10 goes back to the acquirer; our fee 0.5 → 1 is still charged.
+        String report = report(refundLine(refund, -5_000, -10, 1));
+        HttpResponse<String> response = post("/network/v1/settlement-reports", report);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        String id = ApiClient.json(response).get("reportId").asString();
+        assertThat(jdbc.queryForObject(
+                        "SELECT reconciliation FROM settlement_reports WHERE report_id = ?", String.class, id))
+                .isEqualTo("MATCHED");
+        assertThat(jdbc.queryForObject(
+                        "SELECT direction FROM settlement_reports WHERE report_id = ?", String.class, id))
+                .isEqualTo("RECEIVE");
+        assertThat(invariants.internalBalance("NETWORK_SETTLEMENT_EUR")).isEqualTo(network + 5_000);
+        assertThat(invariants.internalBalance("INTERCHANGE_INCOME_EUR")).isEqualTo(income - 10);
+        assertThat(invariants.internalBalance("SETTLEMENT_BANK_EUR")).isEqualTo(bank - (5_000 - 10 - 1));
+    }
+
+    @Test
+    void aRefundLineSettledAsASaleIsMismatched() {
+        String auth = authorize(2_000);
+        clear(record(clearingId(), auth, 2_000));
+        String refund = clearingId();
+        clear(refund(refund, auth, 1_000));
+
+        // The network calls our refund a refund but with the wrong sign: the report doesn't add up as a refund.
+        assertThat(post("/network/v1/settlement-reports", report(refundLine(refund, 1_000, 2, 0)))
+                        .statusCode())
+                .isEqualTo(400);
+        // Settled as a sale: booked as the report says, flagged for a human.
+        HttpResponse<String> asSale = post("/network/v1/settlement-reports", report(line(refund, 1_000, 2, 0)));
+        String id = ApiClient.json(asSale).get("reportId").asString();
+        assertThat(jdbc.queryForObject(
+                        "SELECT reconciliation FROM settlement_reports WHERE report_id = ?", String.class, id))
+                .isEqualTo("MISMATCHED");
+    }
+
     // --- Helpers.
+
+    private String outcome(String clearingId) {
+        return jdbc.queryForObject(
+                "SELECT outcome FROM card_clearings WHERE clearing_id = ?", String.class, clearingId);
+    }
+
+    private static String refund(String clearingId, String originalMessageId, long amountMinor) {
+        return record(clearingId, originalMessageId, amountMinor)
+                .replace("\"clearedAt\"", "\"type\": \"REFUND\", \"clearedAt\"");
+    }
+
+    private static Line refundLine(String clearingId, long amount, long interchange, long fee) {
+        Line sale = line(clearingId, amount, interchange, fee);
+        return new Line(
+                sale.json().replace("\"schemeFee\"", "\"type\": \"REFUND\", \"schemeFee\""), amount, interchange, fee);
+    }
 
     private String authorize(long amountMinor) {
         String id = "nw-" + UUID.randomUUID();
@@ -385,7 +512,7 @@ class ClearingTest {
                  "rates": {"interchangeBps": 20, "schemeFeeBps": 1}, "recordCount": %d,
                  "gross": {"amountMinor": %d, "currency": "EUR"}, "interchange": {"amountMinor": %d, "currency": "EUR"},
                  "schemeFees": {"amountMinor": %d, "currency": "EUR"}, "net": {"amountMinor": %d, "currency": "EUR"},
-                 "direction": "PAY", "lines": [%s]}
+                 "direction": "%s", "lines": [%s]}
                 """.formatted(
                         PublicId.encode("str", UUID.randomUUID()),
                         PublicId.encode("stc", UUID.randomUUID()),
@@ -393,7 +520,8 @@ class ClearingTest {
                         gross,
                         interchange,
                         fees,
-                        gross - interchange + fees,
+                        Math.abs(gross - interchange + fees),
+                        gross - interchange + fees > 0 ? "PAY" : "RECEIVE",
                         json);
     }
 

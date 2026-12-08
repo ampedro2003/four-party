@@ -80,7 +80,7 @@ public class AccountTransactionsController {
             String createdAt) {
 
         /**
-         * On a CARD_PAYMENT, its CARD_PAYMENT_REVERSAL or its CARD_CLEARING: the card, the merchant's
+         * On a CARD_PAYMENT, its CARD_PAYMENT_REVERSAL, its CARD_CLEARING or a CARD_REFUND: the card, the merchant's
          * category group and the payment's state (see {@link #cardPaymentStatus}).
          */
         @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -132,12 +132,13 @@ public class AccountTransactionsController {
         /**
          * What the app shows on a card payment's row (N5): the hold row is PENDING until clearing, then
          * COMPLETED, or RELEASED if the hold was given back; a release row is RELEASED; a clearing row (a
-         * late presentment's debit) is COMPLETED.
+         * late presentment's debit) is COMPLETED; a refund row is REFUNDED (ADR 0033).
          */
         static String cardPaymentStatus(String type, String authorizationStatus) {
             return switch (type) {
                 case "CARD_PAYMENT_REVERSAL" -> "RELEASED";
                 case "CARD_CLEARING" -> "COMPLETED";
+                case "CARD_REFUND" -> "REFUNDED";
                 default ->
                     switch (authorizationStatus) {
                         case "APPROVED" -> "PENDING";

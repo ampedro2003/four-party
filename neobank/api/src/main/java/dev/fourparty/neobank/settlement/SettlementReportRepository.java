@@ -30,13 +30,14 @@ public class SettlementReportRepository {
     }
 
     /** What we recorded for a clearing id: its amount and outcome, if we received it. */
-    record OurClearing(long amountMinor, String currency, String outcome) {}
+    record OurClearing(long amountMinor, String currency, String outcome, boolean refund) {}
 
     Optional<OurClearing> clearing(String clearingId) {
         return jdbc
                 .query(
-                        "SELECT amount_minor, currency, outcome FROM card_clearings WHERE clearing_id = ?",
-                        (rs, n) -> new OurClearing(rs.getLong(1), rs.getString(2), rs.getString(3)),
+                        "SELECT amount_minor, currency, outcome, type FROM card_clearings WHERE clearing_id = ?",
+                        (rs, n) -> new OurClearing(
+                                rs.getLong(1), rs.getString(2), rs.getString(3), "REFUND".equals(rs.getString(4))),
                         clearingId)
                 .stream()
                 .findFirst();
@@ -82,14 +83,16 @@ public class SettlementReportRepository {
         for (SettlementReportService.Line line : r.lines()) {
             jdbc.update(
                     """
-                    INSERT INTO settlement_report_lines (report_id, clearing_id, amount_minor, interchange_minor, scheme_fee_minor)
-                    VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+                    INSERT INTO settlement_report_lines (report_id, clearing_id, amount_minor, interchange_minor,
+                        scheme_fee_minor, type)
+                    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
                     """,
                     r.reportId(),
                     line.clearingId(),
                     line.amountMinor(),
                     line.interchangeMinor(),
-                    line.schemeFeeMinor());
+                    line.schemeFeeMinor(),
+                    line.refund() ? "REFUND" : "SALE");
         }
     }
 }

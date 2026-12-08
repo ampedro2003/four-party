@@ -40,3 +40,22 @@ decisions; the user delegated them.
 - 14. Every cleared authorization's `CARD_CLEARING` credits the network account with exactly the
   cleared amount and debits the hold, the customer or card losses, as its outcome says.
 - 11 still holds: `CARD_HOLDS_EUR` = the `APPROVED` authorizations.
+
+## Refunds (M3, ADR 0033)
+
+A clearing record with `type: REFUND` (issuer.yaml 1.3.0) is applied under the authorization's lock
+like a sale. It needs a cleared authorization, in its currency, with enough left to refund; then one
+`CARD_REFUND` transaction moves the amount from `NETWORK_SETTLEMENT` to the customer (`REFUND`), or to
+`UNAPPLIED_REFUNDS` if the account was closed since (`REFUND_CLOSED`). Anything else is `UNMATCHED`
+and posts nothing. V11 adds `card_clearings.type` and `transaction_id` (the refund's posting), and
+the app shows the row as a card refund (openapi.yaml 1.10.0: `CARD_REFUND`, status `REFUNDED`).
+
+Settlement lines are signed (a refund's amount and interchange are negative): booking moves
+`NETWORK_SETTLEMENT` and `INTERCHANGE_INCOME` by the signed totals, and reconciliation compares each
+refund line with our refund, sign and type included. Invariant 13 counts refunds negative;
+invariant 15 checks each refund's posting and that refunds never exceed the sale.
+
+Tests (`ClearingTest`): refunds up to what was cleared, one more is `UNMATCHED`; a refund of an
+uncleared payment posts nothing; a refund delivered twice is applied once; a refund for a closed
+account; a report with more refunds than sales is received and matched; a refund line with the wrong
+sign is refused, and one settled as a sale is mismatched.
