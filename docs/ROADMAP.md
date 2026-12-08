@@ -17,7 +17,7 @@ Status values: `todo`, `in progress`, `done`.
 |---|---|---|
 | PL1 | Foundations: repository, `CLAUDE.md` files, ADRs, skills, agents, Compose, CI | done |
 | PL2 | Contracts and conventions: money, IDs, errors, idempotency; OpenAPI per product; contract tests | done |
-| PL3 | System simulator: cross-product failures (duplicates, dropped replies, dead services) and global invariants | todo |
+| PL3 | System simulator: cross-product failures (duplicates, dropped replies, dead services) and global invariants | done |
 | PL4 | Kubernetes: kind, manifests + Kustomize, probes, graceful shutdown during rolling deploys | todo |
 | PL5 | Observability: Prometheus, Grafana, OpenTelemetry tracing across products | todo |
 
@@ -70,7 +70,7 @@ Status values: `todo`, `in progress`, `done`.
 | [M1](milestones/M1-tap-to-pay.md) | Tap to pay | PL1, PL2, N1, N3, N4, C1, C2, PR1, PR2, PR3, D1 | done |
 | [M2](milestones/M2-money-moves.md) | Money actually moves | N5, C3, C4, PR5, PR4 | done |
 | [M3](milestones/M3-merchant-ready.md) | Merchant-ready | PR4, PR6 | done |
-| M4 | Things go wrong | PL3 | todo |
+| [M4](milestones/M4-things-go-wrong.md) | Things go wrong | PL3 | done |
 | M5 | Production-like | PL4, PL5 | todo |
 | M6 | Disputes | N6, C5, PR7 | todo |
 | M7 | Full neobank | N2, N7, N8 | todo |
