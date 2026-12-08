@@ -1,8 +1,8 @@
 import { useId } from "react";
-import { formatMoney, type Money } from "../money/money";
+import { decimalsOf, formatMoney, type Money } from "../money/money";
 import s from "./ui.module.css";
 
-const SYMBOLS: Record<string, string> = { EUR: "€" };
+const SYMBOLS: Record<string, string> = { EUR: "€", USD: "$", GBP: "£", JPY: "¥" };
 
 /**
  * The big amount field of every money screen. It takes text (parsed by the caller with parseAmount, so
@@ -37,7 +37,7 @@ export function MoneyInput({
           id={id}
           className={s.bigInput}
           inputMode="decimal"
-          placeholder="0.00"
+          placeholder={decimalsOf(currency) === 0 ? "0" : "0.00"}
           autoComplete="off"
           value={value}
           readOnly={readOnly}

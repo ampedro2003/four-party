@@ -6,8 +6,8 @@
 
 export type Money = { amountMinor: number; currency: string };
 
-/** Minor units per major unit. N1 only has EUR; zero-decimal currencies are covered for later. */
-const DECIMALS: Record<string, number> = { EUR: 2, USD: 2, GBP: 2, JPY: 0 };
+/** Minor units per major unit (ISO 4217): the currencies Cais holds (N7). JPY has none. */
+const DECIMALS: Record<string, number> = { EUR: 2, USD: 2, GBP: 2, CHF: 2, JPY: 0 };
 
 export function decimalsOf(currency: string): number {
   return DECIMALS[currency] ?? 2;

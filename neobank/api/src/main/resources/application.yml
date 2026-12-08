@@ -39,11 +39,25 @@ neobank:
     jwt-secret: dev-only-jwt-secret-do-not-use-elsewhere-0123456789
     token-ttl: PT24H
   accounts:
-    # The account opened on approval; only it has an IBAN. Other currencies arrive in N7.
+    # The account opened on approval; only it has an IBAN. Other currencies are opened by the user (N7).
     main-currency: EUR
     # Fictional codes for the mocked Portuguese IBANs: PT kk 8888 0001 nnnnnnnnnnn cc.
     iban-bank-code: "8888"
     iban-branch-code: "0001"
+  fx:
+    # N7 (ADR 0040): the mocked market. Units per euro at the centre; the rates drift up to
+    # wobble either side over an hour. The supported currencies are these keys.
+    mid-rates:
+      EUR: 1
+      USD: 1.0850
+      GBP: 0.8420
+      CHF: 0.9410
+      JPY: 162.40
+    wobble: 0.003
+    # The customer's rate is the mid less this (0.50%); the bank keeps the difference.
+    spread-bps: 50
+    quote-ttl: PT30S
+    max-sell-eur: 10000
   verification:
     # The mocked identity check decides users who have been PENDING_VERIFICATION this long.
     delay: PT5S

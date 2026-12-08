@@ -72,8 +72,13 @@ public class VerificationJob {
     public void decidePendingCreatedBefore(Instant cutoff) {
         List<UUID> pending = users.findPendingCreatedBefore(cutoff, Limit.of(properties.batchSize()));
         for (UUID userId : pending) {
-            Outcome outcome = decide(userId);
-            log.info("Identity check for user {}: {}", userId, outcome);
+            try {
+                Outcome outcome = decide(userId);
+                log.info("Identity check for user {}: {}", userId, outcome);
+            } catch (RuntimeException e) {
+                // One user who can't be decided must not hold up everyone created after them.
+                log.error("ALERT identity check for user {} failed; trying the others", userId, e);
+            }
         }
     }
 

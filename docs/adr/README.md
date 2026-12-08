@@ -51,3 +51,4 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0037](0037-new-event-object-types-are-additive.md) | A new kind of object in an event is an additive change | Accepted |
 | [0038](0038-kubernetes-with-kustomize-and-graceful-rolling-deploys.md) | Kubernetes with plain manifests and Kustomize, and rolling deploys that drop no request | Accepted |
 | [0039](0039-metrics-scraped-traces-over-otlp-across-products.md) | Metrics are scraped by Prometheus; traces cross products as W3C trace context over OTLP | Accepted |
+| [0040](0040-fx-through-per-currency-positions-at-a-quoted-rate.md) | Exchanges go through per-currency FX positions at a short-lived quoted rate | Accepted |
