@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Card network — acquirer interface
-  version: 1.2.0
+  version: 1.3.0
   description: >-
     How an acquiring member asks for card payments to be authorized, with ISO 8583 meaning over JSON
     (ADR 0020). The network routes each request by the card number's BIN to the issuer that owns it,
@@ -49,11 +49,21 @@ info:
     so a resend that races the original waits for it and then gets the stored answer.
 
 
+    **Refunds** (ADR 0033) are clearing records with `type: REFUND`. A refund names the sale's
+    authorization and gives back part or all of what that sale cleared: it needs an accepted sale
+    record for that authorization (`NOT_CLEARED` otherwise), in its currency, and the refunds accepted
+    for an authorization may total at most its sale (`REFUND_EXCEEDS_CLEARED`). A reversal doesn't
+    block a refund. Records without `type` are sales.
+
+
     **Settlement** (ADR 0029): when a settlement cycle closes, the network makes one report per acquirer
     and currency, which the acquirer reads (the network doesn't push to acquirers). Each line is an
     accepted clearing record with its interchange (paid by the acquirer to the issuer) and the
-    acquirer's scheme fee, both basis points of the amount rounded half up to a minor unit. The
-    acquirer receives `gross − interchange − schemeFees`. Reports never change once made.
+    acquirer's scheme fee, both basis points of the amount rounded half up to a minor unit. A refund
+    line's amount and interchange are negative (the money goes back to the cardholder, and the issuer
+    returns the interchange); its
+    scheme fee is positive. The acquirer receives `gross − interchange − schemeFees`, which can be
+    negative (it then pays). Reports never change once made.
 
 
     Authentication: `Authorization: Bearer <key>`, the key the network issued to the acquirer
@@ -349,11 +359,15 @@ components:
         recordId:
           $ref: '#/components/schemas/AcquirerMessageId'
         originalMessageId:
-          description: The `messageId` of the authorization this record clears.
+          description: The `messageId` of the authorization this record clears (a sale) or gives money back on (a refund).
           $ref: '#/components/schemas/AcquirerMessageId'
         amount:
-          description: The amount to clear; at most the authorized amount, in its currency.
+          description: >-
+            A sale: the amount to clear, at most the authorized amount, in its currency. A refund: the
+            amount to give back, at most what the sale cleared less earlier refunds.
           $ref: '#/components/schemas/PositiveMoney'
+        type:
+          $ref: 'issuer.yaml#/components/schemas/ClearingRecordType'
 
     ClearingBatchResponse:
       type: object
@@ -394,8 +408,9 @@ components:
         this acquirer. `NOT_APPROVED`: declined, timed out or still pending. `REVERSED`: the acquirer
         reversed it. `ALREADY_CLEARED`: another record cleared it. `DUPLICATE_RECORD`: a record with this
         `recordId` was already accepted, earlier in this batch or before (its `clearingId` is returned). `CURRENCY_MISMATCH`: not the authorization's currency.
-        `AMOUNT_EXCEEDS_AUTHORIZATION`: more than the authorized amount. New values may be added in a
-        minor version.
+        `AMOUNT_EXCEEDS_AUTHORIZATION`: more than the authorized amount. For refunds: `NOT_CLEARED`, the
+        authorization has no accepted sale; `REFUND_EXCEEDS_CLEARED`, more than the sale less earlier
+        refunds. New values may be added in a minor version.
       enum:
         - UNKNOWN_AUTHORIZATION
         - NOT_APPROVED
@@ -404,6 +419,8 @@ components:
         - DUPLICATE_RECORD
         - CURRENCY_MISMATCH
         - AMOUNT_EXCEEDS_AUTHORIZATION
+        - NOT_CLEARED
+        - REFUND_EXCEEDS_CLEARED
 
     AcquirerSettlementReport:
       type: object
@@ -436,10 +453,10 @@ components:
           type: integer
           minimum: 1
         gross:
-          description: The sum of the lines' amounts.
+          description: The sum of the lines' amounts (sales minus refunds; negative when refunds are larger).
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         interchange:
-          description: The sum of the lines' interchange.
+          description: The sum of the lines' interchange (negative when refunds' interchange is larger).
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         schemeFees:
           description: The sum of the lines' scheme fees, paid by this member to the network.
@@ -459,11 +476,13 @@ components:
 
     AcquirerSettlementLine:
       type: object
-      required: [clearingId, recordId, originalMessageId, amount, interchange, schemeFee]
+      required: [clearingId, recordId, originalMessageId, amount, interchange, schemeFee, type]
       additionalProperties: false
       properties:
         clearingId:
           $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        type:
+          $ref: 'issuer.yaml#/components/schemas/ClearingRecordType'
         recordId:
           description: The acquirer's `recordId` from the clearing batch.
           $ref: '#/components/schemas/AcquirerMessageId'
@@ -471,9 +490,10 @@ components:
           description: The `messageId` of the authorization the record cleared.
           $ref: '#/components/schemas/AcquirerMessageId'
         amount:
+          description: The record's amount; negative for a refund.
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         interchange:
-          description: Paid by the acquirer to the issuer for this record.
+          description: Paid by the acquirer to the issuer for this record; negative for a refund (paid back).
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         schemeFee:
           description: Paid by the acquirer to the network for this record.

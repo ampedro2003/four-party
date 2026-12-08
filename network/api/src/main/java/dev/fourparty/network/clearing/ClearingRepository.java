@@ -75,7 +75,9 @@ public class ClearingRepository {
             long amountMinor,
             String currency,
             boolean reversed,
-            boolean cleared) {}
+            boolean cleared,
+            long clearedMinor,
+            long refundedMinor) {}
 
     Optional<Authorization> findAuthorization(UUID acquirerId, String messageId) {
         // Lock first, then read in a new statement: in READ COMMITTED, a SELECT ... FOR UPDATE that waited
@@ -92,8 +94,11 @@ public class ClearingRepository {
                         SELECT a.id, a.issuer_id, a.response_code, a.amount_minor, a.currency,
                             EXISTS (SELECT 1 FROM acquirer_reversals r
                                     WHERE r.acquirer_id = a.acquirer_id AND r.original_message_id = a.acquirer_message_id) AS reversed,
-                            EXISTS (SELECT 1 FROM clearing_records c WHERE c.authorization_id = a.id) AS cleared
+                            s.amount_minor AS cleared_minor,
+                            (SELECT coalesce(sum(r.amount_minor), 0) FROM clearing_records r
+                             WHERE r.authorization_id = a.id AND r.type = 'REFUND') AS refunded_minor
                         FROM authorizations a
+                        LEFT JOIN clearing_records s ON s.authorization_id = a.id AND s.type = 'SALE'
                         WHERE a.acquirer_id = ? AND a.acquirer_message_id = ?
                         """,
                         (rs, rowNum) -> new Authorization(
@@ -103,7 +108,9 @@ public class ClearingRepository {
                                 rs.getLong("amount_minor"),
                                 rs.getString("currency"),
                                 rs.getBoolean("reversed"),
-                                rs.getBoolean("cleared")),
+                                rs.getObject("cleared_minor") != null,
+                                rs.getLong("cleared_minor"),
+                                rs.getLong("refunded_minor")),
                         acquirerId,
                         messageId)
                 .stream()
@@ -125,12 +132,13 @@ public class ClearingRepository {
             UUID acquirerId,
             String recordId,
             long amountMinor,
+            String type,
             Instant now) {
         return jdbc.queryForObject(
                 """
                 INSERT INTO clearing_records (clearing_batch_id, issuer_batch_id, authorization_id, acquirer_id,
-                    acquirer_record_id, issuer_id, amount_minor, currency, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                    acquirer_record_id, issuer_id, amount_minor, currency, type, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                 """,
                 UUID.class,
                 clearingBatchId,
@@ -141,6 +149,7 @@ public class ClearingRepository {
                 authorization.issuerId(),
                 amountMinor,
                 authorization.currency(),
+                type,
                 Timestamp.from(now));
     }
 
@@ -170,7 +179,7 @@ public class ClearingRepository {
         return jdbc.query(
                 """
                 SELECT c.id, c.authorization_id, a.authorization_code, c.amount_minor, c.currency, acq.code,
-                    a.merchant_name, a.mcc, c.created_at
+                    a.merchant_name, a.mcc, c.created_at, c.type
                 FROM clearing_records c
                 JOIN authorizations a ON a.id = c.authorization_id
                 JOIN members acq ON acq.id = c.acquirer_id
@@ -186,7 +195,8 @@ public class ClearingRepository {
                         rs.getString("code"),
                         rs.getString("merchant_name"),
                         rs.getString("mcc"),
-                        rs.getTimestamp("created_at").toInstant()),
+                        rs.getTimestamp("created_at").toInstant(),
+                        rs.getString("type")),
                 issuerBatchId);
     }
 

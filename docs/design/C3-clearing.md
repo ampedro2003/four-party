@@ -72,3 +72,14 @@ records the model. The user delegated the decisions.
 
 - **Acquirer interface 1.1.0:** `POST /acquirer/v1/clearing-batches`.
 - **Issuer interface 1.1.0:** `POST /network/v1/clearing-batches`, which every issuer must implement.
+
+## Refunds (M3, ADR 0033)
+
+A record may be a `REFUND` (acquirer.yaml 1.3.0). It names the sale's authorization and is accepted
+when that authorization has an accepted sale record, in its currency, and the refunds for it, this one
+included, total at most the sale; otherwise `NOT_CLEARED` or `REFUND_EXCEEDS_CLEARED`. V5 adds
+`clearing_records.type` and makes "one record per authorization" one *sale* per authorization (a
+partial unique index). The batch hash adds `|REFUND` to refund lines only, so batches stored before
+V5 keep their hash. Refunds are delivered to the issuer like sales, with `type: REFUND`.
+Tests (`ClearingTest`): partial refunds up to the sale, after a reversal; refusals; a resent refund
+batch gets its stored answer, and the same batch id as a sale is `422`.

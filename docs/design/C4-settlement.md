@@ -56,3 +56,11 @@ model. The user delegated the decisions.
 - **Operator API 1.1.0:** `POST /v1/settlement-cycles`, `GET /v1/settlement-cycles`, `GET /v1/settlement-cycles/{id}`.
 - **Acquirer interface 1.2.0:** `GET /acquirer/v1/settlement-reports`, `GET /acquirer/v1/settlement-reports/{reportId}`.
 - **Issuer interface 1.2.0:** `POST /network/v1/settlement-reports`, which every issuer must implement.
+
+## Refunds (M3, ADR 0033)
+
+Records keep magnitudes; at settlement a refund's amount and interchange count negative and its
+scheme fees positive. Positions sum the signed values, so ADR 0029's net formulas hold unchanged: an
+acquirer with more refunds than sales pays, its issuer receives. Report lines carry `type` and signed
+amounts. Test (`SettlementTest`): a refund of a sale settled in an earlier cycle makes the acquirer
+pay, the issuer receive, and the network keep its fees, summing to zero.

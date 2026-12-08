@@ -65,22 +65,31 @@ public class SettlementRepository {
         return count;
     }
 
-    /** Net positions per member and currency, from the cycle's records (ADR 0029). */
+    /**
+     * A record's amount and interchange as they settle: a refund's flow back, so they are negative; its
+     * scheme fees stay positive (ADR 0033). Records keep the magnitudes.
+     */
+    private static final String SIGNED_AMOUNT = "CASE WHEN type = 'REFUND' THEN -amount_minor ELSE amount_minor END";
+
+    private static final String SIGNED_INTERCHANGE =
+            "CASE WHEN type = 'REFUND' THEN -interchange_minor ELSE interchange_minor END";
+
+    /** Net positions per member and currency, from the cycle's records (ADRs 0029, 0033). */
     void insertPositions(UUID cycleId) {
         jdbc.update("""
                 INSERT INTO settlement_positions (cycle_id, member_id, role, currency, record_count, gross_minor,
                     interchange_minor, scheme_fee_minor, net_minor)
-                SELECT cycle_id, issuer_id, 'ISSUER', currency, count(*), sum(amount_minor), sum(interchange_minor),
-                    sum(issuer_fee_minor), -(sum(amount_minor) - sum(interchange_minor) + sum(issuer_fee_minor))
+                SELECT cycle_id, issuer_id, 'ISSUER', currency, count(*), sum(%1$s), sum(%2$s),
+                    sum(issuer_fee_minor), -(sum(%1$s) - sum(%2$s) + sum(issuer_fee_minor))
                 FROM clearing_records WHERE cycle_id = ? GROUP BY cycle_id, issuer_id, currency
-                """, cycleId);
+                """.formatted(SIGNED_AMOUNT, SIGNED_INTERCHANGE), cycleId);
         jdbc.update("""
                 INSERT INTO settlement_positions (cycle_id, member_id, role, currency, record_count, gross_minor,
                     interchange_minor, scheme_fee_minor, net_minor)
-                SELECT cycle_id, acquirer_id, 'ACQUIRER', currency, count(*), sum(amount_minor), sum(interchange_minor),
-                    sum(acquirer_fee_minor), sum(amount_minor) - sum(interchange_minor) - sum(acquirer_fee_minor)
+                SELECT cycle_id, acquirer_id, 'ACQUIRER', currency, count(*), sum(%1$s), sum(%2$s),
+                    sum(acquirer_fee_minor), sum(%1$s) - sum(%2$s) - sum(acquirer_fee_minor)
                 FROM clearing_records WHERE cycle_id = ? GROUP BY cycle_id, acquirer_id, currency
-                """, cycleId);
+                """.formatted(SIGNED_AMOUNT, SIGNED_INTERCHANGE), cycleId);
     }
 
     void enqueueIssuerReports(UUID cycleId, Instant now) {
@@ -205,16 +214,21 @@ public class SettlementRepository {
             long amountMinor,
             String currency,
             long interchangeMinor,
-            long schemeFeeMinor) {}
+            long schemeFeeMinor,
+            String type) {}
 
-    /** The records behind a position, with the fee its member pays. */
+    /** The records behind a position, with the fee its member pays; amounts signed as they settle. */
     List<Line> lines(Position position) {
         String fee = position.role().equals("ISSUER") ? "c.issuer_fee_minor" : "c.acquirer_fee_minor";
         String member = position.role().equals("ISSUER") ? "c.issuer_id" : "c.acquirer_id";
         return jdbc.query(
                 """
-                SELECT c.id, c.acquirer_record_id, a.acquirer_message_id, c.authorization_id, c.amount_minor,
-                    c.currency, c.interchange_minor, %s AS fee
+                SELECT c.id, c.acquirer_record_id, a.acquirer_message_id, c.authorization_id,
+                    CASE WHEN c.type = 'REFUND' THEN -c.amount_minor ELSE c.amount_minor END AS amount_minor,
+                    c.currency,
+                    CASE WHEN c.type = 'REFUND' THEN -c.interchange_minor ELSE c.interchange_minor END
+                        AS interchange_minor,
+                    %s AS fee, c.type
                 FROM clearing_records c JOIN authorizations a ON a.id = c.authorization_id
                 WHERE c.cycle_id = ? AND %s = ? AND c.currency = ?
                 ORDER BY c.id
@@ -227,7 +241,8 @@ public class SettlementRepository {
                         rs.getLong("amount_minor"),
                         rs.getString("currency"),
                         rs.getLong("interchange_minor"),
-                        rs.getLong("fee")),
+                        rs.getLong("fee"),
+                        rs.getString("type")),
                 position.cycleId(),
                 position.memberId(),
                 position.currency());
