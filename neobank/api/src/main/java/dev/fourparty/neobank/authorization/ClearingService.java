@@ -60,7 +60,12 @@ public class ClearingService {
         this.clock = clock;
     }
 
-    public record ClearingRecord(String clearingId, String originalMessageId, long amountMinor, String currency) {}
+    public record ClearingRecord(
+            String clearingId, String originalMessageId, long amountMinor, String currency, boolean refund) {
+        public ClearingRecord(String clearingId, String originalMessageId, long amountMinor, String currency) {
+            this(clearingId, originalMessageId, amountMinor, currency, false);
+        }
+    }
 
     /** Applies every record; throws if any fails, so the network sends the batch again. */
     public void apply(String batchId, List<ClearingRecord> records) {
@@ -85,6 +90,10 @@ public class ClearingService {
         }
         Instant now = clock.instant();
         Optional<Authorization> found = authorizations.find(record.originalMessageId());
+        if (record.refund()) {
+            refund(batchId, record, found, now);
+            return;
+        }
         String outcome;
         if (found.isEmpty() || !clearable(found.get(), record)) {
             log.error(
@@ -189,6 +198,64 @@ public class ClearingService {
                 released.messageId(),
                 record.amountMinor());
         return "LATE_CLOSED";
+    }
+
+    /**
+     * A merchant's refund (ADR 0033): the network will pay it to us at settlement, so it goes from what we
+     * owe the network to the customer. A refund for an account closed since waits in UNAPPLIED_REFUNDS
+     * for a human. One that matches no cleared authorization, or more than is left to refund, posts
+     * nothing and is UNMATCHED (the network checks the same, so it means our records disagree).
+     */
+    private void refund(String batchId, ClearingRecord record, Optional<Authorization> found, Instant now) {
+        Optional<AuthorizationRepository.Refundable> refundable = found.flatMap(a -> authorizations.refundable(a.id()));
+        boolean matches = refundable.isPresent()
+                && found.get().currency().equals(record.currency())
+                && record.amountMinor()
+                        <= refundable.get().clearedMinor() - refundable.get().refundedMinor();
+        if (!matches) {
+            log.error(
+                    "Refund {} for {} matches no refundable payment; recorded, nothing posted",
+                    record.clearingId(),
+                    record.originalMessageId());
+            authorizations.insertClearing(
+                    record.clearingId(),
+                    batchId,
+                    record.originalMessageId(),
+                    null,
+                    record.amountMinor(),
+                    record.currency(),
+                    "UNMATCHED",
+                    "REFUND",
+                    null,
+                    now);
+            return;
+        }
+        Authorization paid = found.get();
+        boolean closed = authorizations.accountClosed(paid.accountId());
+        UUID network = internal("NETWORK_SETTLEMENT_", paid.currency());
+        UUID to = closed ? internal("UNAPPLIED_REFUNDS_", paid.currency()) : paid.accountId();
+        UUID transaction = ledger.post(
+                TransactionType.CARD_REFUND,
+                "Refund: " + paid.merchantName(),
+                List.of(
+                        Posting.forcedDebit(network, record.amountMinor(), paid.currency()),
+                        Posting.forcedCredit(to, record.amountMinor(), paid.currency())));
+        authorizations.insertClearing(
+                record.clearingId(),
+                batchId,
+                record.originalMessageId(),
+                paid.id(),
+                record.amountMinor(),
+                record.currency(),
+                closed ? "REFUND_CLOSED" : "REFUND",
+                "REFUND",
+                transaction,
+                now);
+        if (closed) {
+            log.error("Refund {} for a closed account booked to unapplied refunds", record.clearingId());
+        } else {
+            log.info("Refund {} of {} credited for {}", record.clearingId(), record.amountMinor(), paid.messageId());
+        }
     }
 
     private UUID internal(String prefix, String currency) {

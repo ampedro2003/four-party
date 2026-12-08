@@ -42,7 +42,8 @@ public class NetworkClearingController {
             @NotNull @Valid Amount amount,
             @NotBlank @Size(max = 32) String acquirerId,
             @NotNull @Valid Merchant merchant,
-            @NotNull java.time.Instant clearedAt) {}
+            @NotNull java.time.Instant clearedAt,
+            @Pattern(regexp = "^(SALE|REFUND)$") String type) {}
 
     public record Batch(
             @NotNull @Pattern(regexp = MESSAGE_ID) String batchId,
@@ -59,7 +60,8 @@ public class NetworkClearingController {
                                 r.clearingId(),
                                 r.originalMessageId(),
                                 r.amount().amountMinor(),
-                                r.amount().currency()))
+                                r.amount().currency(),
+                                "REFUND".equals(r.type())))
                         .toList());
         return new BatchResponse(batch.batchId());
     }

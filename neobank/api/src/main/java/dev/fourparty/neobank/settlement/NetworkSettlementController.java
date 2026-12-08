@@ -27,6 +27,11 @@ public class NetworkSettlementController {
             @NotNull @PositiveOrZero Long amountMinor,
             @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency) {}
 
+    /** Gross and interchange, a report's and a line's: negative for refunds (ADR 0033). */
+    public record SignedMoney(
+            @NotNull Long amountMinor,
+            @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency) {}
+
     public record Rates(
             @NotNull @Min(0) Integer interchangeBps,
             @NotNull @Min(0) Integer schemeFeeBps) {}
@@ -36,9 +41,10 @@ public class NetworkSettlementController {
 
             @NotNull @Pattern(regexp = "^[A-Za-z0-9_-]{1,64}$") String originalMessageId,
 
-            @NotNull @Valid Money amount,
-            @NotNull @Valid Money interchange,
-            @NotNull @Valid Money schemeFee) {}
+            @NotNull @Valid SignedMoney amount,
+            @NotNull @Valid SignedMoney interchange,
+            @NotNull @Valid Money schemeFee,
+            @Pattern(regexp = "^(SALE|REFUND)$") String type) {}
 
     public record Report(
             @NotNull @Pattern(regexp = ID) String reportId,
@@ -49,8 +55,8 @@ public class NetworkSettlementController {
             @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency,
             @NotNull @Valid Rates rates,
             @NotNull @Min(1) Integer recordCount,
-            @NotNull @Valid Money gross,
-            @NotNull @Valid Money interchange,
+            @NotNull @Valid SignedMoney gross,
+            @NotNull @Valid SignedMoney interchange,
             @NotNull @Valid Money schemeFees,
             @NotNull @Valid Money net,
             @NotNull @Pattern(regexp = "^(PAY|RECEIVE)$") String direction,
@@ -61,9 +67,17 @@ public class NetworkSettlementController {
     @PostMapping("/network/v1/settlement-reports")
     public Received receive(@Valid @RequestBody Report r) {
         boolean oneCurrency = Stream.concat(
-                        Stream.of(r.gross(), r.interchange(), r.schemeFees(), r.net()),
-                        r.lines().stream().flatMap(l -> Stream.of(l.amount(), l.interchange(), l.schemeFee())))
-                .allMatch(m -> m.currency().equals(r.currency()));
+                        Stream.of(
+                                r.gross().currency(),
+                                r.interchange().currency(),
+                                r.schemeFees().currency(),
+                                r.net().currency()),
+                        r.lines().stream()
+                                .flatMap(l -> Stream.of(
+                                        l.amount().currency(),
+                                        l.interchange().currency(),
+                                        l.schemeFee().currency())))
+                .allMatch(c -> c.equals(r.currency()));
         if (!oneCurrency) {
             throw SettlementReportService.mixedCurrencies(r.reportId());
         }
@@ -86,7 +100,8 @@ public class NetworkSettlementController {
                                 l.amount().currency(),
                                 l.amount().amountMinor(),
                                 l.interchange().amountMinor(),
-                                l.schemeFee().amountMinor()))
+                                l.schemeFee().amountMinor(),
+                                "REFUND".equals(l.type())))
                         .toList()));
         return new Received(r.reportId());
     }
