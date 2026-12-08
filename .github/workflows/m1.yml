@@ -1,5 +1,6 @@
-# The M1 "tap to pay" and M2 "money moves" demos end to end (docs/milestones/): every product built
-# from this commit and started in Compose, then tools/demo/m1_check.py and m2_check.py walk the
+# The M1 "tap to pay", M2 "money moves" and M3 "merchant-ready" demos end to end (docs/milestones/):
+# every product built from this commit and started in Compose, then tools/demo/m1_check.py, m2_check.py
+# and m3_check.py walk the
 # checklists through their public faces (the till's proxy, the terminal API, the Cais API, the
 # processor's and network's APIs). Each product's own workflow tests
 # it alone with the others faked; this one tests them together.
@@ -34,6 +35,11 @@ jobs:
 
       - name: The M2 checklist
         run: python3 tools/demo/m2_check.py
+        env:
+          COMPOSE_PROJECT: m1
+
+      - name: The M3 checklist
+        run: python3 tools/demo/m3_check.py
         env:
           COMPOSE_PROJECT: m1
 

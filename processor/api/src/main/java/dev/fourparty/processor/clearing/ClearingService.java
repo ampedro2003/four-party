@@ -1,6 +1,8 @@
 package dev.fourparty.processor.clearing;
 
 import dev.fourparty.processor.payment.NetworkClient;
+import dev.fourparty.processor.payment.PaymentEvents;
+import dev.fourparty.processor.webhook.WebhookEvents;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -35,16 +37,19 @@ public class ClearingService {
 
     private final ClearingRepository runs;
     private final NetworkClient network;
+    private final PaymentEvents events;
     private final TransactionTemplate transactions;
     private final Clock clock;
 
     ClearingService(
             ClearingRepository runs,
             NetworkClient network,
+            PaymentEvents events,
             PlatformTransactionManager transactionManager,
             Clock clock) {
         this.runs = runs;
         this.network = network;
+        this.events = events;
         this.transactions = new TransactionTemplate(transactionManager);
         this.clock = clock;
     }
@@ -62,6 +67,11 @@ public class ClearingService {
     /** The record id the processor gives a payment's clearing record (ADR 0031). */
     public static String recordId(UUID paymentId) {
         return "pay-" + paymentId;
+    }
+
+    /** The record id of a refund's clearing record (ADR 0033). */
+    public static String refundRecordId(UUID refundId) {
+        return "ref-" + refundId;
     }
 
     /**
@@ -117,10 +127,11 @@ public class ClearingService {
         runs.attempted(runId.get());
         List<NetworkClient.ClearingRecord> records = runs.records(runId.get()).stream()
                 .map(r -> new NetworkClient.ClearingRecord(
-                        recordId(r.paymentId()),
+                        r.refund() ? refundRecordId(r.refundId()) : recordId(r.paymentId()),
                         dev.fourparty.processor.payment.PaymentService.messageId(r.paymentId()),
                         r.amountMinor(),
-                        r.currency()))
+                        r.currency(),
+                        r.refund()))
                 .toList();
         return Optional.of(new Prepared(runId.get(), "clb-" + runId.get(), records));
     }
@@ -155,34 +166,47 @@ public class ClearingService {
                             prepared.batchId(),
                             refused.status());
                     runs.refused(prepared.runId(), "BATCH_REFUSED_" + refused.status(), now);
+                    runs.failRefundsOfRejectedSales(prepared.runId(), now)
+                            .forEach(refund -> events.emitRefund(refund, WebhookEvents.REFUND_FAILED, now));
                 }
             }
             case NetworkClient.ClearingAnswered answered -> {
                 int accepted = 0;
                 int rejected = 0;
                 for (NetworkClient.RecordResult result : answered.records()) {
-                    UUID payment = paymentOf(result.recordId());
                     boolean isAccepted = result.status().equals("ACCEPTED")
                             // Accepted in an earlier batch: the network returns that record's clearing id.
                             || ("DUPLICATE_RECORD".equals(result.reason()) && result.clearingId() != null);
+                    String reason = result.reason() == null ? result.status() : result.reason();
+                    if (result.recordId().startsWith("ref-")) {
+                        UUID refund = idOf(result.recordId());
+                        if (isAccepted) {
+                            runs.acceptRefund(prepared.runId(), refund, result.clearingId(), now);
+                        } else if (runs.rejectRefund(prepared.runId(), refund, reason, now)) {
+                            events.emitRefund(refund, WebhookEvents.REFUND_FAILED, now);
+                        }
+                    } else if (isAccepted) {
+                        runs.accept(prepared.runId(), idOf(result.recordId()), result.clearingId(), now);
+                    } else {
+                        runs.reject(prepared.runId(), idOf(result.recordId()), reason, now);
+                    }
                     if (isAccepted) {
-                        runs.accept(prepared.runId(), payment, result.clearingId(), now);
                         accepted++;
                     } else {
-                        String reason = result.reason() == null ? result.status() : result.reason();
-                        runs.reject(prepared.runId(), payment, reason, now);
                         log.error("Clearing record {} rejected: {}", result.recordId(), reason);
                         rejected++;
                     }
                 }
+                runs.failRefundsOfRejectedSales(prepared.runId(), now)
+                        .forEach(refund -> events.emitRefund(refund, WebhookEvents.REFUND_FAILED, now));
                 runs.answered(prepared.runId(), accepted, rejected, now);
                 log.info("Clearing batch {}: {} accepted, {} rejected", prepared.batchId(), accepted, rejected);
             }
         }
     }
 
-    private static UUID paymentOf(String recordId) {
-        if (!recordId.startsWith("pay-")) {
+    private static UUID idOf(String recordId) {
+        if (!recordId.startsWith("pay-") && !recordId.startsWith("ref-")) {
             throw new IllegalStateException("Not one of our record ids: " + recordId);
         }
         return UUID.fromString(recordId.substring(4));

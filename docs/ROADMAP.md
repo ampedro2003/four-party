@@ -53,7 +53,7 @@ Status values: `todo`, `in progress`, `done`.
 | PR3 | Virtual terminal for in-person payments | done |
 | PR4 | Merchant dashboard | done |
 | PR5 | Clearing, settlement and payouts; reconcile with the network | done |
-| PR6 | Webhooks and refunds | todo |
+| PR6 | Webhooks and refunds | done |
 | PR7 | Disputes | todo |
 | PR8 | Online payments: hosted checkout, mocked 3-D Secure, network tokens | todo |
 

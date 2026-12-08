@@ -22,6 +22,9 @@ public enum ErrorCode {
     SESSION_EXPIRED(HttpStatus.CONFLICT, "This session has expired"),
     INVALID_TRANSITION(HttpStatus.CONFLICT, "The payment can't do that in its current status"),
     CAPTURE_EXCEEDS_AUTHORIZATION(HttpStatus.UNPROCESSABLE_CONTENT, "More than the authorized amount"),
+    REFUND_EXCEEDS_CAPTURE(HttpStatus.UNPROCESSABLE_CONTENT, "More than is left to refund"),
+    PAYMENT_NOT_REFUNDABLE(HttpStatus.CONFLICT, "The payment can't be refunded"),
+    TOO_MANY_WEBHOOK_ENDPOINTS(HttpStatus.CONFLICT, "Too many webhook endpoints"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
 

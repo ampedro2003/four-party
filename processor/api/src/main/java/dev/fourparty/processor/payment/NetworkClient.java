@@ -27,7 +27,9 @@ public interface NetworkClient {
 
     // --- Clearing (ADR 0028).
 
-    record ClearingRecord(String recordId, String originalMessageId, long amountMinor, String currency) {}
+    /** {@code refund}: a REFUND record giving part of a cleared sale back (ADR 0033); else a SALE. */
+    record ClearingRecord(
+            String recordId, String originalMessageId, long amountMinor, String currency, boolean refund) {}
 
     /** The network's answer for one record: ACCEPTED or REJECTED (or a status added later). */
     record RecordResult(String recordId, String status, String clearingId, String reason) {}
@@ -55,7 +57,9 @@ public interface NetworkClient {
             long amountMinor,
             String currency,
             long interchangeMinor,
-            long schemeFeeMinor) {}
+            long schemeFeeMinor,
+            /** A refund line: its amount and interchange are negative (ADR 0033). */
+            boolean refund) {}
 
     record SettlementReport(
             String reportId,

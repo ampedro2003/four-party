@@ -161,7 +161,18 @@ public final class FakeNetwork implements AutoCloseable {
 
     /** A record the network accepted. Kept across reset(), as the network keeps them. */
     public record Accepted(
-            String clearingId, String recordId, String originalMessageId, long amountMinor, String currency) {}
+            String clearingId,
+            String recordId,
+            String originalMessageId,
+            long amountMinor,
+            String currency,
+            boolean refund) {
+
+        public Accepted(
+                String clearingId, String recordId, String originalMessageId, long amountMinor, String currency) {
+            this(clearingId, recordId, originalMessageId, amountMinor, currency, false);
+        }
+    }
 
     public final List<Accepted> accepted = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<String, String> batchAnswers = new ConcurrentHashMap<>();
@@ -219,7 +230,8 @@ public final class FakeNetwork implements AutoCloseable {
                         recordId,
                         record.get("originalMessageId").asString(),
                         record.get("amount").get("amountMinor").asLong(),
-                        record.get("amount").get("currency").asString()));
+                        record.get("amount").get("currency").asString(),
+                        "REFUND".equals(record.path("type").asString(""))));
                 result = "{\"recordId\": \"%s\", \"status\": \"ACCEPTED\", \"clearingId\": \"%s\"}"
                         .formatted(recordId, clearingId);
             }
@@ -250,28 +262,40 @@ public final class FakeNetwork implements AutoCloseable {
         long fees = 0;
         StringBuilder lines = new StringBuilder();
         for (Accepted a : records) {
-            long i = fee(a.amountMinor(), 20);
+            // A refund settles negative: its amount and interchange flow back, its fee is still charged (ADR 0033).
+            long sign = a.refund() ? -1 : 1;
+            long amount = sign * a.amountMinor();
+            long i = sign * fee(a.amountMinor(), 20);
             long f = fee(a.amountMinor(), 2);
-            gross += a.amountMinor();
+            gross += amount;
             interchange += i;
             fees += f;
-            lines.append(lines.isEmpty() ? "" : ",")
-                    .append("""
-                            {"clearingId": "%s", "recordId": "%s", "originalMessageId": "%s",
+            lines.append(lines.isEmpty() ? "" : ",").append("""
+                            {"clearingId": "%s", "recordId": "%s", "originalMessageId": "%s", "type": "%s",
                              "amount": {"amountMinor": %d, "currency": "EUR"},
                              "interchange": {"amountMinor": %d, "currency": "EUR"},
-                             "schemeFee": {"amountMinor": %d, "currency": "EUR"}}""".formatted(a.clearingId(), a.recordId(), a.originalMessageId(), a.amountMinor(), i, f));
+                             "schemeFee": {"amountMinor": %d, "currency": "EUR"}}""".formatted(
+                    a.clearingId(), a.recordId(), a.originalMessageId(), a.refund() ? "REFUND" : "SALE", amount, i, f));
         }
         long net = gross - interchange - fees;
-        reports.add(JSON.readTree(
-                """
+        String direction = net >= 0 ? "RECEIVE" : "PAY";
+        reports.add(JSON.readTree("""
                 {"reportId": "%s", "cycleId": "%s", "businessDate": "2026-12-07", "currency": "EUR",
                  "rates": {"interchangeBps": 20, "schemeFeeBps": 2}, "recordCount": %d,
                  "gross": {"amountMinor": %d, "currency": "EUR"},
                  "interchange": {"amountMinor": %d, "currency": "EUR"},
                  "schemeFees": {"amountMinor": %d, "currency": "EUR"},
-                 "net": {"amountMinor": %d, "currency": "EUR"}, "direction": "RECEIVE", "lines": [%s]}
-                """.formatted(reportId, id("stc"), records.size(), gross + grossError, interchange, fees, net, lines)));
+                 "net": {"amountMinor": %d, "currency": "EUR"}, "direction": "%s", "lines": [%s]}
+                """.formatted(
+                        reportId,
+                        id("stc"),
+                        records.size(),
+                        gross + grossError,
+                        interchange,
+                        fees,
+                        Math.abs(net),
+                        direction,
+                        lines)));
         return reportId;
     }
 

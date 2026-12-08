@@ -17,8 +17,21 @@ class PaymentRepository {
     private static final String COLUMNS = """
             id, merchant_id, reference, amount_minor, currency, entry_mode, card_bin, card_last4, exp_month,
             exp_year, status, response_code, authorization_code, decline_reason, created_at, updated_at,
-            captured_amount_minor, clearing_status, clearing_id, clearing_rejection, settled_at
+            captured_amount_minor, clearing_status, clearing_id, clearing_rejection, settled_at,
+            refunded_amount_minor AS refunded_minor
             """;
+
+    /**
+     * Reserves a refund's amount on the payment, or nothing if that would refund more than was captured.
+     * One atomic UPDATE, re-checked against the row's latest version, so concurrent refunds can't
+     * together exceed the capture (money review of PR6); the CHECK in V6 backs it.
+     */
+    boolean reserveRefund(UUID paymentId, long amountMinor) {
+        return jdbc.update("""
+                UPDATE payments SET refunded_amount_minor = refunded_amount_minor + ?
+                WHERE id = ? AND refunded_amount_minor + ? <= captured_amount_minor
+                """, amountMinor, paymentId, amountMinor) == 1;
+    }
 
     private final JdbcTemplate jdbc;
 
@@ -279,6 +292,16 @@ class PaymentRepository {
                 rs.getString("clearing_rejection"),
                 rs.getTimestamp("settled_at") == null
                         ? null
-                        : rs.getTimestamp("settled_at").toInstant());
+                        : rs.getTimestamp("settled_at").toInstant(),
+                rs.getLong("refunded_minor"));
+    }
+
+    /** Whether a refund was made with this key: refunds share the payment operations' key space. */
+    boolean refundKeyUsed(UUID merchantId, String idempotencyKey) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM refunds WHERE merchant_id = ? AND idempotency_key = ?)",
+                Boolean.class,
+                merchantId,
+                idempotencyKey));
     }
 }
