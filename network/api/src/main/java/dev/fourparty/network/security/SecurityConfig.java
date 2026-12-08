@@ -54,7 +54,7 @@ public class SecurityConfig {
         return http.build();
     }
 
-    /** The operator key on everything except the health probes. */
+    /** The operator key on everything except the health probes and the Prometheus scrape (PL5). */
     static final class OperatorOnly extends BearerKeyFilter {
         OperatorOnly(String key, ProblemWriter problems) {
             super(key, problems);
@@ -62,7 +62,8 @@ public class SecurityConfig {
 
         @Override
         protected boolean shouldNotFilter(jakarta.servlet.http.HttpServletRequest request) {
-            return request.getRequestURI().startsWith("/actuator/health");
+            return request.getRequestURI().startsWith("/actuator/health")
+                    || request.getRequestURI().equals("/actuator/prometheus");
         }
     }
 }

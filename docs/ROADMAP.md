@@ -19,7 +19,7 @@ Status values: `todo`, `in progress`, `done`.
 | PL2 | Contracts and conventions: money, IDs, errors, idempotency; OpenAPI per product; contract tests | done |
 | PL3 | System simulator: cross-product failures (duplicates, dropped replies, dead services) and global invariants | done |
 | PL4 | Kubernetes: kind, manifests + Kustomize, probes, graceful shutdown during rolling deploys | done |
-| PL5 | Observability: Prometheus, Grafana, OpenTelemetry tracing across products | todo |
+| PL5 | Observability: Prometheus, Grafana, OpenTelemetry tracing across products | done |
 
 ## Neobank (issuer)
 
@@ -71,7 +71,7 @@ Status values: `todo`, `in progress`, `done`.
 | [M2](milestones/M2-money-moves.md) | Money actually moves | N5, C3, C4, PR5, PR4 | done |
 | [M3](milestones/M3-merchant-ready.md) | Merchant-ready | PR4, PR6 | done |
 | [M4](milestones/M4-things-go-wrong.md) | Things go wrong | PL3 | done |
-| M5 | Production-like | PL4, PL5 | todo |
+| [M5](milestones/M5-production-like.md) | Production-like | PL4, PL5 | done |
 | [M6](milestones/M6-disputes.md) | Disputes | N6, C5, PR7 | done |
 | M7 | Full neobank | N2, N7, N8 | todo |
 | M8 | Online payments | PR8 | todo |

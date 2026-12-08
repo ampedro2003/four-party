@@ -1,0 +1,56 @@
+# Observability (PL5; ADR 0039): Prometheus scrapes every API, Jaeger keeps their traces, Grafana shows
+# both. Use it on top of compose.yaml:
+#
+#   docker compose -p four-party-demo -f platform/compose/compose.yaml \
+#     -f platform/compose/observability.yaml --profile demo up -d --build --wait
+#   python tools/demo/pl5_check.py
+#
+# Grafana http://localhost:3000 (dashboard "Four-party", anonymous) · Jaeger http://localhost:16686 ·
+# Prometheus http://localhost:9091 (9090 is the simulator's fault proxy).
+x-traced: &traced
+  # Where each API sends its spans (OTLP over HTTP). Without it, spans are made but not exported.
+  MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+
+services:
+  jaeger:
+    profiles: [demo]
+    image: jaegertracing/jaeger:2.10.0
+    ports:
+      - "16686:16686"
+
+  prometheus:
+    profiles: [demo]
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--web.enable-lifecycle"]
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9091:9090"
+
+  grafana:
+    profiles: [demo]
+    image: grafana/grafana:12.1.0
+    environment:
+      # A local demo: anyone who reaches it is an admin. Never like this outside a laptop.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on: [prometheus, jaeger]
+
+  neobank:
+    environment: *traced
+    depends_on:
+      jaeger: { condition: service_started }
+  network:
+    environment: *traced
+    depends_on:
+      jaeger: { condition: service_started }
+  processor:
+    environment: *traced
+    depends_on:
+      jaeger: { condition: service_started }

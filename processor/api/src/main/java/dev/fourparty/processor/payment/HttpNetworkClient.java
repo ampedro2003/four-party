@@ -2,6 +2,9 @@ package dev.fourparty.processor.payment;
 
 import dev.fourparty.processor.merchant.Merchant;
 import dev.fourparty.processor.web.ApiTime;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.java11.instrument.binder.jdk.MicrometerHttpClient;
+import io.micrometer.observation.ObservationRegistry;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -33,11 +36,28 @@ public class HttpNetworkClient implements NetworkClient {
     private final Clock clock;
     private final HttpClient http;
 
-    HttpNetworkClient(NetworkProperties properties, JsonMapper json, Clock clock) {
+    HttpNetworkClient(
+            NetworkProperties properties,
+            JsonMapper json,
+            Clock clock,
+            ObservationRegistry observations,
+            MeterRegistry meters) {
         this.properties = properties;
         this.json = json;
         this.clock = clock;
-        this.http = HttpClient.newBuilder().connectTimeout(properties.timeout()).build();
+        this.http = observed(
+                HttpClient.newBuilder().connectTimeout(properties.timeout()).build(), observations, meters);
+    }
+
+    /**
+     * Traced and timed (PL5, ADR 0039): each call is a span whose context goes out as {@code traceparent},
+     * so one trace follows a payment across products. Metrics name the path with ids collapsed.
+     */
+    static HttpClient observed(HttpClient http, ObservationRegistry observations, MeterRegistry meters) {
+        return MicrometerHttpClient.instrumentationBuilder(http, meters)
+                .observationRegistry(observations)
+                .uriMapper(request -> request.uri().getPath().replaceAll("/(?=[^/]{8,})[^/]*[0-9][^/]*", "/{id}"))
+                .build();
     }
 
     @Override
