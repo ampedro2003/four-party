@@ -65,6 +65,14 @@ neobank:
   network:
     # The key the card network sends on /network/** (ADR 0021). Development value only.
     inbound-key: ${NEOBANK_NETWORK_INBOUND_KEY:dev-network-key-change-me}
+  disputes:
+    # The card network's issuer API (ADR 0036) and the key it issued us. Development values only.
+    network-url: ${NEOBANK_DISPUTES_NETWORK_URL:http://localhost:8081}
+    network-key: ${NEOBANK_DISPUTES_NETWORK_KEY:dev-cais-network-key-change-me}
+    timeout: PT5S
+    # The worker that files disputes with the network.
+    scheduler-enabled: true
+    poll-interval: PT1S
   clearing:
     # Card holds nobody cleared are released after this long (N5; ADR 0030).
     hold-expiry: P7D

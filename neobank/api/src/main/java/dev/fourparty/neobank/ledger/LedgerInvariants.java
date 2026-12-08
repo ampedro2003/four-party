@@ -177,8 +177,10 @@ public class LedgerInvariants {
         Long open = jdbc.queryForObject("""
                 SELECT (SELECT coalesce(sum(CASE WHEN type = 'REFUND' THEN -amount_minor ELSE amount_minor END), 0)
                         FROM card_clearings WHERE outcome <> 'UNMATCHED' AND currency = ?)
+                     + (SELECT coalesce(sum(CASE WHEN type = 'REPRESENTMENT' THEN amount_minor ELSE -amount_minor END), 0)
+                        FROM card_dispute_postings WHERE currency = ?)
                      - (SELECT coalesce(sum(gross_minor), 0) FROM settlement_reports WHERE currency = ?)
-                """, Long.class, currency, currency);
+                """, Long.class, currency, currency, currency);
         return internalBalance("NETWORK_SETTLEMENT_" + currency) - (open == null ? 0 : open);
     }
 
@@ -236,6 +238,32 @@ public class LedgerInvariants {
                         WHERE r.authorization_id = a.id AND r.type = 'REFUND' AND r.outcome <> 'UNMATCHED')
                        > a.cleared_amount_minor)
                 """, String.class);
+    }
+
+    /**
+     * 16. Every dispute posting (N6) moves exactly its amount between the network and the customer (or,
+     * for a closed account, UNAPPLIED_REFUNDS / CARD_LOSSES), in the right direction, and a dispute never
+     * credits more than it debits back plus its amount once per credit step. Returns the dispute ids.
+     */
+    public List<UUID> disputesNotMatchingLedger() {
+        return jdbc.queryForList("""
+                SELECT p.dispute_id FROM card_dispute_postings p
+                JOIN card_disputes d ON d.id = p.dispute_id
+                JOIN card_authorizations a ON a.id = d.authorization_id
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM ledger_entries e JOIN accounts acc ON acc.id = e.account_id
+                    WHERE e.transaction_id = p.transaction_id
+                      AND acc.internal_code = 'NETWORK_SETTLEMENT_' || p.currency
+                      AND e.amount_minor = CASE WHEN p.type = 'REPRESENTMENT' THEN p.amount_minor ELSE -p.amount_minor END)
+                   OR NOT EXISTS (
+                    SELECT 1 FROM ledger_entries e JOIN accounts acc ON acc.id = e.account_id
+                    WHERE e.transaction_id = p.transaction_id
+                      AND e.amount_minor = CASE WHEN p.type = 'REPRESENTMENT' THEN -p.amount_minor ELSE p.amount_minor END
+                      AND CASE WHEN NOT p.closed_account THEN acc.id = a.account_id
+                               WHEN p.type = 'REPRESENTMENT' THEN acc.internal_code = 'CARD_LOSSES_' || p.currency
+                               ELSE acc.internal_code = 'UNAPPLIED_REFUNDS_' || p.currency END)
+                   OR p.amount_minor <> d.amount_minor
+                """, UUID.class);
     }
 
     /** 9. Operations with the external bank for longer than {@code olderThan}: reported for a human (ADR 0014). */

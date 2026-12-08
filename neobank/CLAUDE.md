@@ -22,6 +22,8 @@ whether a card payment is approved. Backend in `neobank/api/`, customer app in `
 - Cards: numbers within its own BIN ranges, status (active, frozen), limits, merchant-category blocks.
 - **Authorization decisions** for its cards, and the **holds** they create.
 - Its side of clearing and settlement with a card network.
+- Its customers' disputes: filed with the network, credited when the network opens them, followed
+  forward-only until closed (docs/design/N6-disputes.md).
 
 ## Does not know
 

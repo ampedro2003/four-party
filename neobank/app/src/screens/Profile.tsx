@@ -44,6 +44,9 @@ export function Profile({ user }: { user: User }) {
           </span>
         </li>
       </ul>
+      <Link to="/disputes" className={ui.hint}>
+        Disputed card payments
+      </Link>
       <LinkedCards />
       <LinkedBankAccounts />
       <div className={ui.footer}>

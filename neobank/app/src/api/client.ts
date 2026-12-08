@@ -13,6 +13,8 @@ export type IssuedCard = components["schemas"]["Card"];
 export type RevealedCard = components["schemas"]["RevealedCard"];
 export type MerchantCategory = components["schemas"]["MerchantCategory"];
 export type UpdateCard = components["schemas"]["UpdateCardRequest"];
+export type Dispute = components["schemas"]["Dispute"];
+export type DisputeReason = components["schemas"]["DisputeReason"];
 export type Problem = {
   code: string;
   title: string;

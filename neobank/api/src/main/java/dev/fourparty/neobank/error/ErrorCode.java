@@ -25,6 +25,8 @@ public enum ErrorCode {
     CARD_ALREADY_LINKED(HttpStatus.CONFLICT, "Card already linked"),
     CARD_CANCELLED(HttpStatus.CONFLICT, "Card cancelled"),
     OPERATIONS_IN_PROGRESS(HttpStatus.CONFLICT, "Money is still on its way"),
+    INVALID_TRANSITION(HttpStatus.CONFLICT, "Not possible in the dispute's state"),
+    NETWORK_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "The card network did not answer"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
     BALANCE_NOT_ZERO(HttpStatus.UNPROCESSABLE_CONTENT, "Balance is not zero"),
     AMOUNT_OUT_OF_RANGE(HttpStatus.UNPROCESSABLE_CONTENT, "Amount out of range"),
@@ -40,6 +42,8 @@ public enum ErrorCode {
     CARD_EXPIRED(HttpStatus.UNPROCESSABLE_CONTENT, "Card expired"),
     CARD_NOT_SUPPORTED(HttpStatus.UNPROCESSABLE_CONTENT, "Card not supported"),
     CANNOT_TRANSFER_TO_SELF(HttpStatus.UNPROCESSABLE_CONTENT, "Cannot transfer to yourself"),
+    NOT_DISPUTABLE(HttpStatus.UNPROCESSABLE_CONTENT, "This payment can't be disputed"),
+    DISPUTE_EXCEEDS_PAYMENT(HttpStatus.UNPROCESSABLE_CONTENT, "More than is left of the payment"),
     IDEMPOTENCY_KEY_REUSED(HttpStatus.UNPROCESSABLE_CONTENT, "Idempotency-Key reused for a different request"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
 
