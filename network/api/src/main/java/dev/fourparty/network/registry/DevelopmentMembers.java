@@ -19,7 +19,12 @@ public class DevelopmentMembers implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(DevelopmentMembers.class);
 
     @ConfigurationProperties("network.bootstrap")
-    public record Properties(boolean enabled, String issuerEndpoint, String issuerOutboundKey, String acquirerKey) {
+    public record Properties(
+            boolean enabled,
+            String issuerEndpoint,
+            String issuerOutboundKey,
+            String issuerInboundKey,
+            String acquirerKey) {
         @Override
         public String toString() {
             return "Properties[" + enabled + ", " + issuerEndpoint + ", key <hidden>]";
@@ -43,7 +48,8 @@ public class DevelopmentMembers implements ApplicationRunner {
         registry.putBin("cais", "489537");
         registry.put("stub-acquirer", new RegistryService.PutMember("Stub acquirer", "ACQUIRER", null, null));
         // A known development key instead of the generated one, so local tools can use it (never logged).
-        registry.setAcquirerKey("stub-acquirer", properties.acquirerKey());
+        registry.setMemberKey("stub-acquirer", properties.acquirerKey());
+        registry.setMemberKey("cais", properties.issuerInboundKey());
         log.info("Development members ready: cais (BIN 489537), stub-acquirer");
     }
 }

@@ -111,6 +111,18 @@ public class RegistryRepository {
                 .findFirst();
     }
 
+    /** An issuer calling the network's issuer API (disputes, ADR 0036) with the key the network gave it. */
+    Optional<Member> findActiveIssuerByKeyHash(String sha256) {
+        return jdbc
+                .query(
+                        "SELECT " + MEMBER_COLUMNS
+                                + " FROM members m WHERE m.inbound_key_sha256 = ? AND m.role = 'ISSUER' AND m.status = 'ACTIVE'",
+                        RegistryRepository::member,
+                        sha256)
+                .stream()
+                .findFirst();
+    }
+
     // --- BINs.
 
     Optional<BinRange> findBin(String prefix) {

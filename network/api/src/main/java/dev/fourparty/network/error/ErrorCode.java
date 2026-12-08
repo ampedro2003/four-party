@@ -20,6 +20,10 @@ public enum ErrorCode {
     BIN_OVERLAPS(HttpStatus.CONFLICT, "BIN overlaps another"),
     IDEMPOTENCY_KEY_REQUIRED(HttpStatus.BAD_REQUEST, "Idempotency-Key required"),
     BATCH_ID_REUSED(HttpStatus.UNPROCESSABLE_ENTITY, "Batch id reused with different records"),
+    DISPUTE_ID_REUSED(HttpStatus.UNPROCESSABLE_ENTITY, "Dispute id reused with a different request"),
+    NOT_CLEARED(HttpStatus.UNPROCESSABLE_ENTITY, "No cleared sale to dispute"),
+    DISPUTE_EXCEEDS_CLEARED(HttpStatus.UNPROCESSABLE_ENTITY, "More than is left to dispute"),
+    INVALID_TRANSITION(HttpStatus.CONFLICT, "Not possible in the dispute's state"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
 

@@ -46,9 +46,19 @@ network:
     outbox-scheduler-enabled: true
     outbox-interval: PT2S
     cutoff-cron: ${NETWORK_SETTLEMENT_CUTOFF_CRON:0 0 22 * * *}
+  disputes:
+    # Days each side has to answer (ADR 0036): the acquirer a chargeback, the issuer a representment.
+    acquirer-days: 10
+    issuer-days: 10
+    # The issuer dispute-update outbox and the deadline sweeper.
+    scheduler-enabled: true
+    outbox-interval: PT2S
+    deadline-interval: PT1M
   bootstrap:
     # Development members (C1 design): the neobank as issuer `cais`, and a stub acquirer.
     enabled: true
     issuer-endpoint: ${NETWORK_CAIS_ENDPOINT:http://localhost:8080/network}
     issuer-outbound-key: ${NETWORK_CAIS_KEY:dev-network-key-change-me}
+    # The key Cais calls the network's issuer API with (disputes, ADR 0036).
+    issuer-inbound-key: ${NETWORK_CAIS_INBOUND_KEY:dev-cais-network-key-change-me}
     acquirer-key: ${NETWORK_STUB_ACQUIRER_KEY:dev-acquirer-key-change-me}

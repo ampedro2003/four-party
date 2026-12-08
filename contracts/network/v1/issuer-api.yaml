@@ -1,0 +1,288 @@
+# The card network's API for issuers: what issuers may call (ADR 0036). Owned by the network; change
+# it with the contract-change skill. The network's integration tests validate real responses against
+# this file (ADR 0012). What the network calls on issuers is issuer.yaml.
+openapi: 3.1.0
+info:
+  title: Card network — issuer API
+  version: 1.0.0
+  description: >-
+    How an issuing member disputes a card payment (ADR 0036). The network owns each dispute and its
+    state; the issuer files it and answers the acquirer's representment, and hears of every change it
+    didn't make through `POST /v1/dispute-updates` on its own interface (issuer.yaml).
+
+
+    **Lifecycle.** The issuer files a **chargeback** (`OPEN`): the amount moves from the acquirer back
+    to the issuer at the next settlement. The acquirer then has 10 days to **accept** (`CLOSED`,
+    `ISSUER_WON`) or **represent** with evidence (`REPRESENTED`: the amount moves back to the
+    acquirer). The issuer then has 10 days to **accept** the representment (`CLOSED`, `ACQUIRER_WON`)
+    or **escalate** (`ARBITRATION`), where the network's operator rules for one side; a ruling for the
+    issuer moves the amount to the issuer again. A side that lets its deadline (`respondBy`) pass
+    loses: the dispute closes against it (`ACQUIRER_LATE`, `ISSUER_LATE`).
+
+
+    **What can be disputed:** a sale the issuer has received in clearing, by the `originalMessageId`
+    the network gave the issuer (`nw-…`), in the sale's currency, for at most what was cleared less
+    refunds and earlier disputes (`422 DISPUTE_EXCEEDS_CLEARED`). No cleared sale is
+    `422 NOT_CLEARED`.
+
+
+    **Idempotency.** `disputeId` is the issuer's own id for the dispute, unique per issuer: filing again
+    with the same `disputeId` and the same content returns the dispute (with `Idempotent-Replayed:
+    true`); with other content it is `422 DISPUTE_ID_REUSED`. Accepting or escalating a dispute
+    already accepted or escalated returns it as it is; either on a dispute in another state is
+    `409 INVALID_TRANSITION`. Retrying any call after a lost reply, a timeout or a `5xx` is safe.
+
+
+    **Money.** Dispute records settle in the next cycle like any clearing record, with no interchange
+    and no scheme fees, and appear on settlement reports with their `disputeId` (issuer.yaml).
+
+
+    Authentication: `Authorization: Bearer <key>`, the key the network issued to the issuer (ADR 0036,
+    extending ADR 0022). A missing, unknown or suspended key is `401 UNAUTHORIZED`.
+
+
+    Errors that any operation can return, besides those listed on it: `500 INTERNAL_ERROR`. A body
+    that is not valid JSON is `400 MALFORMED_REQUEST`; one that breaks this schema is
+    `400 VALIDATION_FAILED`. All errors are `application/problem+json`.
+
+servers:
+  - url: /issuer
+    description: Where the network serves this API.
+
+security:
+  - issuerKey: []
+
+tags:
+  - name: Disputes
+
+paths:
+  /v1/disputes:
+    post:
+      operationId: fileDispute
+      tags: [Disputes]
+      summary: File a chargeback on a cleared sale.
+      description: Opens a dispute and takes the amount back from the acquirer at the next settlement.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FileDisputeRequest'
+      responses:
+        '201':
+          description: Filed, or the same filing again.
+          headers:
+            Idempotent-Replayed:
+              description: '`true` when this `disputeId` was filed before with the same content.'
+              schema:
+                type: string
+                enum: ['true']
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispute'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}:
+    get:
+      operationId: getDispute
+      tags: [Disputes]
+      summary: One of this issuer's disputes.
+      description: Another issuer's dispute is `404`, as is an unknown id.
+      parameters:
+        - $ref: '#/components/parameters/DisputeId'
+      responses:
+        '200':
+          description: The dispute.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispute'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}/acceptance:
+    post:
+      operationId: acceptRepresentment
+      tags: [Disputes]
+      summary: Accept the acquirer's representment; the acquirer wins.
+      description: Only on a `REPRESENTED` dispute (see the top for repeats).
+      parameters:
+        - $ref: '#/components/parameters/DisputeId'
+      responses:
+        '200':
+          description: The dispute, closed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispute'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}/escalation:
+    post:
+      operationId: escalateDispute
+      tags: [Disputes]
+      summary: Ask the network to arbitrate the acquirer's representment.
+      description: Only on a `REPRESENTED` dispute (see the top for repeats).
+      parameters:
+        - $ref: '#/components/parameters/DisputeId'
+      responses:
+        '200':
+          description: The dispute, in arbitration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispute'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+components:
+  securitySchemes:
+    issuerKey:
+      type: http
+      scheme: bearer
+
+  parameters:
+    DisputeId:
+      name: id
+      in: path
+      required: true
+      description: The network's id for the dispute (`dsp_…`).
+      schema:
+        $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+
+  schemas:
+    MemberChosenId:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: '^[A-Za-z0-9_-]+$'
+
+    ReasonCode:
+      type: string
+      description: >-
+        Why the cardholder disputes the payment: `FRAUD` they didn't make it, `NOT_RECEIVED` the goods
+        or service never came, `NOT_AS_DESCRIBED`, `DUPLICATE` charged twice, `CANCELLED` cancelled
+        and not refunded. New values may be added in a minor version.
+      enum: [FRAUD, NOT_RECEIVED, NOT_AS_DESCRIBED, DUPLICATE, CANCELLED]
+
+    FileDisputeRequest:
+      type: object
+      required: [disputeId, originalMessageId, amount, reasonCode]
+      additionalProperties: false
+      properties:
+        disputeId:
+          description: The issuer's own id for this dispute, unique per issuer; the idempotency key.
+          $ref: '#/components/schemas/MemberChosenId'
+        originalMessageId:
+          description: The `messageId` the network sent the issuer for the sale's authorization (`nw-…`).
+          $ref: '#/components/schemas/MemberChosenId'
+        amount:
+          description: How much to take back; at most what the sale cleared less refunds and earlier disputes.
+          type: object
+          required: [amountMinor, currency]
+          additionalProperties: false
+          properties:
+            amountMinor:
+              type: integer
+              format: int64
+              minimum: 1
+            currency:
+              $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
+        reasonCode:
+          $ref: '#/components/schemas/ReasonCode'
+        note:
+          type: string
+          description: Free text for the acquirer and the operator.
+          maxLength: 500
+
+    Dispute:
+      type: object
+      description: >-
+        A dispute as one member sees it. The issuer sees `disputeId` and its own message id (`nw-…`);
+        an acquirer sees its own message id, the issuer's code and `sequence`; the operator sees all of
+        them.
+      required: [id, originalMessageId, amount, reasonCode, status, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id:
+          description: The network's id for the dispute (`dsp_…`).
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        disputeId:
+          description: The issuer's own id (issuer and operator only).
+          $ref: '#/components/schemas/MemberChosenId'
+        issuerId:
+          description: The issuer's member code (acquirer and operator only).
+          type: string
+        acquirerId:
+          description: The acquirer's member code (operator only).
+          type: string
+        originalMessageId:
+          description: The sale's authorization, by the message id this member knows it by.
+          $ref: '#/components/schemas/MemberChosenId'
+        amount:
+          description: The disputed amount.
+          type: object
+          required: [amountMinor, currency]
+          additionalProperties: false
+          properties:
+            amountMinor:
+              type: integer
+              format: int64
+              minimum: 1
+            currency:
+              $ref: '../../common/v1/common.yaml#/components/schemas/Currency'
+        reasonCode:
+          $ref: '#/components/schemas/ReasonCode'
+        note:
+          type: string
+        status:
+          type: string
+          description: >-
+            `OPEN` the acquirer must answer; `REPRESENTED` the issuer must answer; `ARBITRATION` the
+            operator rules; `CLOSED` final. New values may be added in a minor version.
+          enum: [OPEN, REPRESENTED, ARBITRATION, CLOSED]
+        evidence:
+          type: string
+          description: The acquirer's evidence, once represented.
+        outcome:
+          type: string
+          description: Who won; present exactly when `CLOSED`.
+          enum: [ISSUER_WON, ACQUIRER_WON]
+        closedReason:
+          type: string
+          description: >-
+            Why it closed: `ACQUIRER_ACCEPTED`, `ISSUER_ACCEPTED`, `ACQUIRER_LATE`, `ISSUER_LATE` (the
+            deadline passed) or `ARBITRATION` (the operator ruled). Present exactly when `CLOSED`.
+          enum: [ACQUIRER_ACCEPTED, ISSUER_ACCEPTED, ACQUIRER_LATE, ISSUER_LATE, ARBITRATION]
+        respondBy:
+          description: The deadline of whoever must answer; present when `OPEN` or `REPRESENTED`.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+        sequence:
+          type: integer
+          format: int64
+          description: The dispute's latest change number (acquirer and operator only; see acquirer.yaml).
+        createdAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+        updatedAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+        representedAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'
+        closedAt:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Timestamp'

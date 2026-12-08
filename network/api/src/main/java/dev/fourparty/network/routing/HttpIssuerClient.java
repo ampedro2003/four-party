@@ -127,6 +127,14 @@ public class HttpIssuerClient implements IssuerClient {
                 .isPresent();
     }
 
+    @Override
+    public boolean deliverDisputeUpdate(IssuerConnection issuer, String updateId, Object update) {
+        return post(issuer, "/v1/dispute-updates", update, updateId, properties.issuerTimeout())
+                .filter(answer -> answer.has("updateId")
+                        && updateId.equals(answer.get("updateId").asString()))
+                .isPresent();
+    }
+
     private Optional<JsonNode> post(IssuerConnection issuer, String path, Map<String, Object> body, String messageId) {
         return post(issuer, path, body, messageId, properties.issuerTimeout());
     }

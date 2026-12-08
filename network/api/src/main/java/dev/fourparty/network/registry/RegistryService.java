@@ -104,21 +104,21 @@ public class RegistryService {
         return registry.find(code).orElseThrow();
     }
 
-    /** A new key for an acquirer; the old one stops working when this commits. */
+    /**
+     * A new key for a member to call the network with: an acquirer's interface, or an issuer's API for
+     * disputes (ADR 0036). The old one stops working when this commits.
+     */
     @Transactional
     public String rotateKey(String code) {
         Member member = registry.lock(code).orElseThrow(RegistryService::notFound);
-        if (member.isIssuer()) {
-            throw new ApiException(ErrorCode.NOT_AN_ACQUIRER, "Only acquirers have a key issued by the network.");
-        }
         String key = secrets.newKey();
         registry.setInboundKey(member.id(), MemberSecrets.sha256(key), clock.instant());
         return key;
     }
 
-    /** Development bootstrap only: sets an acquirer's key to a configured value. */
+    /** Development bootstrap only: sets a member's key to the network to a configured value. */
     @Transactional
-    void setAcquirerKey(String code, String key) {
+    void setMemberKey(String code, String key) {
         Member member = registry.lock(code).orElseThrow(RegistryService::notFound);
         registry.setInboundKey(member.id(), MemberSecrets.sha256(key), clock.instant());
     }
@@ -155,6 +155,12 @@ public class RegistryService {
     public BinRange route(String digits) {
         return registry.route(digits)
                 .orElseThrow(() -> new ApiException(ErrorCode.NO_ROUTE, "No issuer owns these card numbers."));
+    }
+
+    /** The ACTIVE issuer this key belongs to, if any (ADR 0036). */
+    @Transactional(readOnly = true)
+    public Optional<Member> findActiveIssuer(String key) {
+        return registry.findActiveIssuerByKeyHash(MemberSecrets.sha256(key));
     }
 
     /** The ACTIVE acquirer this key belongs to, if any (C2: who is calling). */

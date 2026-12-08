@@ -4,14 +4,14 @@
 openapi: 3.1.0
 info:
   title: Card network — operator API
-  version: 1.1.0
+  version: 1.2.0
   description: >-
     How the network's operator registers members (issuers and acquirers) and the card number prefixes
     (BINs) each issuer owns. Not for members: they use the issuer and acquirer interfaces.
 
 
     Public IDs are prefixed strings: `mem_` member, `bin_` BIN range, `stc_` settlement cycle, `str_`
-    settlement report.
+    settlement report, `dsp_` dispute.
 
 
     **Settlement** (ADR 0029): closing a cycle takes every accepted clearing record not yet settled,
@@ -20,6 +20,11 @@ info:
     `RECEIVE`. For every currency, what members receive minus what they pay equals the network's fees
     with the opposite sign: received + fees = paid. A daily cut-off at 22:00 UTC also closes a cycle; a
     cycle with no records is valid.
+
+
+    **Disputes** (ADR 0036): the operator sees every dispute and rules on those in `ARBITRATION`
+    (issuer-api.yaml describes the lifecycle). Ruling the same way again returns the dispute; another
+    ruling, or a ruling on a dispute not in arbitration, is `409 INVALID_TRANSITION`.
 
 
     Writes are idempotent by nature: `PUT` sets a resource to the stated value and `DELETE` removes it,
@@ -43,6 +48,7 @@ tags:
   - name: BINs
   - name: Routes
   - name: Settlement
+  - name: Disputes
 
 paths:
   /v1/members:
@@ -162,8 +168,11 @@ paths:
     post:
       operationId: rotateMemberKey
       tags: [Members]
-      summary: Issue a new key for an acquirer; the old one stops working at once.
-      description: 'Errors: `404 NOT_FOUND`, `409 NOT_AN_ACQUIRER`.'
+      summary: Issue a new key for a member to call the network with; the old one stops working at once.
+      description: >-
+        An acquirer's key opens the acquirer interface; an issuer's opens the issuer API (disputes,
+        ADR 0036). Errors: `404 NOT_FOUND`. (`409 NOT_AN_ACQUIRER` is no longer returned: issuers may
+        hold a key since 1.2.0.)
       responses:
         '201':
           description: The new key, shown this once.
@@ -337,6 +346,94 @@ paths:
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes:
+    get:
+      operationId: listDisputes
+      tags: [Disputes]
+      summary: The newest disputes, optionally only those in one state.
+      description: Newest filed first; `limit` caps how many.
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [OPEN, REPRESENTED, ARBITRATION, CLOSED]
+        - $ref: '../../common/v1/common.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: The disputes, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: 'issuer-api.yaml#/components/schemas/Dispute'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}:
+    get:
+      operationId: getDispute
+      tags: [Disputes]
+      summary: One dispute.
+      description: With both members' ids and message ids. An unknown id is `404`.
+      parameters:
+        - $ref: 'issuer-api.yaml#/components/parameters/DisputeId'
+      responses:
+        '200':
+          description: The dispute.
+          content:
+            application/json:
+              schema:
+                $ref: 'issuer-api.yaml#/components/schemas/Dispute'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}/ruling:
+    post:
+      operationId: ruleOnDispute
+      tags: [Disputes]
+      summary: Rule on a dispute in arbitration.
+      description: A ruling for the issuer takes the amount back from the acquirer at the next settlement.
+      parameters:
+        - $ref: 'issuer-api.yaml#/components/parameters/DisputeId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              additionalProperties: false
+              properties:
+                outcome:
+                  type: string
+                  enum: [ISSUER_WON, ACQUIRER_WON]
+      responses:
+        '200':
+          description: The dispute, closed.
+          content:
+            application/json:
+              schema:
+                $ref: 'issuer-api.yaml#/components/schemas/Dispute'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
 components:

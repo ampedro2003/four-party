@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Card network — acquirer interface
-  version: 1.3.0
+  version: 1.4.0
   description: >-
     How an acquiring member asks for card payments to be authorized, with ISO 8583 meaning over JSON
     (ADR 0020). The network routes each request by the card number's BIN to the issuer that owns it,
@@ -52,7 +52,8 @@ info:
     **Refunds** (ADR 0033) are clearing records with `type: REFUND`. A refund names the sale's
     authorization and gives back part or all of what that sale cleared: it needs an accepted sale
     record for that authorization (`NOT_CLEARED` otherwise), in its currency, and the refunds accepted
-    for an authorization may total at most its sale (`REFUND_EXCEEDS_CLEARED`). A reversal doesn't
+    for an authorization, together with the disputes the acquirer hasn't won, may total at most its sale
+    (`REFUND_EXCEEDS_CLEARED`), so a cardholder never gets the same money back twice. A reversal doesn't
     block a refund. Records without `type` are sales.
 
 
@@ -64,6 +65,17 @@ info:
     returns the interchange); its
     scheme fee is positive. The acquirer receives `gross − interchange − schemeFees`, which can be
     negative (it then pays). Reports never change once made.
+
+
+    **Disputes** (ADR 0036): an issuer may dispute a cleared sale (see issuer-api.yaml for the
+    lifecycle). The acquirer polls `GET /v1/disputes?after=<sequence>`: every change to any of its
+    disputes gets a new, larger `sequence`, so polling with the last `nextAfter` returns exactly what
+    changed since, oldest first, each dispute as it is now. The acquirer has until `respondBy` to
+    **accept** a chargeback (`CLOSED`, `ISSUER_WON`) or **represent** it with evidence; silence loses.
+    Repeating either returns the dispute as it is; either on a dispute in another state is
+    `409 INVALID_TRANSITION`. Dispute money settles with no interchange and no scheme fees:
+    `CHARGEBACK` and `ARBITRATION` lines are negative (the acquirer pays), `REPRESENTMENT` positive.
+    Their lines carry `disputeId`; their `recordId` is made by the network from the dispute's id.
 
 
     Authentication: `Authorization: Bearer <key>`, the key the network issued to the acquirer
@@ -85,6 +97,7 @@ tags:
   - name: Authorization
   - name: Clearing
   - name: Settlement
+  - name: Disputes
 
 paths:
   /v1/authorizations:
@@ -213,6 +226,124 @@ paths:
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes:
+    get:
+      operationId: listDisputeChanges
+      tags: [Disputes]
+      summary: This acquirer's disputes changed after a sequence number, oldest change first.
+      description: Each dispute appears once, as it is now, at its latest change (see the top).
+      parameters:
+        - name: after
+          in: query
+          description: The `nextAfter` of the previous poll; 0 (the default) for everything.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+        - $ref: '../../common/v1/common.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: The changed disputes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, nextAfter]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: 'issuer-api.yaml#/components/schemas/Dispute'
+                  nextAfter:
+                    type: integer
+                    format: int64
+                    description: Pass as `after` next time; equal to `after` when nothing changed.
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}:
+    get:
+      operationId: getDispute
+      tags: [Disputes]
+      summary: One of this acquirer's disputes.
+      description: Another acquirer's dispute is `404`, as is an unknown id.
+      parameters:
+        - $ref: 'issuer-api.yaml#/components/parameters/DisputeId'
+      responses:
+        '200':
+          description: The dispute.
+          content:
+            application/json:
+              schema:
+                $ref: 'issuer-api.yaml#/components/schemas/Dispute'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}/acceptance:
+    post:
+      operationId: acceptChargeback
+      tags: [Disputes]
+      summary: Accept the chargeback; the issuer wins.
+      description: Only on an `OPEN` dispute (see the top for repeats).
+      parameters:
+        - $ref: 'issuer-api.yaml#/components/parameters/DisputeId'
+      responses:
+        '200':
+          description: The dispute, closed.
+          content:
+            application/json:
+              schema:
+                $ref: 'issuer-api.yaml#/components/schemas/Dispute'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}/representment:
+    post:
+      operationId: representChargeback
+      tags: [Disputes]
+      summary: Contest the chargeback with evidence; the money comes back until the issuer escalates.
+      description: Only on an `OPEN` dispute. Repeating with the same evidence returns the dispute; other evidence is `409`.
+      parameters:
+        - $ref: 'issuer-api.yaml#/components/parameters/DisputeId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [evidence]
+              additionalProperties: false
+              properties:
+                evidence:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+      responses:
+        '200':
+          description: The dispute, represented.
+          content:
+            application/json:
+              schema:
+                $ref: 'issuer-api.yaml#/components/schemas/Dispute'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
 components:
@@ -482,18 +613,21 @@ components:
         clearingId:
           $ref: '../../common/v1/common.yaml#/components/schemas/Id'
         type:
-          $ref: 'issuer.yaml#/components/schemas/ClearingRecordType'
+          $ref: 'issuer.yaml#/components/schemas/SettlementLineType'
+        disputeId:
+          description: The dispute behind a `CHARGEBACK`, `REPRESENTMENT` or `ARBITRATION` line (`dsp_…`).
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
         recordId:
-          description: The acquirer's `recordId` from the clearing batch.
+          description: The acquirer's `recordId` from the clearing batch; for a dispute line, made by the network (`dsp_…-chargeback`).
           $ref: '#/components/schemas/AcquirerMessageId'
         originalMessageId:
           description: The `messageId` of the authorization the record cleared.
           $ref: '#/components/schemas/AcquirerMessageId'
         amount:
-          description: The record's amount; negative for a refund.
+          description: The record's amount; negative for a refund, a chargeback or an arbitration.
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         interchange:
-          description: Paid by the acquirer to the issuer for this record; negative for a refund (paid back).
+          description: Paid by the acquirer to the issuer for this record; negative for a refund (paid back); zero for dispute records.
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         schemeFee:
           description: Paid by the acquirer to the network for this record.

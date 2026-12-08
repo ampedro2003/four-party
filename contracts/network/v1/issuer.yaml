@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: Card network — issuer interface
-  version: 1.3.0
+  version: 1.4.0
   description: >-
     The messages the network sends to an issuing member, with ISO 8583 meaning over JSON (ADR 0020).
 
@@ -64,6 +64,22 @@ info:
     implement this operation is retried, and alerted on, until it does.
 
 
+    **Disputes** (ADR 0036): the issuer files chargebacks through the network's issuer API
+    (issuer-api.yaml). The network pushes every change to a dispute the issuer didn't make itself, a
+    representment (`REPRESENTED`) or a closure (`CLOSED`: the acquirer accepted, a deadline passed, or
+    the operator ruled), to `POST /v1/dispute-updates`, with the dispute as the issuer sees it.
+    `updateId` is the idempotency key; answer `200` naming it once the update is recorded. Anything
+    else is retried with backoff from 1 second doubling up to a minute, and an issuer's settlement
+    report waits until the updates behind its lines are delivered. Updates for one dispute may arrive
+    out of order or twice; its `status` and `updatedAt` tell which is newer.
+
+
+    Dispute money settles as records with no interchange and no scheme fees: `CHARGEBACK` (filed; the
+    issuer receives, so its amount is negative on the report), `REPRESENTMENT` (the issuer pays,
+    positive) and `ARBITRATION` (ruled for the issuer; negative). Their lines carry `disputeId`, the
+    network's id for the dispute.
+
+
     Authentication: `Authorization: Bearer <key>`, the key the issuer registered with the network
     (ADR 0021).
 
@@ -81,6 +97,8 @@ tags:
     description: Final amounts for approved payments.
   - name: Settlement
     description: What the issuer owes, per cycle.
+  - name: Disputes
+    description: Changes to the issuer's disputes.
 
 paths:
   /v1/authorizations:
@@ -186,6 +204,37 @@ paths:
                 additionalProperties: false
                 properties:
                   reportId:
+                    $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/dispute-updates:
+    post:
+      operationId: receiveDisputeUpdate
+      tags: [Disputes]
+      summary: Hear of a change to one of the issuer's disputes.
+      description: >-
+        The issuer records the change (crediting or debiting its cardholder is up to the issuer) and
+        answers `200` naming the update. An update already received is answered the same way.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DisputeUpdate'
+      responses:
+        '200':
+          description: Recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updateId]
+                additionalProperties: false
+                properties:
+                  updateId:
                     $ref: '../../common/v1/common.yaml#/components/schemas/Id'
         '400':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
@@ -349,6 +398,33 @@ components:
       enum: [SALE, REFUND]
       default: SALE
 
+    SettlementLineType:
+      type: string
+      description: >-
+        A clearing record's type (`SALE`, `REFUND`) or a dispute's money (ADR 0036): `CHARGEBACK` when
+        filed, `REPRESENTMENT` when the acquirer represented, `ARBITRATION` when ruled for the issuer.
+        New values may be added in a minor version.
+      enum: [SALE, REFUND, CHARGEBACK, REPRESENTMENT, ARBITRATION]
+      default: SALE
+
+    DisputeUpdate:
+      type: object
+      required: [updateId, event, dispute]
+      additionalProperties: false
+      properties:
+        updateId:
+          description: The idempotency key of this update (`dsu_…`).
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+        event:
+          type: string
+          description: >-
+            `REPRESENTED` the acquirer represented (answer before `respondBy`); `CLOSED` the dispute is
+            final. New values may be added in a minor version.
+          enum: [REPRESENTED, CLOSED]
+        dispute:
+          description: The dispute as the issuer sees it, now.
+          $ref: 'issuer-api.yaml#/components/schemas/Dispute'
+
     IssuerClearingRecord:
       type: object
       required: [clearingId, originalMessageId, authorizationCode, amount, acquirerId, merchant, clearedAt]
@@ -467,16 +543,19 @@ components:
         clearingId:
           $ref: '../../common/v1/common.yaml#/components/schemas/Id'
         type:
-          $ref: '#/components/schemas/ClearingRecordType'
+          $ref: '#/components/schemas/SettlementLineType'
+        disputeId:
+          description: The dispute behind a `CHARGEBACK`, `REPRESENTMENT` or `ARBITRATION` line (`dsp_…`).
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
         originalMessageId:
           description: The `messageId` of the authorization, as the network sent it to the issuer.
           $ref: '#/components/schemas/MessageId'
         amount:
-          description: The record's amount; negative for a refund.
+          description: The record's amount; negative for a refund, a chargeback or an arbitration.
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         interchange:
-          description: Paid by the acquirer to the issuer for this record; negative for a refund (paid back).
+          description: Paid by the acquirer to the issuer for this record; negative for a refund (paid back); zero for dispute records.
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         schemeFee:
-          description: Paid by the issuer to the network for this record.
+          description: Paid by the issuer to the network for this record; zero for dispute records.
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'

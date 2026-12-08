@@ -43,5 +43,11 @@ Settlement (C4, ADR 0029): the operator closes cycles with `POST /v1/settlement-
 (`Idempotency-Key`), or the daily cut-off does (`network.settlement.cutoff-cron`). Issuer reports are
 pushed by `SettlementOutboxWorker`; acquirers read `GET /acquirer/v1/settlement-reports`.
 
+Disputes (C5, ADR 0036): issuers file and answer under `/issuer/v1/disputes` with a network-issued
+key (`cais` gets `network.bootstrap.issuer-inbound-key`); acquirers poll `GET /acquirer/v1/disputes?after=`
+and accept or represent; the operator rules with `POST /v1/disputes/{id}/ruling`. `DisputeWorkers`
+pushes updates to issuers and closes lapsed disputes (`network.disputes.*`). Dispute records settle
+with no fees.
+
 Stack notes: JdbcTemplate only, no JPA (C1 design). The operator API needs
 `Authorization: Bearer <network.operator.key>`.
