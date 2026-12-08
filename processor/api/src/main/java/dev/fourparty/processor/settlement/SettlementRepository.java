@@ -151,6 +151,33 @@ class SettlementRepository {
     }
 
     /** Refunds are locked after payments, each in id order, so two bookings never deadlock. */
+    /** A dispute a line settles a step of (PR7): its amount never changes, so it is read, not locked. */
+    record DisputeForLine(UUID id, UUID merchantId, UUID paymentId, long amountMinor, String currency) {}
+
+    Optional<DisputeForLine> dispute(String networkDisputeId) {
+        return jdbc
+                .query(
+                        "SELECT id, merchant_id, payment_id, amount_minor, currency FROM disputes WHERE network_dispute_id = ?",
+                        (rs, n) -> new DisputeForLine(
+                                rs.getObject("id", UUID.class),
+                                rs.getObject("merchant_id", UUID.class),
+                                rs.getObject("payment_id", UUID.class),
+                                rs.getLong("amount_minor"),
+                                rs.getString("currency")),
+                        networkDisputeId)
+                .stream()
+                .findFirst();
+    }
+
+    /** Whether this step of the dispute was paid by an earlier line (the unique index backs it). */
+    boolean disputeStepSettled(UUID disputeId, String type) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM settlement_lines WHERE dispute_id = ? AND type = ?)",
+                Boolean.class,
+                disputeId,
+                type));
+    }
+
     void lockRefunds(List<UUID> ids) {
         for (UUID id : ids) {
             jdbc.query("SELECT 1 FROM refunds WHERE id = ? FOR NO KEY UPDATE", rs -> {}, id);
@@ -227,13 +254,14 @@ class SettlementRepository {
             NetworkClient.SettlementLine line,
             UUID paymentId,
             UUID refundId,
+            UUID disputeId,
             UUID payoutId,
             long mscMinor) {
         jdbc.update(
                 """
                 INSERT INTO settlement_lines (report_id, line_no, clearing_id, record_id, payment_id, refund_id,
-                    payout_id, amount_minor, interchange_minor, scheme_fee_minor, msc_minor)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    dispute_id, type, payout_id, amount_minor, interchange_minor, scheme_fee_minor, msc_minor)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 reportId,
                 lineNo,
@@ -241,6 +269,8 @@ class SettlementRepository {
                 line.recordId(),
                 paymentId,
                 refundId,
+                disputeId,
+                line.type(),
                 payoutId,
                 line.amountMinor(),
                 line.interchangeMinor(),
@@ -320,18 +350,22 @@ class SettlementRepository {
     }
 
     /** A payout's line: a payment, or a refund (its payment, the refund, a negative amount). */
-    record PayoutLine(UUID paymentId, UUID refundId, long amountMinor, long mscMinor) {}
+    record PayoutLine(UUID paymentId, UUID refundId, UUID disputeId, String type, long amountMinor, long mscMinor) {}
 
     List<PayoutLine> payoutLines(UUID payoutId) {
         return jdbc.query(
                 """
-                SELECT coalesce(l.payment_id, r.payment_id) AS payment_id, l.refund_id, l.amount_minor, l.msc_minor
+                SELECT coalesce(l.payment_id, r.payment_id, d.payment_id) AS payment_id, l.refund_id, l.dispute_id,
+                    l.type, l.amount_minor, l.msc_minor
                 FROM settlement_lines l LEFT JOIN refunds r ON r.id = l.refund_id
+                    LEFT JOIN disputes d ON d.id = l.dispute_id
                 WHERE l.payout_id = ? ORDER BY l.line_no
                 """,
                 (rs, n) -> new PayoutLine(
                         rs.getObject("payment_id", UUID.class),
                         rs.getObject("refund_id", UUID.class),
+                        rs.getObject("dispute_id", UUID.class),
+                        rs.getString("type"),
                         rs.getLong("amount_minor"),
                         rs.getLong("msc_minor")),
                 payoutId);

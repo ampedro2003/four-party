@@ -347,6 +347,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/disputes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The merchant's latest disputes, newest first, at most 100.
+         * @description Closed ones included; a dispute naming no payment of the merchant's is not listed.
+         */
+        get: operations["listDisputes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One dispute.
+         * @description Errors: `404 NOT_FOUND` (also for another merchant's dispute).
+         */
+        get: operations["getDispute"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{id}/acceptance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept the chargeback; the cardholder keeps the money.
+         * @description Only while `OPEN`. Accepting again returns the dispute as it is. The `Idempotency-Key` is required, but answering is naturally idempotent: the key isn't stored. Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION`, `503 NETWORK_UNAVAILABLE`.
+         */
+        post: operations["acceptDispute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{id}/representment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Contest the chargeback with evidence; the money comes back at the next settlement.
+         * @description Only while `OPEN`. Repeating with the same evidence returns the dispute; other evidence is `409 INVALID_TRANSITION`. The `Idempotency-Key` is required but not stored (see acceptance). Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION`, `503 NETWORK_UNAVAILABLE`.
+         */
+        post: operations["representDispute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export interface webhooks {
     event: {
@@ -465,8 +551,10 @@ export interface components {
             settledAt?: string;
             /** @description Once captured, the total of its refunds that have not failed (pending or succeeded); at most `capturedAmount`. Since 1.4.0. */
             refundedAmount?: components["schemas"]["Money"];
+            /** @description What disputes the merchant hasn't won hold of it; refunds may take only what is left after this and `refundedAmount`. Absent when nothing is disputed. Since 1.5.0. */
+            disputedAmount?: components["schemas"]["Money"];
         };
-        /** @description What one settlement paid the merchant: the settled payments minus the processor's charge on each (`payments`), minus the refunds it settled (`refunds`, since 1.4.0) and anything refunds left owing before (`carriedOver`): `amount` = Σ `payments[].net` − Σ `refunds[].amount` − `carriedOver`. `PAID` once sent to the merchant's bank account. A settlement whose refunds outweigh its payments makes no payout: the difference is deducted from the next. Clients must tolerate new statuses. */
+        /** @description What one settlement paid the merchant: the settled payments minus the processor's charge on each (`payments`), minus the refunds it settled (`refunds`, since 1.4.0), plus its dispute steps (`disputes`, signed, since 1.5.0), minus anything left owing before (`carriedOver`): `amount` = Σ `payments[].net` − Σ `refunds[].amount` + Σ `disputes[].amount` − `carriedOver`. `PAID` once sent to the merchant's bank account. A settlement whose refunds and chargebacks outweigh its payments makes no payout: the difference is deducted from the next. Clients must tolerate new statuses. */
         Payout: {
             id: string;
             /** @enum {string} */
@@ -485,7 +573,7 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             paidAt: string;
-            /** @description What earlier refunds left the merchant owing, deducted from this payout. Absent when nothing was. Since 1.4.0. */
+            /** @description What earlier refunds or chargebacks left the merchant owing, deducted from this payout. Absent when nothing was. Since 1.4.0. */
             carriedOver?: components["schemas"]["Money"];
             /** @description Every payment in the payout. Present only when the payout is fetched by id. */
             payments?: {
@@ -503,6 +591,15 @@ export interface components {
                 /** @description The payment refunded. */
                 paymentId: string;
                 /** @description What was given back (positive); no charge applies. */
+                amount: components["schemas"]["Money"];
+            }[];
+            /** @description The dispute steps this settlement moved. Present only when the payout is fetched by id. Since 1.5.0. */
+            disputes?: {
+                disputeId: string;
+                paymentId: string;
+                /** @description `CHARGEBACK` (taken back), `REPRESENTMENT` (returned), `ARBITRATION` (taken again, the network ruled for the cardholder). Clients must tolerate new values. */
+                type: string;
+                /** @description Signed as it moved the merchant's money; no charge applies. */
                 amount: components["schemas"]["Money"];
             }[];
         };
@@ -535,6 +632,37 @@ export interface components {
             /** Format: date-time */
             settledAt?: string;
         };
+        /** @description A cardholder's dispute of one of the merchant's payments (since 1.5.0). */
+        Dispute: {
+            id: string;
+            paymentId: string;
+            /** @description What the cardholder disputes; at most what the payment settled less refunds. */
+            amount: components["schemas"]["Money"];
+            /** @description The cardholder's reason: `FRAUD`, `NOT_RECEIVED`, `NOT_AS_DESCRIBED`, `DUPLICATE`, `CANCELLED`. Clients must tolerate new values. */
+            reasonCode: string;
+            /** @description The cardholder's bank's note, if any. */
+            note?: string;
+            /** @description `OPEN` (answer by `respondBy`), `REPRESENTED` (the cardholder's bank must answer), `ARBITRATION` (the network decides), `CLOSED` (see `outcome`). Clients must tolerate new values. */
+            status: string;
+            /** @description The merchant's evidence, once represented. */
+            evidence?: string;
+            /**
+             * @description When `CLOSED`, from the merchant's side.
+             * @enum {string}
+             */
+            outcome?: "WON" | "LOST";
+            /** @description When `CLOSED`: `ACQUIRER_ACCEPTED` (the merchant accepted), `ISSUER_ACCEPTED` (the cardholder's bank accepted the evidence), `ACQUIRER_LATE` / `ISSUER_LATE` (a deadline passed), `ARBITRATION` (the network ruled). Clients must tolerate new values. */
+            closedReason?: string;
+            /**
+             * Format: date-time
+             * @description While `OPEN`, the merchant's deadline; silence loses.
+             */
+            respondBy?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         RefundList: {
             data: components["schemas"]["Refund"][];
         };
@@ -557,12 +685,12 @@ export interface components {
              * @description What happened. Clients must ignore types they don't know (new ones are added in minor versions).
              * @enum {string}
              */
-            type: "payment.authorized" | "payment.declined" | "payment.failed" | "payment.captured" | "payment.cancelled" | "payment.settled" | "refund.created" | "refund.succeeded" | "refund.failed" | "payout.paid";
+            type: "payment.authorized" | "payment.declined" | "payment.failed" | "payment.captured" | "payment.cancelled" | "payment.settled" | "refund.created" | "refund.succeeded" | "refund.failed" | "payout.paid" | "dispute.created" | "dispute.updated" | "dispute.closed";
             /** Format: date-time */
             createdAt: string;
             data: {
                 /** @description The resource as this API showed it when the event happened. */
-                object: components["schemas"]["Payment"] | components["schemas"]["Refund"] | components["schemas"]["Payout"];
+                object: components["schemas"]["Payment"] | components["schemas"]["Refund"] | components["schemas"]["Payout"] | components["schemas"]["Dispute"];
             };
         };
         TerminalSession: {
@@ -666,6 +794,7 @@ export interface components {
         };
     };
     parameters: {
+        DisputeId: string;
         PaymentId: components["schemas"]["Id"];
         /** @description A terminal session id (`ts_...`). */
         TerminalSessionId: components["schemas"]["Id"];
@@ -1200,6 +1329,120 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+        };
+    };
+    listDisputes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The disputes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Dispute"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    getDispute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dispute. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    acceptDispute: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dispute, now `CLOSED` and `LOST`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    representDispute: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description What shows the payment was right, for the cardholder's bank and the network. */
+                    evidence: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The dispute, now `REPRESENTED`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     receiveEvent: {

@@ -76,11 +76,18 @@ export function refundable(p: {
   status: string;
   capturedAmount?: { amountMinor: number };
   refundedAmount?: { amountMinor: number };
+  disputedAmount?: { amountMinor: number };
   clearing?: { status: string };
 }): number {
   if (p.status !== "CAPTURED" && p.status !== "SETTLED") return 0;
   if (p.clearing?.status === "REJECTED") return 0;
-  return Math.max(0, (p.capturedAmount?.amountMinor ?? 0) - (p.refundedAmount?.amountMinor ?? 0));
+  // What open disputes hold can't be refunded too (payments.yaml 1.5.0).
+  return Math.max(
+    0,
+    (p.capturedAmount?.amountMinor ?? 0) -
+      (p.refundedAmount?.amountMinor ?? 0) -
+      (p.disputedAmount?.amountMinor ?? 0),
+  );
 }
 
 /** "5", "5.5" or "5.50" in major units to minor units; null when it isn't an amount. */
@@ -108,3 +115,34 @@ export function refundState(r: { status: string; failureReason?: string }): {
       return { label: r.status, tone: "muted" };
   }
 }
+
+/** A dispute's state in the merchant's words, and whether it waits on the merchant. */
+export function disputeState(d: { status: string; outcome?: string }): {
+  label: string;
+  tone: Tone;
+  yourMove: boolean;
+} {
+  switch (d.status) {
+    case "OPEN":
+      return { label: "Needs your answer", tone: "bad", yourMove: true };
+    case "REPRESENTED":
+      return { label: "Evidence sent", tone: "wait", yourMove: false };
+    case "ARBITRATION":
+      return { label: "Network deciding", tone: "wait", yourMove: false };
+    case "CLOSED":
+      return d.outcome === "WON"
+        ? { label: "Won", tone: "ok", yourMove: false }
+        : { label: "Lost", tone: "muted", yourMove: false };
+    default:
+      return { label: d.status, tone: "muted", yourMove: false };
+  }
+}
+
+/** The cardholder's reason, in plain words. */
+export const DISPUTE_REASONS: Record<string, string> = {
+  FRAUD: "Didn't make the payment",
+  NOT_RECEIVED: "Never received it",
+  NOT_AS_DESCRIBED: "Not as described",
+  DUPLICATE: "Charged twice",
+  CANCELLED: "Cancelled, not refunded",
+};

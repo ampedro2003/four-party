@@ -30,4 +30,6 @@ public record Payment(
         String clearingRejection,
         Instant settledAt,
         /** What refunds that did not fail give back (ADR 0033); zero until there are any. */
-        long refundedAmountMinor) {}
+        long refundedAmountMinor,
+        /** What disputes the merchant hasn't won hold of it (PR7): refunds may take only the rest. */
+        long disputedAmountMinor) {}

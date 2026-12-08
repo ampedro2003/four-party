@@ -85,7 +85,9 @@ public class PaymentController {
             Map<String, Object> capturedAmount,
             ClearingResponse clearing,
             String settledAt,
-            Map<String, Object> refundedAmount) {
+            Map<String, Object> refundedAmount,
+            /** What open disputes hold of it (since 1.5.0); absent when none. */
+            Map<String, Object> disputedAmount) {
 
         public static PaymentResponse from(Payment p) {
             return new PaymentResponse(
@@ -109,7 +111,10 @@ public class PaymentController {
                     p.settledAt() == null ? null : ApiTime.format(p.settledAt()),
                     p.capturedAmountMinor() == null
                             ? null
-                            : Map.of("amountMinor", p.refundedAmountMinor(), "currency", p.currency()));
+                            : Map.of("amountMinor", p.refundedAmountMinor(), "currency", p.currency()),
+                    p.disputedAmountMinor() == 0
+                            ? null
+                            : Map.of("amountMinor", p.disputedAmountMinor(), "currency", p.currency()));
         }
     }
 
@@ -206,7 +211,7 @@ public class PaymentController {
                 .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "No such payment."));
     }
 
-    static String requireKey(String key) {
+    public static String requireKey(String key) {
         if (key == null || key.isEmpty() || key.length() > 255) {
             throw new ApiException(
                     ErrorCode.IDEMPOTENCY_KEY_REQUIRED, "Send an Idempotency-Key header of 1 to 255 characters.");

@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Processor — merchant API
-  version: 1.4.0
+  version: 1.5.0
   description: >-
     How merchants take card payments through the processor (PR2 design; ADR 0025).
 
@@ -34,6 +34,21 @@ info:
     carried to later payouts (`carriedOver`). The processor's charge on the payment is not given back.
 
 
+    **Disputes** (since 1.5.0). When a cardholder disputes a payment, their bank files a chargeback
+    with the card network, and the payment's amount is taken back from the merchant at the next
+    settlement (a negative `disputes[]` line on that payout). The merchant then has until `respondBy`
+    (10 days) to **accept** it (`POST /v1/disputes/{id}/acceptance`: the cardholder keeps the money) or
+    **represent** it with evidence (`POST /v1/disputes/{id}/representment`: the money comes back at the
+    next settlement). Silence loses. After a representment the cardholder's bank may accept it (the
+    merchant wins) or ask the network to decide (`ARBITRATION`); a ruling for the cardholder takes the
+    money again. A closed dispute's `outcome` is `WON` or `LOST`, from the merchant's side. What open
+    disputes hold of a payment can't be refunded (`disputedAmount`; `422 REFUND_EXCEEDS_CAPTURE`).
+    Answers are passed to the card network as they come: `409 INVALID_TRANSITION` if the dispute has
+    moved on or its deadline passed, `503 NETWORK_UNAVAILABLE` if the network didn't answer (try again:
+    answering twice is safe). Disputes appear within seconds of the network opening them, with a
+    `dispute.created` event; `dispute.updated` and `dispute.closed` follow.
+
+
     **Webhooks** (since 1.4.0; ADR 0034). Register up to 5 endpoints; the processor POSTs an event to
     each when a payment, refund or payout changes (see `webhooks`). Delivery is at least once:
     deduplicate by the event `id`. Every event can also be read from `GET /v1/events`.
@@ -60,7 +75,7 @@ info:
 
 
     Public IDs are prefixed strings: `mer_` merchant, `pay_` payment, `ts_` terminal session, `po_`
-    payout, `re_` refund, `we_` webhook endpoint, `evt_` event.
+    payout, `re_` refund, `we_` webhook endpoint, `evt_` event, `dp_` dispute.
 
 
     Card numbers are never stored or returned: only the first six and last four digits.
@@ -84,6 +99,7 @@ tags:
   - name: Payouts
   - name: Refunds
   - name: Webhooks
+  - name: Disputes
 
 paths:
   /v1/merchant:
@@ -631,6 +647,127 @@ paths:
         '404':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
+  /v1/disputes:
+    get:
+      operationId: listDisputes
+      tags: [Disputes]
+      summary: The merchant's latest disputes, newest first, at most 100.
+      description: Closed ones included; a dispute naming no payment of the merchant's is not listed.
+      responses:
+        '200':
+          description: The disputes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Dispute'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/DisputeId'
+    get:
+      operationId: getDispute
+      tags: [Disputes]
+      summary: One dispute.
+      description: "Errors: `404 NOT_FOUND` (also for another merchant's dispute)."
+      responses:
+        '200':
+          description: The dispute.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispute'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}/acceptance:
+    parameters:
+      - $ref: '#/components/parameters/DisputeId'
+    post:
+      operationId: acceptDispute
+      tags: [Disputes]
+      summary: Accept the chargeback; the cardholder keeps the money.
+      description: >-
+        Only while `OPEN`. Accepting again returns the dispute as it is. The `Idempotency-Key` is
+        required, but answering is naturally idempotent: the key isn't stored. Errors:
+        `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION`,
+        `503 NETWORK_UNAVAILABLE`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The dispute, now `CLOSED` and `LOST`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispute'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '503':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}/representment:
+    parameters:
+      - $ref: '#/components/parameters/DisputeId'
+    post:
+      operationId: representDispute
+      tags: [Disputes]
+      summary: Contest the chargeback with evidence; the money comes back at the next settlement.
+      description: >-
+        Only while `OPEN`. Repeating with the same evidence returns the dispute; other evidence is
+        `409 INVALID_TRANSITION`. The `Idempotency-Key` is required but not stored (see acceptance).
+        Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED`, `404 NOT_FOUND`,
+        `409 INVALID_TRANSITION`, `503 NETWORK_UNAVAILABLE`.
+      parameters:
+        - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [evidence]
+              additionalProperties: false
+              properties:
+                evidence:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+                  description: What shows the payment was right, for the cardholder's bank and the network.
+      responses:
+        '200':
+          description: The dispute, now `REPRESENTED`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispute'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '503':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
 webhooks:
   event:
     post:
@@ -675,6 +812,13 @@ webhooks:
 
 components:
   parameters:
+    DisputeId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^dp_[0-9A-HJKMNP-TV-Z]{26}$'
     PaymentId:
       name: id
       in: path
@@ -873,6 +1017,11 @@ components:
             Once captured, the total of its refunds that have not failed (pending or succeeded); at
             most `capturedAmount`. Since 1.4.0.
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        disputedAmount:
+          description: >-
+            What disputes the merchant hasn't won hold of it; refunds may take only what is left after
+            this and `refundedAmount`. Absent when nothing is disputed. Since 1.5.0.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
 
     Payout:
       type: object
@@ -880,10 +1029,10 @@ components:
       additionalProperties: false
       description: >-
         What one settlement paid the merchant: the settled payments minus the processor's charge on
-        each (`payments`), minus the refunds it settled (`refunds`, since 1.4.0) and anything refunds
-        left owing before (`carriedOver`): `amount` = Σ `payments[].net` − Σ `refunds[].amount` −
-        `carriedOver`.
-        `PAID` once sent to the merchant's bank account. A settlement whose refunds outweigh its
+        each (`payments`), minus the refunds it settled (`refunds`, since 1.4.0), plus its dispute
+        steps (`disputes`, signed, since 1.5.0), minus anything left owing before (`carriedOver`):
+        `amount` = Σ `payments[].net` − Σ `refunds[].amount` + Σ `disputes[].amount` − `carriedOver`.
+        `PAID` once sent to the merchant's bank account. A settlement whose refunds and chargebacks outweigh its
         payments makes no payout: the difference is deducted from the next. Clients must tolerate new
         statuses.
       properties:
@@ -914,7 +1063,7 @@ components:
           format: date-time
         carriedOver:
           description: >-
-            What earlier refunds left the merchant owing, deducted from this payout. Absent when
+            What earlier refunds or chargebacks left the merchant owing, deducted from this payout. Absent when
             nothing was. Since 1.4.0.
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         payments:
@@ -956,6 +1105,30 @@ components:
                 pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$'
               amount:
                 description: What was given back (positive); no charge applies.
+                $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        disputes:
+          type: array
+          description: >-
+            The dispute steps this settlement moved. Present only when the payout is fetched by id.
+            Since 1.5.0.
+          items:
+            type: object
+            required: [disputeId, paymentId, type, amount]
+            additionalProperties: false
+            properties:
+              disputeId:
+                type: string
+                pattern: '^dp_[0-9A-HJKMNP-TV-Z]{26}$'
+              paymentId:
+                type: string
+                pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$'
+              type:
+                type: string
+                description: >-
+                  `CHARGEBACK` (taken back), `REPRESENTMENT` (returned), `ARBITRATION` (taken again,
+                  the network ruled for the cardholder). Clients must tolerate new values.
+              amount:
+                description: Signed as it moved the merchant's money; no charge applies.
                 $ref: '../../common/v1/common.yaml#/components/schemas/Money'
 
     CreateRefundRequest:
@@ -1017,6 +1190,59 @@ components:
           type: string
           format: date-time
 
+    Dispute:
+      type: object
+      required: [id, paymentId, amount, reasonCode, status, createdAt, updatedAt]
+      additionalProperties: false
+      description: A cardholder's dispute of one of the merchant's payments (since 1.5.0).
+      properties:
+        id:
+          type: string
+          pattern: '^dp_[0-9A-HJKMNP-TV-Z]{26}$'
+        paymentId:
+          type: string
+          pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$'
+        amount:
+          description: What the cardholder disputes; at most what the payment settled less refunds.
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        reasonCode:
+          type: string
+          description: >-
+            The cardholder's reason: `FRAUD`, `NOT_RECEIVED`, `NOT_AS_DESCRIBED`, `DUPLICATE`,
+            `CANCELLED`. Clients must tolerate new values.
+        note:
+          type: string
+          description: The cardholder's bank's note, if any.
+        status:
+          type: string
+          description: >-
+            `OPEN` (answer by `respondBy`), `REPRESENTED` (the cardholder's bank must answer),
+            `ARBITRATION` (the network decides), `CLOSED` (see `outcome`). Clients must tolerate new
+            values.
+        evidence:
+          type: string
+          description: The merchant's evidence, once represented.
+        outcome:
+          type: string
+          description: When `CLOSED`, from the merchant's side.
+          enum: [WON, LOST]
+        closedReason:
+          type: string
+          description: >-
+            When `CLOSED`: `ACQUIRER_ACCEPTED` (the merchant accepted), `ISSUER_ACCEPTED` (the
+            cardholder's bank accepted the evidence), `ACQUIRER_LATE` / `ISSUER_LATE` (a deadline
+            passed), `ARBITRATION` (the network ruled). Clients must tolerate new values.
+        respondBy:
+          type: string
+          format: date-time
+          description: While `OPEN`, the merchant's deadline; silence loses.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
     RefundList:
       type: object
       required: [data]
@@ -1064,7 +1290,7 @@ components:
             versions).
           enum: [payment.authorized, payment.declined, payment.failed, payment.captured,
             payment.cancelled, payment.settled, refund.created, refund.succeeded, refund.failed,
-            payout.paid]
+            payout.paid, dispute.created, dispute.updated, dispute.closed]
         createdAt:
           type: string
           format: date-time
@@ -1079,6 +1305,7 @@ components:
                 - $ref: '#/components/schemas/Payment'
                 - $ref: '#/components/schemas/Refund'
                 - $ref: '#/components/schemas/Payout'
+                - $ref: '#/components/schemas/Dispute'
 
     TerminalSession:
       type: object

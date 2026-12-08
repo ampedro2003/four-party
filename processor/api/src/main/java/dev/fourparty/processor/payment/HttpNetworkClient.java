@@ -24,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** Calls the network over HTTP with the processor's acquirer key (PR2 design). */
 @Component
-class HttpNetworkClient implements NetworkClient {
+public class HttpNetworkClient implements NetworkClient {
 
     private static final Logger log = LoggerFactory.getLogger(HttpNetworkClient.class);
 
@@ -184,7 +184,8 @@ class HttpNetworkClient implements NetworkClient {
                             l.get("amount").get("currency").asString(),
                             l.get("interchange").get("amountMinor").asLong(),
                             l.get("schemeFee").get("amountMinor").asLong(),
-                            l.has("type") && "REFUND".equals(l.get("type").asString())));
+                            l.has("type") ? l.get("type").asString() : "SALE",
+                            text(l, "disputeId")));
                 }
                 return Optional.of(new SettlementReport(
                         r.get("reportId").asString(),
@@ -205,6 +206,99 @@ class HttpNetworkClient implements NetworkClient {
                 return Optional.empty();
             }
         });
+    }
+
+    @Override
+    public Optional<DisputeChanges> disputeChanges(long after, int limit) {
+        Reply reply = send(get("/v1/disputes?after=" + after + "&limit=" + limit), "disputes");
+        return reply.body().flatMap(page -> {
+            try {
+                List<NetworkDispute> disputes = new ArrayList<>();
+                for (JsonNode d : page.get("data")) {
+                    disputes.add(dispute(d));
+                }
+                return Optional.of(new DisputeChanges(
+                        List.copyOf(disputes), page.get("nextAfter").asLong()));
+            } catch (RuntimeException e) {
+                log.error("Malformed dispute changes after {}", after, e);
+                return Optional.empty();
+            }
+        });
+    }
+
+    @Override
+    public DisputeAnswer acceptDispute(String disputeId) {
+        // No body: the network's acceptance takes none.
+        return answer(
+                HttpRequest.newBuilder(URI.create(properties.url() + "/v1/disputes/"
+                                + URLEncoder.encode(disputeId, StandardCharsets.UTF_8) + "/acceptance"))
+                        .timeout(properties.timeout())
+                        .header("Authorization", "Bearer " + properties.key())
+                        .POST(HttpRequest.BodyPublishers.noBody()),
+                disputeId);
+    }
+
+    @Override
+    public DisputeAnswer representDispute(String disputeId, String evidence) {
+        return answer(
+                post(
+                        "/v1/disputes/" + URLEncoder.encode(disputeId, StandardCharsets.UTF_8) + "/representment",
+                        Map.of("evidence", evidence)),
+                disputeId);
+    }
+
+    /** Like {@link #send}, but keeps a 4xx's problem code: the merchant is told why the network refused. */
+    private DisputeAnswer answer(HttpRequest.Builder builder, String disputeId) {
+        HttpRequest request = builder.build();
+        try {
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            int status = response.statusCode();
+            if (status == 200) {
+                return new DisputeDone(dispute(json.readTree(response.body())));
+            }
+            if (status >= 400 && status < 500) {
+                String code = null;
+                try {
+                    code = text(json.readTree(response.body()), "code");
+                } catch (RuntimeException e) {
+                    // no readable problem: the status is enough
+                }
+                log.warn(
+                        "Network refused {} for dispute {}: {} {}",
+                        request.uri().getPath(),
+                        disputeId,
+                        status,
+                        code);
+                return new DisputeRefused(status, code);
+            }
+            log.warn("Network answered {} to {}", status, request.uri().getPath());
+            return new DisputeUnavailable();
+        } catch (IOException | RuntimeException e) {
+            log.warn("No answer from the network to {}: {}", request.uri().getPath(), e.toString());
+            return new DisputeUnavailable();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new DisputeUnavailable();
+        }
+    }
+
+    /** issuer-api.yaml {@code Dispute}, as an acquirer sees it. */
+    public static NetworkDispute dispute(JsonNode d) {
+        String respondBy = text(d, "respondBy");
+        return new NetworkDispute(
+                d.get("id").asString(),
+                d.get("originalMessageId").asString(),
+                d.get("amount").get("amountMinor").asLong(),
+                d.get("amount").get("currency").asString(),
+                d.get("reasonCode").asString(),
+                text(d, "note"),
+                d.get("status").asString(),
+                text(d, "evidence"),
+                text(d, "outcome"),
+                text(d, "closedReason"),
+                respondBy == null ? null : java.time.Instant.parse(respondBy),
+                d.get("sequence").asLong(),
+                java.time.Instant.parse(d.get("createdAt").asString()));
     }
 
     private static String text(JsonNode node, String field) {

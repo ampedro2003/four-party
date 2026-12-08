@@ -69,6 +69,7 @@ public final class FakeNetwork implements AutoCloseable {
         server.createContext("/acquirer/v1/reversals", this::reverse);
         server.createContext("/acquirer/v1/clearing-batches", this::clear);
         server.createContext("/acquirer/v1/settlement-reports", this::reports);
+        server.createContext("/acquirer/v1/disputes", this::disputes);
         server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
         server.start();
     }
@@ -86,6 +87,7 @@ public final class FakeNetwork implements AutoCloseable {
         clearingMode = ClearingMode.ANSWER;
         rejections.clear();
         batchAnswers.clear();
+        disputeMode = DisputeMode.ANSWER;
     }
 
     public List<Received> authorizations() {
@@ -246,16 +248,27 @@ public final class FakeNetwork implements AutoCloseable {
         send(exchange, 200, answer);
     }
 
-    /** Settles every accepted record not settled before, in one report (20 bps interchange, 2 bps fee). */
+    /**
+     * Settles every accepted record and dispute step not settled before, in one report (20 bps
+     * interchange, 2 bps fee; none on dispute steps, ADR 0036).
+     */
     public synchronized String settleAll() {
         List<Accepted> due =
                 accepted.stream().filter(a -> !settled.contains(a.clearingId())).toList();
         settled.addAll(due.stream().map(Accepted::clearingId).toList());
-        return report(due, 0);
+        List<DisputeStep> steps = disputeSteps.stream()
+                .filter(d -> !settled.contains(d.clearingId()))
+                .toList();
+        settled.addAll(steps.stream().map(DisputeStep::clearingId).toList());
+        return report(due, steps, 0);
+    }
+
+    public synchronized String report(List<Accepted> records, long grossError) {
+        return report(records, List.of(), grossError);
     }
 
     /** A report of exactly these records; {@code grossError} makes its gross disagree with its lines. */
-    public synchronized String report(List<Accepted> records, long grossError) {
+    public synchronized String report(List<Accepted> records, List<DisputeStep> steps, long grossError) {
         String reportId = id("str");
         long gross = 0;
         long interchange = 0;
@@ -277,6 +290,21 @@ public final class FakeNetwork implements AutoCloseable {
                              "schemeFee": {"amountMinor": %d, "currency": "EUR"}}""".formatted(
                     a.clearingId(), a.recordId(), a.originalMessageId(), a.refund() ? "REFUND" : "SALE", amount, i, f));
         }
+        for (DisputeStep d : steps) {
+            gross += d.amountMinor();
+            lines.append(lines.isEmpty() ? "" : ",").append("""
+                            {"clearingId": "%s", "recordId": "%s", "originalMessageId": "%s", "type": "%s",
+                             "disputeId": "%s",
+                             "amount": {"amountMinor": %d, "currency": "EUR"},
+                             "interchange": {"amountMinor": 0, "currency": "EUR"},
+                             "schemeFee": {"amountMinor": 0, "currency": "EUR"}}""".formatted(
+                            d.clearingId(),
+                            d.disputeId() + "-" + d.type().toLowerCase(java.util.Locale.ROOT),
+                            d.originalMessageId(),
+                            d.type(),
+                            d.disputeId(),
+                            d.amountMinor()));
+        }
         long net = gross - interchange - fees;
         String direction = net >= 0 ? "RECEIVE" : "PAY";
         reports.add(JSON.readTree("""
@@ -289,7 +317,7 @@ public final class FakeNetwork implements AutoCloseable {
                 """.formatted(
                         reportId,
                         id("stc"),
-                        records.size(),
+                        records.size() + steps.size(),
                         gross + grossError,
                         interchange,
                         fees,
@@ -341,13 +369,168 @@ public final class FakeNetwork implements AutoCloseable {
         send(exchange, 200, "{\"data\": [" + data + "]" + next + "}");
     }
 
+    // --- Disputes (ADR 0036), as the network keeps them for this acquirer.
+
+    public enum DisputeMode {
+        ANSWER,
+        /** 503 to everything: no answer. */
+        DOWN
+    }
+
+    public volatile DisputeMode disputeMode = DisputeMode.ANSWER;
+
+    /** A dispute step's money, settled at the next settleAll (signed as the acquirer sees it). */
+    public record DisputeStep(
+            String clearingId, String disputeId, String type, String originalMessageId, long amountMinor) {}
+
+    public final List<DisputeStep> disputeSteps = new CopyOnWriteArrayList<>();
+    private final ConcurrentHashMap<String, tools.jackson.databind.node.ObjectNode> disputesById =
+            new ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicLong sequence = new java.util.concurrent.atomic.AtomicLong();
+
+    /** An issuer files a chargeback on our payment's authorization: the network's id for it. */
+    public synchronized String fileDispute(String originalMessageId, long amountMinor) {
+        String id = id("dsp");
+        tools.jackson.databind.node.ObjectNode d = JSON.createObjectNode();
+        d.put("id", id);
+        d.put("issuerId", "CAIS");
+        d.put("originalMessageId", originalMessageId);
+        d.putObject("amount").put("amountMinor", amountMinor).put("currency", "EUR");
+        d.put("reasonCode", "NOT_RECEIVED");
+        d.put("note", "Never arrived");
+        d.put("status", "OPEN");
+        d.put(
+                "respondBy",
+                java.time.Instant.now().plus(java.time.Duration.ofDays(10)).toString());
+        d.put("createdAt", java.time.Instant.now().toString());
+        disputesById.put(id, d);
+        step(d, "CHARGEBACK", -amountMinor);
+        touch(d);
+        return id;
+    }
+
+    public synchronized JsonNode dispute(String id) {
+        return disputesById.get(id).deepCopy();
+    }
+
+    /** The issuer accepts the representment: the merchant wins. */
+    public synchronized void issuerAccepts(String id) {
+        close(disputesById.get(id), "ACQUIRER_WON", "ISSUER_ACCEPTED");
+    }
+
+    public synchronized void escalate(String id) {
+        tools.jackson.databind.node.ObjectNode d = disputesById.get(id);
+        d.put("status", "ARBITRATION");
+        d.remove("respondBy");
+        touch(d);
+    }
+
+    /** The operator rules; for the issuer, the amount is taken again. */
+    public synchronized void rule(String id, boolean forIssuer) {
+        tools.jackson.databind.node.ObjectNode d = disputesById.get(id);
+        if (forIssuer) {
+            step(d, "ARBITRATION", -d.get("amount").get("amountMinor").asLong());
+        }
+        close(d, forIssuer ? "ISSUER_WON" : "ACQUIRER_WON", "ARBITRATION");
+    }
+
+    private void close(tools.jackson.databind.node.ObjectNode d, String outcome, String reason) {
+        d.put("status", "CLOSED");
+        d.put("outcome", outcome);
+        d.put("closedReason", reason);
+        d.remove("respondBy");
+        touch(d);
+    }
+
+    private void step(tools.jackson.databind.node.ObjectNode d, String type, long amountMinor) {
+        disputeSteps.add(new DisputeStep(
+                id("clr"),
+                d.get("id").asString(),
+                type,
+                d.get("originalMessageId").asString(),
+                amountMinor));
+    }
+
+    private void touch(tools.jackson.databind.node.ObjectNode d) {
+        d.put("sequence", sequence.incrementAndGet());
+        d.put("updatedAt", java.time.Instant.now().toString());
+    }
+
+    public List<Received> disputeAnswers() {
+        return received.stream()
+                .filter(r -> r.path().endsWith("acceptance") || r.path().endsWith("representment"))
+                .toList();
+    }
+
+    private synchronized void disputes(HttpExchange exchange) throws IOException {
+        JsonNode body = read(exchange);
+        if (disputeMode == DisputeMode.DOWN) {
+            send(exchange, 503, "{}");
+            return;
+        }
+        String path = exchange.getRequestURI().getPath();
+        String[] parts = path.split("/"); // "", acquirer, v1, disputes, {id}, {step}
+        if (parts.length == 4) {
+            String query = exchange.getRequestURI().getQuery();
+            long after = query != null && query.contains("after=")
+                    ? Long.parseLong(
+                            query.substring(query.indexOf("after=") + 6).split("&")[0])
+                    : 0;
+            List<tools.jackson.databind.node.ObjectNode> changed = disputesById.values().stream()
+                    .filter(d -> d.get("sequence").asLong() > after)
+                    .sorted(java.util.Comparator.comparingLong(
+                            d -> d.get("sequence").asLong()))
+                    .toList();
+            long next = changed.isEmpty()
+                    ? after
+                    : changed.getLast().get("sequence").asLong();
+            send(exchange, 200, "{\"data\": " + JSON.writeValueAsString(changed) + ", \"nextAfter\": " + next + "}");
+            return;
+        }
+        tools.jackson.databind.node.ObjectNode d = disputesById.get(parts[4]);
+        if (d == null) {
+            send(exchange, 404, "{\"code\": \"NOT_FOUND\", \"status\": 404}");
+            return;
+        }
+        String status = d.get("status").asString();
+        String conflict = "{\"code\": \"INVALID_TRANSITION\", \"status\": 409}";
+        if (parts.length == 5) {
+            send(exchange, 200, JSON.writeValueAsString(d));
+        } else if (parts[5].equals("acceptance")) {
+            if (status.equals("OPEN")) {
+                close(d, "ISSUER_WON", "ACQUIRER_ACCEPTED");
+            } else if (!"ACQUIRER_ACCEPTED".equals(d.path("closedReason").asString(""))) {
+                send(exchange, 409, conflict);
+                return;
+            }
+            send(exchange, 200, JSON.writeValueAsString(d));
+        } else {
+            String evidence = body.get("evidence").asString();
+            if (status.equals("OPEN")) {
+                d.put("status", "REPRESENTED");
+                d.put("evidence", evidence);
+                d.put(
+                        "respondBy",
+                        java.time.Instant.now()
+                                .plus(java.time.Duration.ofDays(10))
+                                .toString());
+                step(d, "REPRESENTMENT", d.get("amount").get("amountMinor").asLong());
+                touch(d);
+            } else if (!evidence.equals(d.path("evidence").asString(""))) {
+                send(exchange, 409, conflict);
+                return;
+            }
+            send(exchange, 200, JSON.writeValueAsString(d));
+        }
+    }
+
     private JsonNode read(HttpExchange exchange) throws IOException {
         String raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         boolean get = exchange.getRequestMethod().equals("GET");
         SimpleRequest.Builder request = new SimpleRequest.Builder(
                 get ? Request.Method.GET : Request.Method.POST,
                 exchange.getRequestURI().getPath());
-        if (!get) {
+        if (!get && !raw.isEmpty()) {
             request.withBody(raw);
         }
         String query = exchange.getRequestURI().getQuery();
@@ -361,7 +544,7 @@ public final class FakeNetwork implements AutoCloseable {
         SPEC.validateRequest(request.build()).getMessages().stream()
                 .filter(m -> m.getLevel() == ValidationReport.Level.ERROR)
                 .forEach(m -> specViolations.add(m.getKey() + ": " + m.getMessage()));
-        JsonNode body = get ? JSON.createObjectNode() : JSON.readTree(raw);
+        JsonNode body = get || raw.isEmpty() ? JSON.createObjectNode() : JSON.readTree(raw);
         received.add(new Received(
                 exchange.getRequestURI().getPath(),
                 body,

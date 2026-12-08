@@ -60,6 +60,12 @@ settlement (a negative balance is carried). Webhook events are written in the sa
 the change and sent by `WebhookDeliveryWorker` (`processor.webhooks.*`), signed with
 `Mooring-Signature`.
 
+Disputes (PR7, docs/design/PR7-disputes.md): the network owns them; `DisputeService` polls its
+changes every 5 s (`processor.disputes.*`) and before every settlement poll, keeping each dispute at
+the network's newest `sequence`. Merchants answer through `/v1/disputes/{id}/acceptance` and
+`/representment`, passed to the network synchronously. Dispute money moves only at settlement, as
+signed lines with no charge; what open disputes hold of a payment can't be refunded.
+
 Stack notes: JdbcTemplate only, no JPA (PR1 design). The merchant API (`/v1`) needs
 `Authorization: Bearer <API key>`; the admin API (`/admin/v1`) needs the operator key
 (`processor.operator.key`). The terminal page's API (`/terminal/v1`) is open at the filter and
