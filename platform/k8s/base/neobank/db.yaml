@@ -1,0 +1,78 @@
+# neobank's own Postgres (ADR 0002: products never share a database). One replica with a volume.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: neobank-db
+  labels:
+    app.kubernetes.io/name: neobank-db
+    app.kubernetes.io/part-of: neobank
+type: Opaque
+stringData:
+  # Development values, public on purpose, as in Compose. A real deployment supplies its own.
+  username: neobank
+  password: neobank
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: neobank-db
+  labels:
+    app.kubernetes.io/name: neobank-db
+    app.kubernetes.io/part-of: neobank
+spec:
+  selector:
+    app.kubernetes.io/name: neobank-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: neobank-db
+  labels:
+    app.kubernetes.io/name: neobank-db
+    app.kubernetes.io/part-of: neobank
+spec:
+  serviceName: neobank-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: neobank-db
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: neobank-db
+        app.kubernetes.io/part-of: neobank
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:19-alpine
+          env:
+            - name: POSTGRES_DB
+              value: neobank
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef: {name: neobank-db, key: username}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: neobank-db, key: password}
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Gi

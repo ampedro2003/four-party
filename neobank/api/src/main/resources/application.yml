@@ -1,4 +1,7 @@
 spring:
+  lifecycle:
+    # Rolling deploys (PL4, ADR 0038): requests in flight get this long to finish after SIGTERM.
+    timeout-per-shutdown-phase: 20s
   application:
     name: neobank
   datasource:
@@ -98,8 +101,22 @@ neobank:
     late-answer: PT4S
 
 management:
+  endpoint:
+    health:
+      probes:
+        # /actuator/health/liveness and /readiness, for Kubernetes (PL4). Readiness includes the
+        # database, so a pod that can't reach it gets no traffic; liveness doesn't, so it isn't
+        # restarted for it.
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
   endpoints:
     web:
       exposure:
         # Only the health endpoint is reachable over HTTP. It reports DOWN if Postgres is unreachable.
         include: health
+
+server:
+  # Stop taking new requests on SIGTERM, finish those in flight, then stop (PL4).
+  shutdown: graceful

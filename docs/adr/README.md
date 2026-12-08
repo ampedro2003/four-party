@@ -49,3 +49,4 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0035](0035-system-simulator-uses-a-fault-proxy-and-global-invariants.md) | The system simulator breaks the links with a fault proxy and checks global invariants | Accepted |
 | [0036](0036-disputes-are-a-network-lifecycle-settled-as-signed-records.md) | Disputes are a network-tracked lifecycle whose money moves as settlement records | Accepted |
 | [0037](0037-new-event-object-types-are-additive.md) | A new kind of object in an event is an additive change | Accepted |
+| [0038](0038-kubernetes-with-kustomize-and-graceful-rolling-deploys.md) | Kubernetes with plain manifests and Kustomize, and rolling deploys that drop no request | Accepted |
