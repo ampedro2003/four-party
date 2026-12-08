@@ -34,5 +34,7 @@ public enum TransactionType {
     /** The merchant contested a dispute: the chargeback's money goes back to the network. */
     CARD_REPRESENTMENT,
     /** The network ruled for the customer after arbitration: credited again. */
-    CARD_ARBITRATION
+    CARD_ARBITRATION,
+    /** An exchange between two of the customer's accounts (N7, ADR 0040), through the bank's FX positions. */
+    FX_EXCHANGE
 }

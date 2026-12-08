@@ -24,6 +24,8 @@ whether a card payment is approved. Backend in `neobank/api/`, customer app in `
 - Its side of clearing and settlement with a card network.
 - Its customers' disputes: filed with the network, credited when the network opens them, followed
   forward-only until closed (docs/design/N6-disputes.md).
+- Accounts in other currencies and exchanges between a customer's own accounts, at a quoted rate,
+  through per-currency FX positions (docs/design/N7-multi-currency-and-fx.md, ADR 0040).
 
 ## Does not know
 
