@@ -1,0 +1,70 @@
+# A node drain never takes the last pod of anything that serves requests.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: neobank
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: neobank
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: network
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: network
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: processor
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: processor
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cais-app
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cais-app
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: terminal
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: terminal
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: dashboard
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dashboard
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: till
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: till

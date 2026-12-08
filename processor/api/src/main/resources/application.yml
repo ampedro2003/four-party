@@ -1,4 +1,7 @@
 spring:
+  lifecycle:
+    # Rolling deploys (PL4, ADR 0038): requests in flight get this long to finish after SIGTERM.
+    timeout-per-shutdown-phase: 20s
   application:
     name: processor
   datasource:
@@ -16,6 +19,8 @@ spring:
       fail-on-unknown-properties: true
 
 server:
+  # Stop taking new requests on SIGTERM, finish those in flight, then stop (PL4).
+  shutdown: graceful
   port: 8082
 
 logging:
@@ -77,3 +82,15 @@ processor:
     # The development merchant (PR1 design): Coffee Corner, with a fixed public key for the demo till.
     enabled: true
     merchant-key: ${PROCESSOR_DEMO_MERCHANT_KEY:sk_dev_coffee_corner_change_me}
+
+management:
+  endpoint:
+    health:
+      probes:
+        # /actuator/health/liveness and /readiness, for Kubernetes (PL4). Readiness includes the
+        # database, so a pod that can't reach it gets no traffic; liveness doesn't, so it isn't
+        # restarted for it.
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db

@@ -1,0 +1,9 @@
+# prod-like, plus the host ports, for the kind workflow (.github/workflows/k8s.yml): the demo checks
+# and the rolling-restart check reach it from the runner as they reach Compose.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: four-party
+resources:
+  - ../prod-like
+components:
+  - ../../components/host-ports

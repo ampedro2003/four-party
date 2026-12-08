@@ -1,4 +1,7 @@
 spring:
+  lifecycle:
+    # Rolling deploys (PL4, ADR 0038): requests in flight get this long to finish after SIGTERM.
+    timeout-per-shutdown-phase: 20s
   application:
     name: network
   datasource:
@@ -12,6 +15,8 @@ spring:
     default-property-inclusion: non_null
 
 server:
+  # Stop taking new requests on SIGTERM, finish those in flight, then stop (PL4).
+  shutdown: graceful
   port: 8081
 
 logging:
@@ -64,3 +69,15 @@ network:
     acquirer-key: ${NETWORK_STUB_ACQUIRER_KEY:dev-acquirer-key-change-me}
     # Whether the stub acquirer takes disputes (ADR 0036): on once the processor reads dispute lines (PR7).
     acquirer-disputes: ${NETWORK_STUB_ACQUIRER_DISPUTES:false}
+
+management:
+  endpoint:
+    health:
+      probes:
+        # /actuator/health/liveness and /readiness, for Kubernetes (PL4). Readiness includes the
+        # database, so a pod that can't reach it gets no traffic; liveness doesn't, so it isn't
+        # restarted for it.
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db

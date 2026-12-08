@@ -1,0 +1,56 @@
+# The terminal page: static files and a proxy to its API, served by nginx.
+apiVersion: v1
+kind: Service
+metadata:
+  name: terminal
+  labels:
+    app.kubernetes.io/name: terminal
+    app.kubernetes.io/part-of: processor
+spec:
+  selector:
+    app.kubernetes.io/name: terminal
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: terminal
+  labels:
+    app.kubernetes.io/name: terminal
+    app.kubernetes.io/part-of: processor
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: terminal
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: terminal
+        app.kubernetes.io/part-of: processor
+    spec:
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: web
+          image: four-party/terminal
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 5
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 128Mi}

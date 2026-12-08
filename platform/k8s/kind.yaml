@@ -1,0 +1,26 @@
+# A local cluster for the overlays (platform/k8s/README.md): one control plane, two workers (so
+# prod-like's pods spread and a drained node leaves the other serving), and the NodePorts of
+# components/host-ports on the Compose host ports.
+#
+#   kind create cluster --name four-party --config platform/k8s/kind.yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 8080
+      - containerPort: 30081
+        hostPort: 8081
+      - containerPort: 30082
+        hostPort: 8082
+      - containerPort: 30173
+        hostPort: 5173
+      - containerPort: 30174
+        hostPort: 5174
+      - containerPort: 30175
+        hostPort: 5175
+      - containerPort: 30176
+        hostPort: 5176
+  - role: worker
+  - role: worker
