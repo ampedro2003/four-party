@@ -14,12 +14,17 @@ refund, and every party's numbers still agree.
 | Network | refund records in C3 and C4 (ADR 0033) |
 | Neobank | refunds in N5's clearing (ADR 0033) |
 
+## Check
+
+`python tools/demo/m3_check.py` against the Compose demo (after `m1_check.py` and `m2_check.py`); CI
+runs all three in the `m1` workflow.
+
 ## Done when
 
-- [ ] A partial refund of a settled payment credits the cardholder at the neobank and is netted
+- [x] A partial refund of a settled payment credits the cardholder at the neobank and is netted
       from the merchant's payout, with every party's settlement numbers agreeing.
-- [ ] Refunding more than was captured, or a payment that was never cleared, is refused.
-- [ ] The network rejects a refund with no accepted sale, or beyond what was cleared.
-- [ ] A merchant's webhook endpoint receives signed events for payments, refunds and payouts, and
+- [x] Refunding more than was captured, or a payment that was never cleared, is refused.
+- [x] The network rejects a refund with no accepted sale, or beyond what was cleared.
+- [x] A merchant's webhook endpoint receives signed events for payments, refunds and payouts, and
       a failed delivery is retried with backoff until it succeeds or gives up.
-- [ ] The merchant dashboard refunds a payment and shows its refunds.
+- [x] The merchant dashboard refunds a payment and shows its refunds.
