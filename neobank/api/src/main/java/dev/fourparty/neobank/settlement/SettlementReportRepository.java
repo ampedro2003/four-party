@@ -58,6 +58,15 @@ public class SettlementReportRepository {
     }
 
     /** Whether another report already settled this clearing (the network settling it twice). */
+    boolean disputeStepSettledInAnotherReport(String disputeId, String type, String reportId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM settlement_report_lines WHERE dispute_id = ? AND type = ? AND report_id <> ?)",
+                Boolean.class,
+                disputeId,
+                type,
+                reportId));
+    }
+
     boolean settledInAnotherReport(String clearingId, String reportId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS (SELECT 1 FROM settlement_report_lines WHERE clearing_id = ? AND report_id <> ?)",

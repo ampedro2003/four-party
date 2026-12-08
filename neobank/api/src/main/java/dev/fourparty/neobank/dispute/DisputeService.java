@@ -116,8 +116,13 @@ public class DisputeService {
                     d.note());
             switch (answer) {
                 case NetworkDisputeClient.Answer.Done done -> {
-                    apply(id, done.dispute());
-                    filed++;
+                    try {
+                        apply(id, done.dispute());
+                        filed++;
+                    } catch (RuntimeException e) {
+                        // The rest of the batch goes on; this one is tried again when its lease ends.
+                        log.error("Dispute {} was filed but couldn't be applied; retrying", id, e);
+                    }
                 }
                 case NetworkDisputeClient.Answer.Refused refused ->
                     transactions.executeWithoutResult(status -> {
@@ -198,7 +203,13 @@ public class DisputeService {
                 return d;
             }
             Instant now = clock.instant();
-            if (ORDER.get(n.status()) >= ORDER.get(d.status())) {
+            Integer rank = ORDER.get(n.status());
+            if (rank == null) {
+                // A status added to the contract later (issuer-api.yaml: new values may come in a minor
+                // version): keep ours, but still post the money its fields say has moved (N6 reviews).
+                log.error(
+                        "ALERT: dispute {} has status {}, which we don't know; kept as {}", id, n.status(), d.status());
+            } else if (rank >= ORDER.get(d.status())) {
                 if (disputes.apply(id, d.status(), n, now) != 1) {
                     throw new IllegalStateException("Dispute " + id + " changed while applying");
                 }

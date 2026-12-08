@@ -59,6 +59,14 @@ class HttpNetworkDisputeClient implements NetworkDisputeClient {
         return post("/issuer/v1/disputes/" + networkId + "/escalation", null);
     }
 
+    private JsonNode readOrNull(String body) {
+        try {
+            return json.readTree(body);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     private Answer post(String path, String body) {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(properties.networkUrl() + path))
                 .timeout(properties.timeout())
@@ -74,10 +82,17 @@ class HttpNetworkDisputeClient implements NetworkDisputeClient {
             if (status >= 200 && status < 300) {
                 return new Answer.Done(parse(json.readTree(response.body())));
             }
-            if (status >= 400 && status < 500 && status != 401 && status != 408 && status != 429) {
-                JsonNode problem = json.readTree(response.body());
-                String code = problem.has("code") ? problem.get("code").asString() : "HTTP_" + status;
-                return new Answer.Refused(status, code);
+            // Only the network's own refusals are final (400, 409, 422 with its problem code). Anything
+            // else (a 404 from a proxy, a misrouted URL) would wrongly reject a dispute the network may
+            // hold: it is retried, with an alert (N6 reviews).
+            if (status == 400 || status == 409 || status == 422) {
+                JsonNode problem = readOrNull(response.body());
+                if (problem != null && problem.has("code")) {
+                    return new Answer.Refused(status, problem.get("code").asString());
+                }
+            }
+            if (status >= 400 && status < 500) {
+                log.error("ALERT: the network answered {} to {}; is the network URL right?", status, path);
             }
             log.warn("The network answered {} to {}", status, path);
             return new Answer.Unavailable("HTTP " + status);

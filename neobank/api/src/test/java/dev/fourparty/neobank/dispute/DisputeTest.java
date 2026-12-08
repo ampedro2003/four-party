@@ -224,6 +224,42 @@ class DisputeTest {
     }
 
     @Test
+    void aStrayNotFoundIsRetriedNotTakenAsARefusal() {
+        String id = ApiClient.json(dispute(pay(600), null, UUID.randomUUID().toString()))
+                .get("id")
+                .asString();
+        NETWORK.mode = FakeNetwork.Mode.MISROUTED;
+
+        assertThat(disputes.fileOnce()).isZero();
+
+        assertThat(get(id).get("status").asString()).isEqualTo("SUBMITTING");
+        NETWORK.mode = FakeNetwork.Mode.OK;
+        jdbc.update("UPDATE card_disputes SET next_attempt_at = now() WHERE id = ?", uuid(id));
+        assertThat(disputes.fileOnce()).isEqualTo(1);
+        assertThat(get(id).get("status").asString()).isEqualTo("OPEN");
+    }
+
+    @Test
+    void aStatusWeDontKnowKeepsOursAndStillMovesTheMoney() {
+        String id = ApiClient.json(dispute(pay(1_200), null, UUID.randomUUID().toString()))
+                .get("id")
+                .asString();
+        disputes.fileOnce(); // other tests' disputes due now may be filed too
+        assertThat(get(id).get("status").asString()).isEqualTo("OPEN");
+        JsonNode represented = NETWORK.represent(filedNetworkId(id), "Receipt");
+        ObjectNode later = (ObjectNode) represented.deepCopy();
+        later.put("status", "PRE_ARBITRATION");
+
+        update("REPRESENTED", later);
+
+        assertThat(get(id).get("status").asString()).isEqualTo("OPEN");
+        assertThat(balance()).isEqualTo(8_800); // credited, then the representment taken back
+        update("REPRESENTED", represented);
+        assertThat(get(id).get("status").asString()).isEqualTo("REPRESENTED");
+        assertThat(balance()).isEqualTo(8_800);
+    }
+
+    @Test
     void aNetworkThatDoesNotAnswerIsTriedAgainLater() {
         String id = ApiClient.json(dispute(pay(800), null, UUID.randomUUID().toString()))
                 .get("id")
@@ -314,7 +350,30 @@ class DisputeTest {
                 .contains("UNKNOWN_TYPE");
     }
 
+    @Test
+    void anUnknownLineTypeWithADisputeIdIsSetAsideNotRefused() {
+        String report = report(
+                """
+                {"clearingId": "%s", "originalMessageId": "nw-x", "type": "CHARGEBACK_REVERSAL",
+                 "disputeId": "%s",
+                 "amount": {"amountMinor": 300, "currency": "EUR"}, "interchange": {"amountMinor": 0, "currency": "EUR"},
+                 "schemeFee": {"amountMinor": 0, "currency": "EUR"}}
+                """.formatted(PublicId.encode("clr", UUID.randomUUID()), PublicId.encode("dsp", UUID.randomUUID())),
+                300);
+
+        assertThat(postReport(report).statusCode()).isEqualTo(200);
+        assertThat(jdbc.queryForObject(
+                        "SELECT differences::text FROM settlement_reports WHERE report_id = ?",
+                        String.class,
+                        reportId(report)))
+                .contains("UNKNOWN_TYPE");
+    }
+
     // --- Helpers.
+
+    private String filedNetworkId(String id) {
+        return jdbc.queryForObject("SELECT network_dispute_id FROM card_disputes WHERE id = ?", String.class, uuid(id));
+    }
 
     private String openDispute(String payment) {
         String id = ApiClient.json(dispute(payment, null, UUID.randomUUID().toString()))

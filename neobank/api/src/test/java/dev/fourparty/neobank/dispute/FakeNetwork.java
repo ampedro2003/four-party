@@ -27,7 +27,9 @@ final class FakeNetwork implements AutoCloseable {
     enum Mode {
         OK,
         REFUSE,
-        DOWN
+        DOWN,
+        /** 404 from something that isn't the network (a proxy, a wrong URL). */
+        MISROUTED
     }
 
     static final JsonMapper JSON = JsonMapper.builder().build();
@@ -58,6 +60,10 @@ final class FakeNetwork implements AutoCloseable {
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         if (mode == Mode.DOWN) {
             send(exchange, 503, "{}");
+            return;
+        }
+        if (mode == Mode.MISROUTED) {
+            send(exchange, 404, "<html>Not Found</html>");
             return;
         }
         String path = exchange.getRequestURI().getPath();

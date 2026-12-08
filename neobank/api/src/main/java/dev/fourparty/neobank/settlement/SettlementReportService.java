@@ -160,7 +160,9 @@ public class SettlementReportService {
                         .allMatch(l -> !l.known()
                                 ? l.amountMinor() != 0
                                 : l.negative() ? l.amountMinor() < 0 : l.amountMinor() > 0)
-                && r.lines().stream().allMatch(l -> l.dispute() == (l.disputeId() != null))
+                // A type we know carries disputeId exactly when it is a dispute step; a type added later
+                // may carry it either way, and is set aside, never refused (issuer.yaml; N6 reviews).
+                && r.lines().stream().allMatch(l -> !l.known() || l.dispute() == (l.disputeId() != null))
                 && r.lines().stream().allMatch(l -> l.currency().equals(r.currency()))
                 && r.netMinor() == Math.abs(payable)
                 && r.direction().equals(payable > 0 ? "PAY" : "RECEIVE");
@@ -173,8 +175,10 @@ public class SettlementReportService {
     private List<Difference> reconcile(Report r) {
         List<Difference> differences = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+        Set<String> disputeSteps = new HashSet<>();
         for (Line line : r.lines()) {
-            if (!seen.add(line.clearingId())) {
+            if (!seen.add(line.clearingId())
+                    || (line.dispute() && line.known() && !disputeSteps.add(line.disputeId() + "|" + line.type()))) {
                 differences.add(new Difference(line.clearingId(), "DUPLICATE_LINE"));
                 continue;
             }
@@ -223,7 +227,9 @@ public class SettlementReportService {
                 reports.disputePosting(line.disputeId(), line.type());
         if (ours.isEmpty()) {
             differences.add(new Difference(line.clearingId(), "NOT_RECEIVED"));
-        } else if (reports.settledInAnotherReport(line.clearingId(), r.reportId())) {
+        } else if (reports.settledInAnotherReport(line.clearingId(), r.reportId())
+                || reports.disputeStepSettledInAnotherReport(line.disputeId(), line.type(), r.reportId())) {
+            // Matched by the dispute and its step, not only by clearing id (money review of N6).
             differences.add(new Difference(line.clearingId(), "ALREADY_SETTLED"));
         } else if ((line.negative() ? -ours.get().amountMinor() : ours.get().amountMinor()) != line.amountMinor()
                 || !ours.get().currency().equals(line.currency())) {

@@ -69,3 +69,19 @@ that doesn't answer is retried; updates before the filing's answer and out of or
 what is left of a completed payment can be disputed; an unknown settlement line type. In the app: what
 can be disputed, the labels, the row links, filing with the same key after a lost answer, an error, and
 escalating a contested dispute.
+
+## Reviews
+
+The money and contract reviews agreed on these, all fixed:
+- A dispute status the contract adds later kept ours and threw; now it keeps our state, posts what the
+  update's fields say has moved, and alerts (`aStatusWeDontKnowKeepsOursAndStillMovesTheMoney`).
+- A settlement line of an unknown type carrying `disputeId` refused the whole report; now it is booked
+  and set aside as `UNKNOWN_TYPE`.
+- Any 4xx rejected a dispute; now only the network's own refusals (400, 409, 422 with its problem code)
+  are final. A stray 404 is retried, with an alert.
+- Dispute lines are also matched by dispute and step, not only clearing id (`ALREADY_SETTLED`).
+- One dispute that can't be applied no longer stalls the rest of the filing batch.
+
+Left as known limits: a lost answer to the customer's accept leaves the dispute shown as REPRESENTED
+until the network's next push (money is unaffected); a report arriving before a retried filing posts
+its chargeback stays `MISMATCHED` (`NOT_RECEIVED`) though the ledger catches up.
