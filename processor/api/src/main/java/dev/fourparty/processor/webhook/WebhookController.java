@@ -89,15 +89,15 @@ public class WebhookController {
     @GetMapping(value = "/v1/events", produces = MediaType.APPLICATION_JSON_VALUE)
     public String events(
             HttpServletRequest http,
-            @RequestParam(name = "limit", defaultValue = "20") int limit,
+            @RequestParam(name = "limit", defaultValue = "50") int limit,
             @RequestParam(name = "cursor", required = false) String cursor) {
-        if (limit < 1 || limit > 100) {
-            throw new ApiException(ErrorCode.VALIDATION_FAILED, "limit is 1 to 100.");
+        if (limit < 1 || limit > 200) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED, "limit is 1 to 200.");
         }
         UUID before = cursor == null
                 ? null
                 : PublicId.decode(PublicId.EVENT, cursor)
-                        .orElseThrow(() -> new ApiException(ErrorCode.VALIDATION_FAILED, "Unknown cursor."));
+                        .orElseThrow(() -> new ApiException(ErrorCode.VALIDATION_FAILED, "The cursor is not valid."));
         WebhookService.Page page =
                 webhooks.events(MerchantKeyFilter.merchant(http).id(), before, limit);
         StringBuilder out = new StringBuilder("{\"data\":[");

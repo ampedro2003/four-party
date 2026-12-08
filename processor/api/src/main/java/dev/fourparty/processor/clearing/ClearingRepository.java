@@ -143,17 +143,15 @@ class ClearingRepository {
 
     /** The network won't take the refund: it FAILED, and no money moves (ADR 0033). */
     boolean rejectRefund(UUID runId, UUID refundId, String reason, Instant now) {
+        // Its amount is released on the payment, in the same statement, so it can be refunded again.
         return jdbc.update("""
-                UPDATE refunds SET clearing_status = 'REJECTED', status = 'FAILED', failure_reason = ?, updated_at = ?
-                WHERE id = ? AND clearing_run_id = ? AND clearing_status = 'SUBMITTED'
+                WITH failed AS (
+                    UPDATE refunds SET clearing_status = 'REJECTED', status = 'FAILED', failure_reason = ?, updated_at = ?
+                    WHERE id = ? AND clearing_run_id = ? AND clearing_status = 'SUBMITTED'
+                    RETURNING payment_id, amount_minor)
+                UPDATE payments p SET refunded_amount_minor = p.refunded_amount_minor - f.amount_minor
+                FROM failed f WHERE p.id = f.payment_id
                 """, reason, Timestamp.from(now), refundId, runId) == 1;
-    }
-
-    List<UUID> submittedRefunds(UUID runId) {
-        return jdbc.queryForList(
-                "SELECT id FROM refunds WHERE clearing_run_id = ? AND clearing_status = 'SUBMITTED' ORDER BY id",
-                UUID.class,
-                runId);
     }
 
     void attempted(UUID runId) {
@@ -174,6 +172,26 @@ class ClearingRepository {
                 """, reason, Timestamp.from(now), paymentId, runId) == 1;
     }
 
+    /**
+     * Fails the unsent refunds of this run's sales the network rejected (SALE_NOT_CLEARED), releasing
+     * their amounts on the payments. Returns them, for their refund.failed events.
+     */
+    List<UUID> failRefundsOfRejectedSales(UUID runId, Instant now) {
+        return jdbc.queryForList("""
+                WITH failed AS (
+                    UPDATE refunds r SET status = 'FAILED', failure_reason = 'SALE_NOT_CLEARED', updated_at = ?
+                    FROM payments p
+                    WHERE p.id = r.payment_id AND p.clearing_run_id = ? AND p.clearing_status = 'REJECTED'
+                      AND r.status = 'PENDING' AND r.clearing_status IS NULL
+                    RETURNING r.id, r.payment_id, r.amount_minor),
+                released AS (
+                    UPDATE payments p SET refunded_amount_minor = p.refunded_amount_minor - s.total
+                    FROM (SELECT payment_id, sum(amount_minor) AS total FROM failed GROUP BY payment_id) s
+                    WHERE p.id = s.payment_id)
+                SELECT id FROM failed ORDER BY id
+                """, UUID.class, Timestamp.from(now), runId);
+    }
+
     void answered(UUID runId, int accepted, int rejected, Instant now) {
         jdbc.update("""
                 UPDATE clearing_runs SET status = 'ANSWERED', accepted = ?, rejected = ?, answered_at = ?
@@ -181,14 +199,17 @@ class ClearingRepository {
                 """, accepted, rejected, Timestamp.from(now), runId);
     }
 
-    /** The network refused the batch's content: its payments are REJECTED with the reason, for a human. */
+    /**
+     * The network refused the batch's content: its payments and refunds are REJECTED with the reason,
+     * for a human. A refund stays PENDING with its amount reserved: the network may have acted on it.
+     */
     void refused(UUID runId, String reason, Instant now) {
         jdbc.update("""
                 UPDATE payments SET clearing_status = 'REJECTED', clearing_rejection = ?, updated_at = ?
                 WHERE clearing_run_id = ? AND clearing_status = 'SUBMITTED'
                 """, reason, Timestamp.from(now), runId);
         jdbc.update("""
-                UPDATE refunds SET clearing_status = 'REJECTED', status = 'FAILED', failure_reason = ?, updated_at = ?
+                UPDATE refunds SET clearing_status = 'REJECTED', clearing_rejection = ?, updated_at = ?
                 WHERE clearing_run_id = ? AND clearing_status = 'SUBMITTED'
                 """, reason, Timestamp.from(now), runId);
         jdbc.update(

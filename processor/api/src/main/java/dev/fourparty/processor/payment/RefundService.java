@@ -45,8 +45,8 @@ public class RefundService {
 
     /**
      * Refunds {@code amountMinor} (or all that is left) of a CAPTURED or SETTLED payment whose clearing
-     * was not rejected. The payment is locked, so two refunds at once can't give back more than was
-     * captured.
+     * was not rejected. The amount is reserved on the payment with one conditional UPDATE, so two
+     * refunds at once can't give back more than was captured.
      */
     public Result create(
             Merchant merchant,
@@ -92,6 +92,9 @@ public class RefundService {
                 throw new ApiException(
                         ErrorCode.REFUND_EXCEEDS_CAPTURE,
                         "Only " + Math.max(left, 0) + " of this payment is left to refund.");
+            }
+            if (!payments.reserveRefund(paymentId, amount)) {
+                throw new ApiException(ErrorCode.REFUND_EXCEEDS_CAPTURE, "Not that much is left to refund.");
             }
             Instant now = clock.instant();
             UUID id = refunds.insert(

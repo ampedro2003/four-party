@@ -437,21 +437,17 @@ class SettlementTest {
         JsonNode latest = payouts.get(0);
         assertThat(latest.get("amount").get("amountMinor").asLong()).isEqualTo(1_972 - 400);
         assertThat(latest.has("carriedOver")).isFalse();
-        JsonNode lines = ApiClient.json(
-                        api.get("/v1/payouts/" + latest.get("id").asString())
-                                .bearer(key)
-                                .send())
-                .get("payments");
-        JsonNode refundLine = null;
-        for (JsonNode line : lines) {
-            if (line.has("refundId")) {
-                refundLine = line;
-            }
-        }
-        assertThat(refundLine).isNotNull();
+        assertThat(latest.get("paymentCount").asInt()).isEqualTo(1); // sales only
+        JsonNode detail =
+                ApiClient.json(api.get("/v1/payouts/" + latest.get("id").asString())
+                        .bearer(key)
+                        .send());
+        assertThat(detail.get("payments")).hasSize(1);
+        JsonNode refundLine = detail.get("refunds").get(0);
+        assertThat(refundLine.get("refundId").asString())
+                .isEqualTo(refund.get("id").asString());
         assertThat(refundLine.get("paymentId").asString()).isEqualTo(sale);
-        assertThat(refundLine.get("amount").get("amountMinor").asLong()).isEqualTo(-400);
-        assertThat(refundLine.get("fee").get("amountMinor").asLong()).isZero();
+        assertThat(refundLine.get("amount").get("amountMinor").asLong()).isEqualTo(400);
 
         // Each step was recorded for webhooks (ADR 0034), with the resource as the API shows it.
         List<String> types = new java.util.ArrayList<>();
@@ -519,6 +515,63 @@ class SettlementTest {
         assertThat(list.get(0).get("id").asString()).isEqualTo(first.get("id").asString());
         assertThat(payment(sale).get("refundedAmount").get("amountMinor").asLong())
                 .isEqualTo(800);
+    }
+
+    @Test
+    void concurrentRefundsNeverExceedTheCapture() {
+        String sale = capture(authorize(1_000), null);
+
+        List<CompletableFuture<HttpResponse<String>>> calls = new java.util.ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            calls.add(CompletableFuture.supplyAsync(
+                    () -> refund(sale, null, UUID.randomUUID().toString())));
+        }
+        List<Integer> statuses = calls.stream().map(c -> c.join().statusCode()).toList();
+
+        assertThat(statuses).containsOnly(201, 422);
+        assertThat(statuses.stream().filter(s -> s == 201)).hasSize(1);
+        assertThat(payment(sale).get("refundedAmount").get("amountMinor").asLong())
+                .isEqualTo(1_000);
+    }
+
+    @Test
+    void aRefundInABatchRefusedForItsContentIsHeldNotFailed() {
+        String sale = capture(authorize(1_100), null);
+        clearingRun();
+        String refundId = ApiClient.json(refund(sale, null, UUID.randomUUID().toString()))
+                .get("id")
+                .asString();
+        NETWORK.clearingMode = FakeNetwork.ClearingMode.REFUSE_422;
+
+        clearingRun();
+
+        // The network may have acted on it: it stays PENDING, its amount still reserved, for a human.
+        assertThat(refundById(refundId).get("status").asString()).isEqualTo("PENDING");
+        assertThat(problem(refund(sale, 1L, UUID.randomUUID().toString()))).isEqualTo("422 REFUND_EXCEEDS_CAPTURE");
+        NETWORK.reset();
+        clearingRun();
+        assertThat(NETWORK.clearingBatches())
+                .allSatisfy(b ->
+                        assertThat(recordIds(b.body().get("records"))).doesNotContain("ref-" + refundUuid(refundId)));
+    }
+
+    @Test
+    void refundsOfASaleTheNetworkRejectsFailUnsent() {
+        String sale = capture(authorize(1_300), null);
+        JsonNode refund = ApiClient.json(refund(sale, 300L, UUID.randomUUID().toString()));
+        NETWORK.rejections.put("pay-" + uuid(sale), "REVERSED");
+
+        clearingRun();
+
+        JsonNode failed = refundById(refund.get("id").asString());
+        assertThat(failed.get("status").asString()).isEqualTo("FAILED");
+        assertThat(failed.get("failureReason").asString()).isEqualTo("SALE_NOT_CLEARED");
+        assertThat(payment(sale).get("refundedAmount").get("amountMinor").asLong())
+                .isZero();
+        clearingRun();
+        assertThat(NETWORK.clearingBatches())
+                .allSatisfy(b ->
+                        assertThat(recordIds(b.body().get("records"))).doesNotContain("ref-" + refundUuid(refund)));
     }
 
     @Test

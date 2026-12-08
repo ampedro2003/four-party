@@ -165,9 +165,9 @@ public class ClearingService {
                             "ALERT: clearing batch {} refused ({}); its payments are held for a human",
                             prepared.batchId(),
                             refused.status());
-                    List<UUID> failing = runs.submittedRefunds(prepared.runId());
                     runs.refused(prepared.runId(), "BATCH_REFUSED_" + refused.status(), now);
-                    failing.forEach(refund -> events.emitRefund(refund, WebhookEvents.REFUND_FAILED, now));
+                    runs.failRefundsOfRejectedSales(prepared.runId(), now)
+                            .forEach(refund -> events.emitRefund(refund, WebhookEvents.REFUND_FAILED, now));
                 }
             }
             case NetworkClient.ClearingAnswered answered -> {
@@ -197,6 +197,8 @@ public class ClearingService {
                         rejected++;
                     }
                 }
+                runs.failRefundsOfRejectedSales(prepared.runId(), now)
+                        .forEach(refund -> events.emitRefund(refund, WebhookEvents.REFUND_FAILED, now));
                 runs.answered(prepared.runId(), accepted, rejected, now);
                 log.info("Clearing batch {}: {} accepted, {} rejected", prepared.batchId(), accepted, rejected);
             }

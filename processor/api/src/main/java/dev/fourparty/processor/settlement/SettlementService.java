@@ -232,7 +232,9 @@ public class SettlementService {
             }
             MerchantShare share = shares.computeIfAbsent(decision.merchantId(), m -> new MerchantShare());
             share.creditMinor += line.amountMinor() - decision.mscMinor();
-            share.lines++;
+            if (decision.payment() != null) {
+                share.lines++; // a payout's paymentCount counts its sales; refunds are listed apart
+            }
             decisions.add(decision);
             msc += decision.mscMinor();
         }
@@ -460,7 +462,9 @@ public class SettlementService {
         if (!line.refund()
                 || !refund.currency().equals(line.currency())
                 || line.amountMinor() != -refund.amountMinor()) {
+            // Never debit the merchant more (or less) than it refunded: the line waits in SUSPENSE.
             differences.add(new Difference(clearingId, "AMOUNT_MISMATCH"));
+            return Optional.empty();
         }
         return Optional.of(refund);
     }

@@ -88,11 +88,17 @@ class WebhookRepository {
     }
 
     /** Disables it; pending deliveries to it then fail at their next attempt. */
+    /** Disables the merchant's endpoint; true also if it was disabled before (a repeated DELETE). */
     boolean disable(UUID merchantId, UUID id, Instant now) {
-        return jdbc.update("""
-                        UPDATE webhook_endpoints SET status = 'DISABLED', disabled_at = ?
-                        WHERE merchant_id = ? AND id = ? AND status = 'ENABLED'
-                        """, Timestamp.from(now), merchantId, id) == 1;
+        jdbc.update("""
+                UPDATE webhook_endpoints SET status = 'DISABLED', disabled_at = ?
+                WHERE merchant_id = ? AND id = ? AND status = 'ENABLED'
+                """, Timestamp.from(now), merchantId, id);
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM webhook_endpoints WHERE merchant_id = ? AND id = ?)",
+                Boolean.class,
+                merchantId,
+                id));
     }
 
     // --- Events.

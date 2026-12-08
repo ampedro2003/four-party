@@ -478,8 +478,11 @@ function Payouts({
 function PayoutDetail({ payout, onClose }: { payout: Payout; onClose: () => void }) {
   const ccy = payout.amount.currency;
   const lines = payout.payments ?? [];
+  const refunds = payout.refunds ?? [];
   const fees = lines.reduce((sum, l) => sum + l.fee.amountMinor, 0);
-  const gross = lines.reduce((sum, l) => sum + l.amount.amountMinor, 0);
+  const gross =
+    lines.reduce((sum, l) => sum + l.amount.amountMinor, 0) -
+    refunds.reduce((sum, r) => sum + r.amount.amountMinor, 0);
   return (
     <section className="d-card d-detail" aria-label="Payout">
       <header className="d-detail-head">
@@ -502,14 +505,19 @@ function PayoutDetail({ payout, onClose }: { payout: Payout; onClose: () => void
         </thead>
         <tbody>
           {lines.map((l) => (
-            <tr key={l.refundId ?? l.paymentId}>
-              <td className="d-mono">
-                {l.refundId ? "Refund of " : ""}
-                {l.paymentId.slice(0, 12)}…
-              </td>
+            <tr key={l.paymentId}>
+              <td className="d-mono">{l.paymentId.slice(0, 12)}…</td>
               <td className="d-num">{formatMoney(l.amount.amountMinor, ccy)}</td>
               <td className="d-num">−{formatMoney(l.fee.amountMinor, ccy)}</td>
               <td className="d-num">{formatMoney(l.net.amountMinor, ccy)}</td>
+            </tr>
+          ))}
+          {refunds.map((r) => (
+            <tr key={r.refundId}>
+              <td className="d-mono">Refund of {r.paymentId.slice(0, 12)}…</td>
+              <td className="d-num">−{formatMoney(r.amount.amountMinor, ccy)}</td>
+              <td className="d-num">—</td>
+              <td className="d-num">−{formatMoney(r.amount.amountMinor, ccy)}</td>
             </tr>
           ))}
         </tbody>

@@ -246,7 +246,7 @@ public class PaymentService {
             Move move) {
         return transactions.execute(status -> {
             payments.lockKey(merchant.id(), idempotencyKey);
-            // One key space per merchant across every POST (conventions §6).
+            // Payment operations and refunds share one key space per merchant (payments.yaml).
             if (payments.findByKey(merchant.id(), idempotencyKey).isPresent()
                     || payments.refundKeyUsed(merchant.id(), idempotencyKey)) {
                 throw reused();

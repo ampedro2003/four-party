@@ -95,13 +95,9 @@ function processor() {
             fee: { amountMinor: 84, currency: "EUR" },
             net: { amountMinor: 5916, currency: "EUR" },
           },
-          {
-            paymentId: "pay_Z",
-            refundId: "re_0",
-            amount: { amountMinor: -500, currency: "EUR" },
-            fee: { amountMinor: 0, currency: "EUR" },
-            net: { amountMinor: -500, currency: "EUR" },
-          },
+        ],
+        refunds: [
+          { refundId: "re_0", paymentId: "pay_Z", amount: { amountMinor: 500, currency: "EUR" } },
         ],
         carriedOver: { amountMinor: 200, currency: "EUR" },
       });
@@ -167,7 +163,7 @@ describe("the dashboard", () => {
     expect(row).toHaveTextContent("€59.16");
     const refundRow = within(detail).getAllByRole("row")[2];
     expect(refundRow).toHaveTextContent("Refund of pay_Z");
-    expect(refundRow).toHaveTextContent("-€5.00");
+    expect(refundRow).toHaveTextContent("−€5.00");
     expect(within(detail).getByText("Owed from earlier refunds").closest("tr")).toHaveTextContent(
       "−€2.00",
     );

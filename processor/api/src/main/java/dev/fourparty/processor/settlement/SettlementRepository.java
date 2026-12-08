@@ -20,8 +20,12 @@ class SettlementRepository {
         this.jdbc = jdbc;
     }
 
-    /** One booking per report id at a time, so a report read twice at once is booked once. */
+    /**
+     * One booking at a time: a report read twice at once is booked once, and two reports never read
+     * and pay out the same merchant's balance at once (payouts are the balance, ADR 0033).
+     */
     void lock(String reportId) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended('settlement-booking', 0))", rs -> {});
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", rs -> {}, "settlement-report:" + reportId);
     }
 

@@ -158,7 +158,13 @@ class WebhookTest {
         String id = endpoint.get("id").asString();
         assertThat(api.delete("/v1/webhook-endpoints/" + id).bearer(key).send().statusCode())
                 .isEqualTo(204);
-        assertThat(problem(api.delete("/v1/webhook-endpoints/" + id).bearer(key).send()))
+        // Deleting again succeeds again (no Idempotency-Key needed); an unknown id doesn't.
+        assertThat(api.delete("/v1/webhook-endpoints/" + id).bearer(key).send().statusCode())
+                .isEqualTo(204);
+        assertThat(problem(api.delete("/v1/webhook-endpoints/"
+                                + PublicId.encode(PublicId.WEBHOOK_ENDPOINT, UUID.randomUUID()))
+                        .bearer(key)
+                        .send()))
                 .isEqualTo("404 NOT_FOUND");
         assertThat(endpoints()).hasSize(4);
         assertThat(createEndpoint(url() + "/again", UUID.randomUUID().toString())

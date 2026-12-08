@@ -256,7 +256,7 @@ export interface paths {
         post?: never;
         /**
          * Stop sending events to an endpoint.
-         * @description Deliveries not yet made to it are abandoned. Errors: `404 NOT_FOUND` (also for another merchant's endpoint, or one deleted before).
+         * @description Deliveries not yet made to it are abandoned. Needs no `Idempotency-Key`: deleting an endpoint that is already deleted succeeds again. Errors: `404 NOT_FOUND` (an unknown id, or another merchant's endpoint).
          */
         delete: operations["deleteWebhookEndpoint"];
         options?: never;
@@ -273,7 +273,7 @@ export interface paths {
         };
         /**
          * The merchant's events, newest first.
-         * @description Exactly what was (or will be) delivered to webhook endpoints. Pass `nextCursor` back as `cursor` for older ones. Errors: `400 VALIDATION_FAILED` (a `limit` out of range or an unknown cursor).
+         * @description Exactly what was (or will be) delivered to webhook endpoints. Pass `nextCursor` back as `cursor` for older ones (conventions §8). Errors: `400 VALIDATION_FAILED` (a `limit` out of range or a malformed cursor).
          */
         get: operations["listEvents"];
         put?: never;
@@ -466,13 +466,13 @@ export interface components {
             /** @description Once captured, the total of its refunds that have not failed (pending or succeeded); at most `capturedAmount`. Since 1.4.0. */
             refundedAmount?: components["schemas"]["Money"];
         };
-        /** @description What one settlement paid the merchant: the settled payments minus the processor's charge on each, minus its settled refunds and anything refunds left owing before (`carriedOver`). `PAID` once sent to the merchant's bank account. A settlement whose refunds outweigh its payments makes no payout: the difference is deducted from the next. Clients must tolerate new statuses. */
+        /** @description What one settlement paid the merchant: the settled payments minus the processor's charge on each (`payments`), minus the refunds it settled (`refunds`, since 1.4.0) and anything refunds left owing before (`carriedOver`): `amount` = Σ `payments[].net` − Σ `refunds[].amount` − `carriedOver`. `PAID` once sent to the merchant's bank account. A settlement whose refunds outweigh its payments makes no payout: the difference is deducted from the next. Clients must tolerate new statuses. */
         Payout: {
             id: string;
             /** @enum {string} */
             status: "PAID";
             amount: components["schemas"]["Money"];
-            /** @description The payments and refunds in it. */
+            /** @description The payments in it (refunds are not counted). */
             paymentCount: number;
             /** @description The card network's settlement report this payout comes from. */
             settlementReportId: string;
@@ -490,14 +490,20 @@ export interface components {
             /** @description Every payment in the payout. Present only when the payout is fetched by id. */
             payments?: {
                 paymentId: string;
-                /** @description When the line is a refund of `paymentId` (its amount is then negative). Since 1.4.0. */
-                refundId?: string;
                 /** @description What settled. */
                 amount: components["schemas"]["Money"];
                 /** @description The processor's charge. */
                 fee: components["schemas"]["Money"];
                 /** @description What the merchant got for it. */
                 net: components["schemas"]["Money"];
+            }[];
+            /** @description The refunds this settlement deducted. Present only when the payout is fetched by id. Since 1.4.0. */
+            refunds?: {
+                refundId: string;
+                /** @description The payment refunded. */
+                paymentId: string;
+                /** @description What was given back (positive); no charge applies. */
+                amount: components["schemas"]["Money"];
             }[];
         };
         CreateRefundRequest: {
@@ -520,7 +526,7 @@ export interface components {
              */
             status: "PENDING" | "SUCCEEDED" | "FAILED";
             reason?: string;
-            /** @description When `FAILED`, the network's reason (or `BATCH_REFUSED_<status>`). */
+            /** @description When `FAILED`: the network's reason for rejecting it (for example `REFUND_EXCEEDS_CLEARED`), or `SALE_NOT_CLEARED` when the network rejected its payment, so it was never sent. Clients must tolerate new values. */
             failureReason?: string;
             /** Format: date-time */
             createdAt: string;
@@ -665,6 +671,8 @@ export interface components {
         TerminalSessionId: components["schemas"]["Id"];
         /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
         IdempotencyKey: string;
+        Limit: number;
+        Cursor: string;
     };
     requestBodies: never;
     headers: {
@@ -1079,8 +1087,8 @@ export interface operations {
     listEvents: {
         parameters: {
             query?: {
-                limit?: number;
-                cursor?: string;
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
             };
             header?: never;
             path?: never;

@@ -28,7 +28,8 @@ info:
 
     **Refunds** (since 1.4.0; ADR 0033) give back all or part of a captured payment, as many times as
     the captured amount allows (`refundedAmount` is the running total). A refund is `PENDING` until
-    the network settles it (`SUCCEEDED`), or `FAILED` when the network rejects it. The merchant pays
+    the network settles it (`SUCCEEDED`), or `FAILED` when the network rejects it or rejected its
+    sale. A refund in a batch the network refused stays `PENDING` for the processor's staff. The merchant pays
     it at settlement: it is deducted from that payout, and when refunds outweigh sales the rest is
     carried to later payouts (`carriedOver`). The processor's charge on the payment is not given back.
 
@@ -474,8 +475,9 @@ paths:
       tags: [Webhooks]
       summary: Stop sending events to an endpoint.
       description: >-
-        Deliveries not yet made to it are abandoned. Errors: `404 NOT_FOUND` (also for another
-        merchant's endpoint, or one deleted before).
+        Deliveries not yet made to it are abandoned. Needs no `Idempotency-Key`: deleting an endpoint
+        that is already deleted succeeds again. Errors: `404 NOT_FOUND` (an unknown id, or another
+        merchant's endpoint).
       parameters:
         - name: id
           in: path
@@ -497,20 +499,11 @@ paths:
       summary: The merchant's events, newest first.
       description: >-
         Exactly what was (or will be) delivered to webhook endpoints. Pass `nextCursor` back as
-        `cursor` for older ones. Errors: `400 VALIDATION_FAILED` (a `limit` out of range or an unknown
-        cursor).
+        `cursor` for older ones (conventions §8). Errors: `400 VALIDATION_FAILED` (a `limit` out of
+        range or a malformed cursor).
       parameters:
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 100
-            default: 20
-        - name: cursor
-          in: query
-          schema:
-            type: string
+        - $ref: '../../common/v1/common.yaml#/components/parameters/Limit'
+        - $ref: '../../common/v1/common.yaml#/components/parameters/Cursor'
       responses:
         '200':
           description: A page of events.
@@ -664,6 +657,7 @@ webhooks:
           required: true
           schema:
             type: string
+            pattern: '^evt_[0-9A-HJKMNP-TV-Z]{26}$'
         - name: Mooring-Event-Type
           in: header
           required: true
@@ -886,7 +880,9 @@ components:
       additionalProperties: false
       description: >-
         What one settlement paid the merchant: the settled payments minus the processor's charge on
-        each, minus its settled refunds and anything refunds left owing before (`carriedOver`).
+        each (`payments`), minus the refunds it settled (`refunds`, since 1.4.0) and anything refunds
+        left owing before (`carriedOver`): `amount` = Σ `payments[].net` − Σ `refunds[].amount` −
+        `carriedOver`.
         `PAID` once sent to the merchant's bank account. A settlement whose refunds outweigh its
         payments makes no payout: the difference is deducted from the next. Clients must tolerate new
         statuses.
@@ -902,7 +898,7 @@ components:
         paymentCount:
           type: integer
           minimum: 1
-          description: The payments and refunds in it.
+          description: The payments in it (refunds are not counted).
         settlementReportId:
           type: string
           description: The card network's settlement report this payout comes from.
@@ -932,11 +928,6 @@ components:
               paymentId:
                 type: string
                 pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$'
-              refundId:
-                type: string
-                description: >-
-                  When the line is a refund of `paymentId` (its amount is then negative). Since 1.4.0.
-                pattern: '^re_[0-9A-HJKMNP-TV-Z]{26}$'
               amount:
                 description: What settled.
                 $ref: '../../common/v1/common.yaml#/components/schemas/Money'
@@ -945,6 +936,26 @@ components:
                 $ref: '../../common/v1/common.yaml#/components/schemas/Money'
               net:
                 description: What the merchant got for it.
+                $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        refunds:
+          type: array
+          description: >-
+            The refunds this settlement deducted. Present only when the payout is fetched by id. Since
+            1.4.0.
+          items:
+            type: object
+            required: [refundId, paymentId, amount]
+            additionalProperties: false
+            properties:
+              refundId:
+                type: string
+                pattern: '^re_[0-9A-HJKMNP-TV-Z]{26}$'
+              paymentId:
+                type: string
+                description: The payment refunded.
+                pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$'
+              amount:
+                description: What was given back (positive); no charge applies.
                 $ref: '../../common/v1/common.yaml#/components/schemas/Money'
 
     CreateRefundRequest:
@@ -992,7 +1003,10 @@ components:
           type: string
         failureReason:
           type: string
-          description: When `FAILED`, the network's reason (or `BATCH_REFUSED_<status>`).
+          description: >-
+            When `FAILED`: the network's reason for rejecting it (for example
+            `REFUND_EXCEEDS_CLEARED`), or `SALE_NOT_CLEARED` when the network rejected its payment, so
+            it was never sent. Clients must tolerate new values.
         createdAt:
           type: string
           format: date-time

@@ -99,6 +99,9 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://processor-db:5432/processor
       PROCESSOR_NETWORK_URL: http://network:8081/acquirer
       PROCESSOR_TERMINAL_URL: http://localhost:5174
+    # Webhook endpoints on the host (tools/demo/m3_check.py); Docker Desktop has it, Linux needs the map.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8082:8082"
     depends_on:
