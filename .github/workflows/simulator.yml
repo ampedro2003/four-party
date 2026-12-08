@@ -1,0 +1,48 @@
+# The M4 "things go wrong" system simulator (PL3; ADR 0035): every product built from this commit,
+# started in Compose with the fault proxy on the links between them, then tools/simulator/simulate.py
+# breaks those links on purpose (lost replies, doubled messages, a slow or dead issuer, a storm of
+# concurrent payments) and checks that money still adds up across all three products.
+name: simulator
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    paths:
+      - 'neobank/api/**'
+      - 'network/api/**'
+      - 'processor/api/**'
+      - 'contracts/**'
+      - 'platform/compose/**'
+      - 'tools/simulator/**'
+      - 'tools/demo/**'
+      - '.github/workflows/simulator.yml'
+
+jobs:
+  things-go-wrong:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and start every product behind the fault proxy
+        run: >-
+          docker compose -p sim -f platform/compose/compose.yaml -f platform/compose/simulator.yaml
+          --profile demo up -d --build --wait --wait-timeout 300
+
+      - name: The simulator
+        run: python3 tools/simulator/simulate.py
+        env:
+          COMPOSE_PROJECT: sim
+
+      - name: Logs, if anything failed
+        if: failure()
+        run: >-
+          docker compose -p sim -f platform/compose/compose.yaml -f platform/compose/simulator.yaml
+          --profile demo logs --no-color --tail 300
+
+      - name: Stop
+        if: always()
+        run: >-
+          docker compose -p sim -f platform/compose/compose.yaml -f platform/compose/simulator.yaml
+          --profile demo down -v
