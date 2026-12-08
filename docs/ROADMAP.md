@@ -72,6 +72,6 @@ Status values: `todo`, `in progress`, `done`.
 | [M3](milestones/M3-merchant-ready.md) | Merchant-ready | PR4, PR6 | done |
 | [M4](milestones/M4-things-go-wrong.md) | Things go wrong | PL3 | done |
 | M5 | Production-like | PL4, PL5 | todo |
-| M6 | Disputes | N6, C5, PR7 | todo |
+| [M6](milestones/M6-disputes.md) | Disputes | N6, C5, PR7 | done |
 | M7 | Full neobank | N2, N7, N8 | todo |
 | M8 | Online payments | PR8 | todo |
