@@ -560,7 +560,7 @@ export interface components {
             /** @enum {string} */
             status: "PAID";
             amount: components["schemas"]["Money"];
-            /** @description The payments in it (refunds are not counted). */
+            /** @description The payments in it: settled, or moved by a dispute step (since 1.5.0, so a payout of a representment alone counts its payment). Refunds are not counted. */
             paymentCount: number;
             /** @description The card network's settlement report this payout comes from. */
             settlementReportId: string;

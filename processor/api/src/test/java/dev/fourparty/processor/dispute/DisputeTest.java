@@ -276,6 +276,84 @@ class DisputeTest {
     }
 
     @Test
+    void aStrayNotFoundIsNotARefusal() {
+        String payment = settledPayment(600);
+        NETWORK.fileDispute("pay-" + uuid(payment), 600);
+        disputes.poll();
+        NETWORK.disputeMode = FakeNetwork.DisputeMode.MISROUTED;
+
+        HttpResponse<String> misrouted = represent(disputeOf(payment), "Receipt");
+
+        // Not "the dispute moved on": the merchant must try again before its deadline.
+        assertThat(misrouted.statusCode()).isEqualTo(503);
+        assertThat(ApiClient.json(misrouted).get("code").asString()).isEqualTo("NETWORK_UNAVAILABLE");
+    }
+
+    @Test
+    void aRepresentmentOfAChargebackTheMerchantNeverPaidGoesToSuspense() {
+        String payment = settledPayment(1_500);
+        NETWORK.fileDispute("pay-" + uuid(payment), 1_500);
+        long suspense = balance("SUSPENSE_EUR");
+
+        // The network doesn't list disputes while the chargeback settles: its line goes to SUSPENSE.
+        NETWORK.disputeMode = FakeNetwork.DisputeMode.DOWN;
+        String chargeback = NETWORK.settleAll();
+        settle();
+        assertThat(differences(chargeback)).contains("UNKNOWN_DISPUTE");
+        assertThat(merchantBalance()).isZero();
+
+        NETWORK.disputeMode = FakeNetwork.DisputeMode.ANSWER;
+        disputes.poll();
+        assertThat(represent(disputeOf(payment), "Receipt").statusCode()).isEqualTo(200);
+        String representment = NETWORK.settleAll();
+        settle();
+
+        // Never charged, so not given it back: both lines wait in SUSPENSE for a human.
+        assertThat(differences(representment)).contains("EARLIER_STEP_UNSETTLED");
+        assertThat(merchantBalance()).isZero();
+        assertThat(balance("SUSPENSE_EUR") - suspense).isEqualTo(-1_500 + 1_500);
+        assertThat(lastPayoutWithDisputes()).isNull();
+    }
+
+    @Test
+    void aPayoutOfARepresentmentAloneCountsItsPayment() {
+        String disputed = settledPayment(2_000);
+        NETWORK.fileDispute("pay-" + uuid(disputed), 2_000);
+        disputes.poll();
+        capture(authorize(5_000));
+        clearingRun();
+        NETWORK.settleAll();
+        settle(); // 4,930 less the 2,000 chargeback
+
+        assertThat(represent(disputeOf(disputed), "Receipt").statusCode()).isEqualTo(200);
+        NETWORK.settleAll();
+        settle();
+
+        JsonNode latest = ApiClient.json(api.get("/v1/payouts").bearer(key).send())
+                .get("data")
+                .get(0);
+        assertThat(latest.get("amount").get("amountMinor").asLong()).isEqualTo(2_000);
+        assertThat(latest.get("paymentCount").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void aDisputeFirstSeenClosedIsAnnouncedClosed() {
+        String payment = settledPayment(400);
+        String networkId = NETWORK.fileDispute("pay-" + uuid(payment), 400);
+        tools.jackson.databind.node.ObjectNode lapsed = (tools.jackson.databind.node.ObjectNode)
+                NETWORK.dispute(networkId).deepCopy();
+        lapsed.put("status", "CLOSED");
+        lapsed.put("outcome", "ISSUER_WON");
+        lapsed.put("closedReason", "ACQUIRER_LATE");
+        lapsed.put("sequence", lapsed.get("sequence").asLong() + 1);
+
+        assertThat(disputes.apply(networkDispute(lapsed), Instant.now())).isTrue();
+
+        assertThat(eventTypes()).contains("dispute.created", "dispute.closed");
+        assertThat(dispute(disputeOf(payment)).get("outcome").asString()).isEqualTo("LOST");
+    }
+
+    @Test
     void aDisputeOfNoPaymentOfOursIsKeptForAHumanAndItsLineGoesToSuspense() {
         long suspense = balance("SUSPENSE_EUR");
         NETWORK.fileDispute("pay-" + UUID.randomUUID(), 500);

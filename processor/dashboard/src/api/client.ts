@@ -57,7 +57,11 @@ export function merchantApi(key: string) {
     payout: (id: string) =>
       call(() => api.GET("/v1/payouts/{id}", { headers, params: { path: { id } } })),
     refunds: () => call(() => api.GET("/v1/refunds", { headers })).then((page) => page.data),
-    disputes: () => call(() => api.GET("/v1/disputes", { headers })).then((page) => page.data),
+    /** Empty against a processor older than 1.5.0, so the rest of the dashboard still loads. */
+    disputes: () =>
+      call(() => api.GET("/v1/disputes", { headers }))
+        .then((page) => page.data)
+        .catch((): Dispute[] => []),
     /** Answering is naturally idempotent (the network returns an answered dispute as it is). */
     acceptDispute: (id: string, idempotencyKey: string) =>
       call(() =>

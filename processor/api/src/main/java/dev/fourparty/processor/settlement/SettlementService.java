@@ -86,9 +86,10 @@ public class SettlementService {
      * (logged as an alert), and the next poll starts again from there. Returns what it booked.
      */
     public List<Booked> poll() {
-        // Disputes first, so a report's dispute lines name disputes we know (PR7). If the network
-        // doesn't answer, the lines of unknown disputes go to SUSPENSE, for a human.
-        disputes.poll();
+        // Disputes first, so a report's dispute lines name disputes we know (PR7). If that fails,
+        // reports are still booked: a line of a dispute we don't know goes to SUSPENSE, and so does
+        // every later step of it (EARLIER_STEP_UNSETTLED), so the merchant is never moved twice.
+        pollDisputes();
         List<String> unseen = new ArrayList<>();
         String cursor = null;
         boolean complete = false;
@@ -125,6 +126,7 @@ public class SettlementService {
                 break;
             }
             try {
+                knowDisputesOf(report.get());
                 book(report.get()).ifPresent(booked::add);
             } catch (RuntimeException e) {
                 log.error("ALERT: settlement report {} couldn't be booked; trying next poll", id, e);
@@ -132,6 +134,27 @@ public class SettlementService {
             }
         }
         return booked;
+    }
+
+    private void pollDisputes() {
+        try {
+            disputes.poll();
+        } catch (RuntimeException e) {
+            log.error("ALERT: dispute changes couldn't be applied; booking settlement reports anyway", e);
+        }
+    }
+
+    /**
+     * Before booking, polls disputes again if the report names one we don't know: it may have opened
+     * after the first poll and before the report's cycle closed.
+     */
+    private void knowDisputesOf(NetworkClient.SettlementReport report) {
+        boolean unknown = report.lines().stream()
+                .anyMatch(l ->
+                        l.disputeId() != null && reports.dispute(l.disputeId()).isEmpty());
+        if (unknown) {
+            pollDisputes();
+        }
     }
 
     Optional<Booked> book(NetworkClient.SettlementReport report) {
@@ -231,6 +254,9 @@ public class SettlementService {
         List<Decision> decisions = new ArrayList<>();
         Map<UUID, MerchantShare> shares = new LinkedHashMap<>();
         Set<String> seen = new HashSet<>();
+        // What this report has paid so far ("sale:<payment>", "<dispute>:<step>"): a dispute step may
+        // follow the step it undoes in the same report (the network lists records as they happened).
+        Set<String> paidHere = new HashSet<>();
         long msc = 0;
         long suspenseMinor = 0;
         for (NetworkClient.SettlementLine line : r.lines()) {
@@ -241,7 +267,7 @@ public class SettlementService {
                 differences.add(new Difference(line.clearingId(), "UNKNOWN_TYPE"));
                 decision = null;
             } else if (DISPUTE_STEPS.contains(line.type())) {
-                decision = disputable(line, seen, differences)
+                decision = disputable(line, seen, paidHere, differences)
                         .map(dispute -> new Decision(null, null, dispute, 0))
                         .orElse(null);
             } else if (refundId(line.recordId()).isPresent()) {
@@ -260,11 +286,18 @@ public class SettlementService {
             }
             MerchantShare share = shares.computeIfAbsent(decision.merchantId(), m -> new MerchantShare());
             share.creditMinor += line.amountMinor() - decision.mscMinor();
-            if (decision.payment() != null) {
-                share.lines++; // a payout's paymentCount counts its sales; refunds are listed apart
+            if (decision.payment() != null || decision.dispute() != null) {
+                // A payout's paymentCount counts the payments it moves: sales and dispute steps (so a
+                // payout of a representment alone counts one). Refunds are listed apart.
+                share.lines++;
             }
             decisions.add(decision);
             msc += decision.mscMinor();
+            if (decision.payment() != null) {
+                paidHere.add("sale:" + decision.payment().id());
+            } else if (decision.dispute() != null) {
+                paidHere.add(decision.dispute().id() + ":" + line.type());
+            }
         }
 
         List<Ledger.Entry> entries = new ArrayList<>();
@@ -517,7 +550,7 @@ public class SettlementService {
      * be zero (ADR 0036); a difference there is flagged, and the line is paid as reported.
      */
     private Optional<SettlementRepository.DisputeForLine> disputable(
-            NetworkClient.SettlementLine line, Set<String> seen, List<Difference> differences) {
+            NetworkClient.SettlementLine line, Set<String> seen, Set<String> paidHere, List<Difference> differences) {
         String clearingId = line.clearingId();
         if (!seen.add(clearingId)) {
             differences.add(new Difference(clearingId, "DUPLICATE_LINE"));
@@ -541,6 +574,20 @@ public class SettlementService {
         }
         if (reports.disputeStepSettled(d.id(), line.type())) {
             differences.add(new Difference(clearingId, "ALREADY_SETTLED"));
+            return Optional.empty();
+        }
+        // Each step undoes the one before it, so the merchant is moved only if that one moved it: no
+        // representment for a chargeback it never paid, no chargeback of a sale it was never paid.
+        boolean earlierPaid = switch (line.type()) {
+            case "CHARGEBACK" -> paidHere.contains("sale:" + d.paymentId()) || reports.salePaid(d.paymentId());
+            case "REPRESENTMENT" ->
+                paidHere.contains(d.id() + ":CHARGEBACK") || reports.disputeStepSettled(d.id(), "CHARGEBACK");
+            case "ARBITRATION" ->
+                paidHere.contains(d.id() + ":REPRESENTMENT") || reports.disputeStepSettled(d.id(), "REPRESENTMENT");
+            default -> true;
+        };
+        if (!earlierPaid) {
+            differences.add(new Difference(clearingId, "EARLIER_STEP_UNSETTLED"));
             return Optional.empty();
         }
         long expected = line.type().equals("REPRESENTMENT") ? d.amountMinor() : -d.amountMinor();

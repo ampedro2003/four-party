@@ -374,7 +374,9 @@ public final class FakeNetwork implements AutoCloseable {
     public enum DisputeMode {
         ANSWER,
         /** 503 to everything: no answer. */
-        DOWN
+        DOWN,
+        /** A merchant's answer reaches something that isn't the network: 404, no problem code. */
+        MISROUTED
     }
 
     public volatile DisputeMode disputeMode = DisputeMode.ANSWER;
@@ -466,6 +468,10 @@ public final class FakeNetwork implements AutoCloseable {
         JsonNode body = read(exchange);
         if (disputeMode == DisputeMode.DOWN) {
             send(exchange, 503, "{}");
+            return;
+        }
+        if (disputeMode == DisputeMode.MISROUTED && exchange.getRequestMethod().equals("POST")) {
+            send(exchange, 404, "{}");
             return;
         }
         String path = exchange.getRequestURI().getPath();

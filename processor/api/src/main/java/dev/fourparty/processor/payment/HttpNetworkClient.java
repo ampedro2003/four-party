@@ -261,7 +261,17 @@ public class HttpNetworkClient implements NetworkClient {
                 try {
                     code = text(json.readTree(response.body()), "code");
                 } catch (RuntimeException e) {
-                    // no readable problem: the status is enough
+                    // no readable problem
+                }
+                // Only the network's own refusal of the answer is final; anything else (401, 404, 429,
+                // a stray 4xx without its problem code) means "not answered": the merchant tries again.
+                if (code == null || !(status == 409 || status == 422)) {
+                    log.error(
+                            "ALERT: network answered {} to {} for dispute {} without refusing it",
+                            status,
+                            request.uri().getPath(),
+                            disputeId);
+                    return new DisputeUnavailable();
                 }
                 log.warn(
                         "Network refused {} for dispute {}: {} {}",

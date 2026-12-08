@@ -54,3 +54,32 @@ a network that doesn't answer is `503` and changes nothing; a dispute of no paym
 sum to zero, each dispute step settled at its exact signed amount, `disputed_amount_minor` equal to
 the disputes not won, no merchant left owed. The dashboard: the Disputes tab with its count, answering
 with evidence and retrying with the same key after no answer, dispute lines on a payout.
+
+## Reviews
+
+The money and contract reviews found these, all fixed:
+- A dispute step paid the merchant even if the step it undoes never reached it: a representment for a
+  chargeback that went to `SUSPENSE` (the network didn't list disputes in time) credited money never
+  taken. Now each step needs the one before it paid to the merchant, earlier or in the same report
+  (`CHARGEBACK` the sale, `REPRESENTMENT` the chargeback, `ARBITRATION` the representment); otherwise
+  `SUSPENSE` (`EARLIER_STEP_UNSETTLED`). A report naming a dispute we don't know polls disputes again
+  first.
+- A dispute poll that failed stopped settlement and every payout; it is now logged as an alert, and
+  reports are booked (the rule above keeps that safe). A poll that loses the cursor to another reads
+  again instead of stopping, and locks its page's payments sorted, as settlement does.
+- V7 checked the network's `status` and `outcome` values, so one the network adds later would stop
+  every poll; V8 drops those checks.
+- A payout of a representment alone had `paymentCount: 0` (the contract says at least 1); dispute steps
+  now count their payment.
+- Any 4xx answer was `409 INVALID_TRANSITION`, so a merchant told "moved on" by a stray 404 or 401
+  would stop trying and lose by silence. Only the network's 409 or 422 with its problem code is a
+  refusal; anything else is `503 NETWORK_UNAVAILABLE`, with an alert.
+- Adding `Dispute` to the event's `oneOf` failed the breaking-change gate. ADR 0037 makes a new kind of
+  event object additive (clients skip event types they don't know).
+- A dispute first seen closed now sends `dispute.closed` too; `disputedAmount` is described as what
+  disputes the merchant hasn't won hold; evidence takes any non-empty text, as the contract says; the
+  contract no longer states the network's 10-day deadline; the dashboard still loads against a
+  processor without disputes.
+
+Left as known limits: FakeNetwork returns every dispute change in one page, so paging is not tested;
+a report listing a dispute step before the step it undoes sends it to `SUSPENSE`.

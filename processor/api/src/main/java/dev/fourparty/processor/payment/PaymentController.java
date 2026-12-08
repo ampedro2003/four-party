@@ -86,7 +86,7 @@ public class PaymentController {
             ClearingResponse clearing,
             String settledAt,
             Map<String, Object> refundedAmount,
-            /** What open disputes hold of it (since 1.5.0); absent when none. */
+            /** What disputes the merchant hasn't won hold of it (since 1.5.0); absent when none. */
             Map<String, Object> disputedAmount) {
 
         public static PaymentResponse from(Payment p) {

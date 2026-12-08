@@ -49,9 +49,18 @@ class DisputeRepository {
      */
     Optional<UUID> lockPayment(UUID paymentId) {
         return jdbc
-                .queryForList("SELECT merchant_id FROM payments WHERE id = ? FOR UPDATE", UUID.class, paymentId)
+                .queryForList("SELECT merchant_id FROM payments WHERE id = ? FOR NO KEY UPDATE", UUID.class, paymentId)
                 .stream()
                 .findFirst();
+    }
+
+    /** Locks these payments in id order (settlement's order), so a page and a report can't deadlock. */
+    void lockPayments(java.util.List<UUID> ids) {
+        if (ids.isEmpty()) {
+            return;
+        }
+        jdbc.query("SELECT 1 FROM payments WHERE id = ANY (?) ORDER BY id FOR NO KEY UPDATE", rs -> {}, (Object)
+                ids.toArray(UUID[]::new));
     }
 
     /** What disputes hold of the payment, by {@code deltaMinor} (negative when a merchant wins). */

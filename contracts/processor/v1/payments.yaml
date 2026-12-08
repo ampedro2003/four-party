@@ -37,12 +37,12 @@ info:
     **Disputes** (since 1.5.0). When a cardholder disputes a payment, their bank files a chargeback
     with the card network, and the payment's amount is taken back from the merchant at the next
     settlement (a negative `disputes[]` line on that payout). The merchant then has until `respondBy`
-    (10 days) to **accept** it (`POST /v1/disputes/{id}/acceptance`: the cardholder keeps the money) or
+    to **accept** it (`POST /v1/disputes/{id}/acceptance`: the cardholder keeps the money) or
     **represent** it with evidence (`POST /v1/disputes/{id}/representment`: the money comes back at the
     next settlement). Silence loses. After a representment the cardholder's bank may accept it (the
     merchant wins) or ask the network to decide (`ARBITRATION`); a ruling for the cardholder takes the
-    money again. A closed dispute's `outcome` is `WON` or `LOST`, from the merchant's side. What open
-    disputes hold of a payment can't be refunded (`disputedAmount`; `422 REFUND_EXCEEDS_CAPTURE`).
+    money again. A closed dispute's `outcome` is `WON` or `LOST`, from the merchant's side. What disputes
+    the merchant hasn't won hold of a payment (for good if it lost) can't be refunded (`disputedAmount`; `422 REFUND_EXCEEDS_CAPTURE`).
     Answers are passed to the card network as they come: `409 INVALID_TRANSITION` if the dispute has
     moved on or its deadline passed, `503 NETWORK_UNAVAILABLE` if the network didn't answer (try again:
     answering twice is safe). Disputes appear within seconds of the network opening them, with a
@@ -1047,7 +1047,9 @@ components:
         paymentCount:
           type: integer
           minimum: 1
-          description: The payments in it (refunds are not counted).
+          description: >-
+            The payments in it: settled, or moved by a dispute step (since 1.5.0, so a payout of a
+            representment alone counts its payment). Refunds are not counted.
         settlementReportId:
           type: string
           description: The card network's settlement report this payout comes from.

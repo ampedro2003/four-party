@@ -9,7 +9,7 @@ import dev.fourparty.processor.web.ApiTime;
 import dev.fourparty.processor.web.PublicId;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
@@ -36,7 +36,7 @@ public class DisputeController {
     }
 
     public record RepresentRequest(
-            @NotBlank @Size(max = 4000) String evidence) {}
+            @NotNull @Size(min = 1, max = 4000) String evidence) {}
 
     /** A dispute from the merchant's side: {@code outcome} WON or LOST; {@code respondBy} while it must answer. */
     @JsonInclude(JsonInclude.Include.NON_NULL)

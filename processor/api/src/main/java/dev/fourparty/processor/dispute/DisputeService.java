@@ -57,7 +57,8 @@ public class DisputeService {
     /**
      * Reads every dispute change since the last poll and applies it. Each page is applied in one
      * transaction with the cursor, which is checked not to have moved meanwhile (another poll got there
-     * first: this one stops). Returns how many changes it applied.
+     * first: this one reads again from where that one left off). Returns how many changes it applied.
+     * The page's payments are locked first, sorted, as settlement locks them, so the two can't deadlock.
      */
     public int poll() {
         int applied = 0;
@@ -73,6 +74,10 @@ public class DisputeService {
                 if (disputes.lockCursor() != after) {
                     return -1;
                 }
+                disputes.lockPayments(page.disputes().stream()
+                        .map(d -> paymentId(d.originalMessageId()))
+                        .flatMap(Optional::stream)
+                        .toList());
                 Instant now = clock.instant();
                 int n = 0;
                 for (NetworkClient.NetworkDispute d : page.disputes()) {
@@ -83,8 +88,11 @@ public class DisputeService {
                 disputes.moveCursor(page.nextAfter(), now);
                 return n;
             });
-            if (done == null || done < 0) {
+            if (done == null) {
                 return applied;
+            }
+            if (done < 0) {
+                continue; // another poll moved the cursor: read again from there
             }
             applied += done;
             if (page.disputes().size() < PAGE || page.nextAfter() <= after) {
@@ -115,6 +123,9 @@ public class DisputeService {
                 disputes.hold(paymentId.get(), d.amountMinor());
             }
             record(id, WebhookEvents.DISPUTE_CREATED, now);
+            if ("CLOSED".equals(d.status())) {
+                record(id, WebhookEvents.DISPUTE_CLOSED, now); // first seen closed: still announced
+            }
             return true;
         }
         Dispute before = existing.get();

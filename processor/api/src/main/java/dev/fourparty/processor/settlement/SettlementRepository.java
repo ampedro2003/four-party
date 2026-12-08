@@ -178,6 +178,14 @@ class SettlementRepository {
                 type));
     }
 
+    /** Whether the payment's sale was paid to its merchant by an earlier line. */
+    boolean salePaid(UUID paymentId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM settlement_lines WHERE payment_id = ? AND type = 'SALE')",
+                Boolean.class,
+                paymentId));
+    }
+
     void lockRefunds(List<UUID> ids) {
         for (UUID id : ids) {
             jdbc.query("SELECT 1 FROM refunds WHERE id = ? FOR NO KEY UPDATE", rs -> {}, id);
