@@ -99,7 +99,8 @@ unique string (a UUID is recommended), 1–255 characters. 🔍 Every `POST` dec
   settlement poll, ADR 0031) takes no key. The job is idempotent by its own records (a batch is never
   presented twice, a report never booked twice), so there is no response to replay. The spec says so
   on the operation, and the linter exempts it by path.
-- **Exception: a `POST` that only prices something** (the neobank's FX quote, ADR 0040) requires the
+- **Exception: a `POST` that only prices something** (the neobank's FX and investment quotes, ADRs 0040
+  and 0041) requires the
   key, so clients keep one habit, but doesn't store it. It moves no money: asking again makes another
   price, and only acting on one (the exchange, which is idempotent) moves anything. The spec says so
   on the operation.

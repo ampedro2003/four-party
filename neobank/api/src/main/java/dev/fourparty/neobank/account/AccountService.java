@@ -102,6 +102,10 @@ public class AccountService {
                     ErrorCode.OPERATIONS_IN_PROGRESS,
                     "Money is still on its way to or from an account; try again once it has arrived.");
         }
+        // Assets are worth money too, and only an open account can receive what they sell for (N8).
+        if (accounts.hasHoldings(userId)) {
+            throw new ApiException(ErrorCode.HOLDINGS_NOT_EMPTY, "Sell every investment before closing.");
+        }
         List<Account> stillOpen = accounts.findOpenCustomerAccounts(userId);
         if (stillOpen.isEmpty()) {
             return;

@@ -38,6 +38,9 @@ const MESSAGES: Record<string, string> = {
   CURRENCY_NOT_SUPPORTED: "Cais doesn't hold that currency.",
   QUOTE_EXPIRED: "That price has expired. Get a new one.",
   QUOTE_ALREADY_USED: "That exchange already went through.",
+  ASSET_NOT_SUPPORTED: "Cais doesn't trade that.",
+  INSUFFICIENT_HOLDINGS: "You don't hold that much.",
+  HOLDINGS_NOT_EMPTY: "Sell your investments before closing.",
   IDEMPOTENCY_KEY_REUSED:
     "An earlier request with these details may already have gone through. Check before trying again.",
 };
