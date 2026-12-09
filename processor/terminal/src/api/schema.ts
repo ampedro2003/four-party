@@ -39,7 +39,7 @@ export interface paths {
         put?: never;
         /**
          * Pay the session with a card.
-         * @description Authorizes the session's amount through the card network and returns the session with the attempt's outcome in `payment` (a decline is a successful request: `201`, payment `DECLINED`). Errors: `400 VALIDATION_FAILED`, `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS` (this attempt is still running; only this one carries `Retry-After`), `409 SESSION_BUSY` (another attempt is), `409 SESSION_COMPLETED`, `409 SESSION_CLOSED`, `409 SESSION_EXPIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
+         * @description Authorizes the session's amount through the card network and returns the session with the attempt's outcome in `payment` (a decline is a successful request: `201`, payment `DECLINED`). Send exactly one of `card` and `savedCardId`. Errors: `400 VALIDATION_FAILED` (also: an entry mode or a field the session's channel doesn't take), `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS` (this attempt is still running; only this one carries `Retry-After`), `409 SESSION_BUSY` (another attempt is), `409 SESSION_COMPLETED`, `409 SESSION_CLOSED`, `409 SESSION_EXPIRED`, `422 IDEMPOTENCY_KEY_REUSED`, `422 AUTHENTICATION_REQUIRED`, `422 AUTHENTICATION_FAILED` (online, since 1.1.0).
          */
         post: operations["paySession"];
         delete?: never;
@@ -71,6 +71,18 @@ export interface components {
             payment?: components["schemas"]["PaymentSummary"];
             /** Format: date-time */
             expiresAt: string;
+            /** @description IN_PERSON or ONLINE (since 1.1.0). Clients must tolerate new values. */
+            channel?: string;
+            /** @description Online, for a session with a customer, their saved cards (since 1.1.0). */
+            savedCards?: components["schemas"]["SavedCard"][];
+        };
+        SavedCard: {
+            id: string;
+            last4: string;
+            expMonth: number;
+            expYear: number;
+            /** @description ACTIVE or DELETED. Clients must tolerate new values. */
+            status: string;
         };
         /** @description The latest attempt. */
         PaymentSummary: {
@@ -199,18 +211,24 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    card: {
+                    card?: {
                         /** @description Luhn-valid. Never stored. */
                         number: string;
                         expMonth: number;
                         expYear: number;
                         cvv?: string;
                     };
+                    /** @description Online, instead of `card`: one of the session's `savedCards` (since 1.1.0). */
+                    savedCardId?: string;
                     /**
-                     * @description How the card was presented.
+                     * @description How the card was presented: `CONTACTLESS` or `CHIP` in person, `ECOMMERCE` online (since 1.1.0).
                      * @enum {string}
                      */
-                    entryMode: "CONTACTLESS" | "CHIP";
+                    entryMode: "CONTACTLESS" | "CHIP" | "ECOMMERCE";
+                    /** @description The cardholder's one-time code, when the session asked for one (since 1.1.0). */
+                    challengeCode?: string;
+                    /** @description Online, for a session with a customer, with a `card`: keep it (as a network token) for their next payment if this one is approved (since 1.1.0). */
+                    saveCard?: boolean;
                 };
             };
         };

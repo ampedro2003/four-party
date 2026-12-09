@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { getSession, type Session } from "./api/client";
+import { capturePayment, getSession, type Session } from "./api/client";
 import { EMPTY, load, save } from "./basket";
 import { formatMoney } from "./catalogue";
 
@@ -57,6 +57,9 @@ function Outcome({ session, refresh }: { session: Session; refresh: () => void }
               <span>Auth {session.payment.authorizationCode}</span>
             )}
           </p>
+          {session.channel === "ONLINE" && session.payment && (
+            <Ship paymentId={session.payment.id} initial={session.payment.status} />
+          )}
           <a className="till-charge" href="/">
             New order
           </a>
@@ -92,6 +95,44 @@ function Outcome({ session, refresh }: { session: Session; refresh: () => void }
         </Result>
       );
   }
+}
+
+/** Online, the order is authorized at checkout and captured when it ships (ADR 0042). */
+function Ship({ paymentId, initial }: { paymentId: string; initial: string }) {
+  const [status, setStatus] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (status !== "AUTHORIZED") {
+    return <p className="till-muted">Shipped · payment {status.toLowerCase()}</p>;
+  }
+  return (
+    <>
+      <p className="till-muted">Authorized: the card is charged when the order ships.</p>
+      {failed && (
+        <p className="till-error" role="alert">
+          The capture didn't go through. Try again.
+        </p>
+      )}
+      <button
+        type="button"
+        className="till-charge"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setFailed(false);
+          try {
+            setStatus((await capturePayment(paymentId)).status);
+          } catch {
+            setFailed(true);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        Ship and capture
+      </button>
+    </>
+  );
 }
 
 function Result({
