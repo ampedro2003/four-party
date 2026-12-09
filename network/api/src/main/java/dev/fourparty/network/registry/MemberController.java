@@ -63,6 +63,7 @@ public class MemberController {
             String endpoint,
             List<String> bins,
             String issuedKey,
+            Boolean disputesEnabled,
             String createdAt) {
 
         static MemberResponse from(Member m, String issuedKey) {
@@ -75,6 +76,7 @@ public class MemberController {
                     m.endpoint(),
                     m.bins(),
                     issuedKey,
+                    m.isIssuer() ? null : m.disputesEnabled(),
                     ApiTime.format(m.createdAt()));
         }
 
@@ -120,6 +122,16 @@ public class MemberController {
     public MemberResponse setStatus(
             @PathVariable @Pattern(regexp = CODE) String code, @Valid @RequestBody StatusRequest request) {
         return MemberResponse.from(registry.setStatus(code, request.status()), null);
+    }
+
+    @PutMapping("/v1/members/{code}/disputes")
+    public MemberResponse enableDisputes(@PathVariable @Pattern(regexp = CODE) String code) {
+        return MemberResponse.from(registry.setDisputesEnabled(code, true), null);
+    }
+
+    @org.springframework.web.bind.annotation.DeleteMapping("/v1/members/{code}/disputes")
+    public MemberResponse disableDisputes(@PathVariable @Pattern(regexp = CODE) String code) {
+        return MemberResponse.from(registry.setDisputesEnabled(code, false), null);
     }
 
     @PostMapping("/v1/members/{code}/key-rotations")

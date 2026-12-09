@@ -1,5 +1,6 @@
 package dev.fourparty.network.security;
 
+import dev.fourparty.network.dispute.IssuerKeyFilter;
 import dev.fourparty.network.error.ProblemWriter;
 import dev.fourparty.network.registry.RegistryService;
 import dev.fourparty.network.routing.AcquirerKeyFilter;
@@ -13,7 +14,7 @@ import org.springframework.security.web.context.SecurityContextHolderFilter;
 
 /**
  * Who may call what. Acquirers' interface ({@code /acquirer/**}) takes an acquirer's key (C2);
- * everything else but health is the operator API and takes the operator key (C1). Separate chains,
+ * issuers' ({@code /issuer/**}, disputes) an issuer's key (ADR 0036); everything else but health is the operator API and takes the operator key (C1). Separate chains,
  * so one kind of key never opens the other's door.
  */
 @Configuration
@@ -32,6 +33,18 @@ public class SecurityConfig {
     }
 
     @Bean
+    @Order(1)
+    SecurityFilterChain issuerFilterChain(HttpSecurity http, RegistryService registry, ProblemWriter problems)
+            throws Exception {
+        http.securityMatcher("/issuer/**")
+                .csrf(csrf -> csrf.disable())
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
+                .addFilterAfter(new IssuerKeyFilter(registry, problems), SecurityContextHolderFilter.class);
+        return http.build();
+    }
+
+    @Bean
     SecurityFilterChain operatorFilterChain(HttpSecurity http, OperatorProperties operator, ProblemWriter problems)
             throws Exception {
         http.csrf(csrf -> csrf.disable())
@@ -41,7 +54,7 @@ public class SecurityConfig {
         return http.build();
     }
 
-    /** The operator key on everything except the health probes. */
+    /** The operator key on everything except the health probes and the Prometheus scrape (PL5). */
     static final class OperatorOnly extends BearerKeyFilter {
         OperatorOnly(String key, ProblemWriter problems) {
             super(key, problems);
@@ -49,7 +62,8 @@ public class SecurityConfig {
 
         @Override
         protected boolean shouldNotFilter(jakarta.servlet.http.HttpServletRequest request) {
-            return request.getRequestURI().startsWith("/actuator/health");
+            return request.getRequestURI().startsWith("/actuator/health")
+                    || request.getRequestURI().equals("/actuator/prometheus");
         }
     }
 }

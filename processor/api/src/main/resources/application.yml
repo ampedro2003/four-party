@@ -1,4 +1,7 @@
 spring:
+  lifecycle:
+    # Rolling deploys (PL4, ADR 0038): requests in flight get this long to finish after SIGTERM.
+    timeout-per-shutdown-phase: 20s
   application:
     name: processor
   datasource:
@@ -16,6 +19,8 @@ spring:
       fail-on-unknown-properties: true
 
 server:
+  # Stop taking new requests on SIGTERM, finish those in flight, then stop (PL4).
+  shutdown: graceful
   port: 8082
 
 logging:
@@ -54,6 +59,16 @@ processor:
     # How often the network's settlement reports are read (ADR 0031).
     poll-enabled: true
     poll-interval: ${PROCESSOR_SETTLEMENT_POLL_INTERVAL:PT5M}
+  disputes:
+    # How often the network's dispute changes are read (PR7 design). Settlement reads them first too,
+    # so a dispute line never names a dispute we haven't heard of.
+    poll-enabled: true
+    poll-interval: ${PROCESSOR_DISPUTES_POLL_INTERVAL:PT5S}
+  checkout:
+    # The hosted checkout's mocked 3-D Secure (ADR 0042): online payments from €30 are challenged, and
+    # the "code sent to the cardholder" is this one. Development value, as everything here.
+    challenge-from-minor: 3000
+    challenge-code: "123456"
   webhooks:
     # Deliveries to merchants' endpoints (ADR 0034): checked every second, 10 s per attempt, retried
     # after 5 s doubling up to an hour, 12 attempts (about 4 hours) before giving up.
@@ -72,3 +87,40 @@ processor:
     # The development merchant (PR1 design): Coffee Corner, with a fixed public key for the demo till.
     enabled: true
     merchant-key: ${PROCESSOR_DEMO_MERCHANT_KEY:sk_dev_coffee_corner_change_me}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # Health (and the probes) and the Prometheus scrape (PL5).
+        include: health,prometheus
+  # PL5 (ADR 0039): Prometheus scrapes /actuator/prometheus; every request is traced, and traces go
+  # over OTLP to MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT when it is set (Compose's
+  # observability profile). Metrics and logs are not pushed.
+  metrics:
+    distribution:
+      # Latency buckets, so Grafana can show percentiles across pods (PL5).
+      percentiles-histogram:
+        http.server.requests: true
+        http.client.requests: true
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  logging:
+    export:
+      otlp:
+        enabled: false
+  endpoint:
+    health:
+      probes:
+        # /actuator/health/liveness and /readiness, for Kubernetes (PL4). Readiness includes the
+        # database, so a pod that can't reach it gets no traffic; liveness doesn't, so it isn't
+        # restarted for it.
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db

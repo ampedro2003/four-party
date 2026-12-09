@@ -24,6 +24,7 @@ import org.springframework.context.annotation.Import;
             // Likewise the operations worker: tests call OperationWorker.runOnce() when they want a step.
             "neobank.operations.scheduler-enabled=false",
             "neobank.clearing.expiry-scheduler-enabled=false",
+            "neobank.disputes.scheduler-enabled=false",
             // The fake bank answers at once; tests that need time to pass move its timestamps instead.
             "neobank.fake-bank.settle-delay=PT0S",
             "neobank.fake-bank.return-delay=PT0S",

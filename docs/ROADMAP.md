@@ -18,8 +18,8 @@ Status values: `todo`, `in progress`, `done`.
 | PL1 | Foundations: repository, `CLAUDE.md` files, ADRs, skills, agents, Compose, CI | done |
 | PL2 | Contracts and conventions: money, IDs, errors, idempotency; OpenAPI per product; contract tests | done |
 | PL3 | System simulator: cross-product failures (duplicates, dropped replies, dead services) and global invariants | done |
-| PL4 | Kubernetes: kind, manifests + Kustomize, probes, graceful shutdown during rolling deploys | todo |
-| PL5 | Observability: Prometheus, Grafana, OpenTelemetry tracing across products | todo |
+| PL4 | Kubernetes: kind, manifests + Kustomize, probes, graceful shutdown during rolling deploys | done |
+| PL5 | Observability: Prometheus, Grafana, OpenTelemetry tracing across products | done |
 
 ## Neobank (issuer)
 
@@ -30,9 +30,9 @@ Status values: `todo`, `in progress`, `done`.
 | N3 | Cards: issue virtual cards (BIN, Luhn, CVV), freeze, limits, merchant-category blocks | done |
 | N4 | Card authorization: issuer side of the network spec, holds, response codes, reversals, live "Pending" in the app | done |
 | N5 | Clearing and settlement: match clearing to holds, partial captures, hold expiry, pay and reconcile with the network | done |
-| N6 | Disputes: raise and track a dispute in the app | todo |
-| N7 | Multi-currency and FX | todo |
-| N8 | Investing: crypto, metals, stocks with mocked prices | todo |
+| N6 | Disputes: raise and track a dispute in the app | done |
+| N7 | Multi-currency and FX | done |
+| N8 | Investing: crypto, metals, stocks with mocked prices | done |
 
 ## Card network
 
@@ -42,7 +42,7 @@ Status values: `todo`, `in progress`, `done`.
 | C2 | Authorization routing: ISO 8583-style messages, routing by BIN, timeouts, reversals (stand-in deferred, ADR 0023) | done |
 | C3 | Clearing: accept batches from acquirers, deliver per issuer | done |
 | C4 | Settlement and fees: net positions, interchange, scheme fees, reports | done |
-| C5 | Disputes: chargeback message lifecycle | todo |
+| C5 | Disputes: chargeback message lifecycle | done |
 
 ## Processor (acquirer)
 
@@ -54,8 +54,8 @@ Status values: `todo`, `in progress`, `done`.
 | PR4 | Merchant dashboard | done |
 | PR5 | Clearing, settlement and payouts; reconcile with the network | done |
 | PR6 | Webhooks and refunds | done |
-| PR7 | Disputes | todo |
-| PR8 | Online payments: hosted checkout, mocked 3-D Secure, network tokens | todo |
+| PR7 | Disputes | done |
+| PR8 | Online payments: hosted checkout, mocked 3-D Secure, network tokens | done |
 
 ## Demo merchant
 
@@ -71,7 +71,7 @@ Status values: `todo`, `in progress`, `done`.
 | [M2](milestones/M2-money-moves.md) | Money actually moves | N5, C3, C4, PR5, PR4 | done |
 | [M3](milestones/M3-merchant-ready.md) | Merchant-ready | PR4, PR6 | done |
 | [M4](milestones/M4-things-go-wrong.md) | Things go wrong | PL3 | done |
-| M5 | Production-like | PL4, PL5 | todo |
-| M6 | Disputes | N6, C5, PR7 | todo |
-| M7 | Full neobank | N2, N7, N8 | todo |
-| M8 | Online payments | PR8 | todo |
+| [M5](milestones/M5-production-like.md) | Production-like | PL4, PL5 | done |
+| [M6](milestones/M6-disputes.md) | Disputes | N6, C5, PR7 | done |
+| [M7](milestones/M7-full-neobank.md) | Full neobank | N2, N7, N8 | done |
+| [M8](milestones/M8-online-payments.md) | Online payments | PR8 | done |

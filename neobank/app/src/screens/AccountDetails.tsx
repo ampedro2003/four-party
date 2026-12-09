@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { User } from "../api/client";
-import { useAccounts } from "../api/queries";
+import { mainAccount, useAccounts } from "../api/queries";
 import { Icon, Screen, Skeleton, TopBar, ui } from "../ui/components";
 
 /** "PT50888800010000000000190" → "PT50 8888 0001 0000 0000 0019 0" */
@@ -11,7 +11,7 @@ export function groupIban(iban: string): string {
 const opened = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" });
 
 export function AccountDetails({ user }: { user: User }) {
-  const main = useAccounts().data?.data[0];
+  const main = mainAccount(useAccounts().data?.data);
   return (
     <Screen label="Account details">
       <TopBar title="Account details" />
