@@ -41,3 +41,12 @@ Each API's own suite still runs its health smoke test.
 - Postgres is a single pod per product; failover is out of scope (a managed database in production).
 - No ingress: the host reaches the services through NodePorts. Ingress and TLS would come with a real
   domain.
+
+## CI notes
+
+The kind workflow runs the prod-like overlay on a CI runner's few CPUs. At prod-like CPU requests
+(500m for each API replica) the extra pod a rolling update surges couldn't be scheduled ("Insufficient
+cpu"), so a rollout never finished; the `kind-ci` overlay requests 125m instead, nothing else changed.
+The rolling check also funds its customer with €1,000 and paces its two workers, so five rollouts
+don't spend the balance before they end.
+
