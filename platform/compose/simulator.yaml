@@ -1,0 +1,35 @@
+# The system simulator's overlay (PL3; ADR 0035): routes the processor → network and network → neobank
+# links through the fault proxy (tools/simulator/faults.py). Use it on top of compose.yaml:
+#
+#   docker compose -p four-party-demo -f platform/compose/compose.yaml -f platform/compose/simulator.yaml \
+#     --profile demo up -d --build --wait
+#   python tools/simulator/simulate.py
+#
+# With no rules set, the proxy forwards everything unchanged, so every demo check still passes.
+services:
+  faults:
+    profiles: [demo]
+    image: python:3.13-alpine
+    command: ["python", "-u", "/sim/faults.py"]
+    volumes:
+      - ../../tools/simulator:/sim:ro
+    environment:
+      UPSTREAMS: network=http://network:8081,neobank=http://neobank:8080
+      PORT: "9090"
+    ports:
+      - "9090:9090"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9090/_faults/health')"]
+      interval: 2s
+      retries: 15
+
+  processor:
+    environment:
+      PROCESSOR_NETWORK_URL: http://faults:9090/network/acquirer
+    depends_on:
+      faults: { condition: service_healthy }
+
+  network:
+    environment:
+      # Used when the network first registers Cais; the simulator also re-points an existing one.
+      NETWORK_CAIS_ENDPOINT: http://faults:9090/neobank/network

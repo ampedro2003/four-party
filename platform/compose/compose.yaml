@@ -63,6 +63,8 @@ services:
     build: ../../neobank/api
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://neobank-db:5432/neobank
+      # Disputes are filed with the network's issuer API (N6); until it is up, filings wait and retry.
+      NEOBANK_DISPUTES_NETWORK_URL: http://network:8081
     ports:
       - "8080:8080"
     depends_on:
@@ -80,6 +82,8 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://network-db:5432/network
       NETWORK_CAIS_ENDPOINT: http://neobank:8080/network
+      # The processor settles dispute lines (PR7), so the stub acquirer takes disputes (ADR 0036).
+      NETWORK_STUB_ACQUIRER_DISPUTES: "true"
     ports:
       - "8081:8081"
     depends_on:

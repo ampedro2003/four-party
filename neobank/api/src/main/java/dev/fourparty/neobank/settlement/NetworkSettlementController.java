@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Settlement reports on the issuer interface ({@code POST /network/v1/settlement-reports}, issuer.yaml 1.2.0). */
+/** Settlement reports on the issuer interface ({@code POST /network/v1/settlement-reports}, issuer.yaml 1.4.0). */
 @RestController
 public class NetworkSettlementController {
 
@@ -44,7 +44,9 @@ public class NetworkSettlementController {
             @NotNull @Valid SignedMoney amount,
             @NotNull @Valid SignedMoney interchange,
             @NotNull @Valid Money schemeFee,
-            @Pattern(regexp = "^(SALE|REFUND)$") String type) {}
+            // Any type: one we don't know is booked and set aside, never refused (issuer.yaml 1.4.0).
+            @Pattern(regexp = "^[A-Z_]{1,32}$") String type,
+            @Pattern(regexp = ID) String disputeId) {}
 
     public record Report(
             @NotNull @Pattern(regexp = ID) String reportId,
@@ -101,7 +103,8 @@ public class NetworkSettlementController {
                                 l.amount().amountMinor(),
                                 l.interchange().amountMinor(),
                                 l.schemeFee().amountMinor(),
-                                "REFUND".equals(l.type())))
+                                l.type() == null ? "SALE" : l.type(),
+                                l.disputeId()))
                         .toList()));
         return new Received(r.reportId());
     }

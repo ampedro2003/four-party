@@ -84,14 +84,18 @@ public class AccountTransactionsController {
          * category group and the payment's state (see {@link #cardPaymentStatus}).
          */
         @JsonInclude(JsonInclude.Include.NON_NULL)
-        public record CardPayment(String cardId, String last4, String merchantCategory, String status) {}
+        public record CardPayment(
+                String cardId, String last4, String merchantCategory, String status, DisputeRef dispute) {}
+
+        /** The payment's dispute (N6), if the customer disputed it. */
+        public record DisputeRef(String id, String status) {}
 
         public record Counterparty(String userId, String name) {}
 
         /** The external operation this transaction started (a withdrawal) or completed (incoming). */
         public record OperationRef(String id, String status) {}
 
-        static TransactionResponse from(LedgerRepository.HistoryEntry entry) {
+        public static TransactionResponse from(LedgerRepository.HistoryEntry entry) {
             boolean credit = entry.amountMinor() > 0;
             Counterparty counterparty = entry.counterpartyUserId() == null
                     ? null
@@ -126,7 +130,11 @@ public class AccountTransactionsController {
                     PublicId.encode(PublicId.ISSUED_CARD, entry.cardId()),
                     entry.cardLast4(),
                     group == null ? null : group.name(),
-                    cardPaymentStatus(entry.type(), entry.cardPaymentStatus()));
+                    cardPaymentStatus(entry.type(), entry.cardPaymentStatus()),
+                    entry.disputeId() == null
+                            ? null
+                            : new DisputeRef(
+                                    PublicId.encode(PublicId.DISPUTE, entry.disputeId()), entry.disputeStatus()));
         }
 
         /**
@@ -139,6 +147,8 @@ public class AccountTransactionsController {
                 case "CARD_PAYMENT_REVERSAL" -> "RELEASED";
                 case "CARD_CLEARING" -> "COMPLETED";
                 case "CARD_REFUND" -> "REFUNDED";
+                // A dispute's money moves on a payment that was completed (N6).
+                case "CARD_CHARGEBACK", "CARD_REPRESENTMENT", "CARD_ARBITRATION" -> "COMPLETED";
                 default ->
                     switch (authorizationStatus) {
                         case "APPROVED" -> "PENDING";

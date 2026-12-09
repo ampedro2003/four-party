@@ -41,6 +41,8 @@ From `processor/terminal/` (the hosted virtual terminal page, ADR 0026):
 
 - `pnpm dev`: serves the page on 5174 and forwards `/terminal` to the processor on 8082
   (`PROCESSOR_URL` overrides it). Open the `url` that `POST /v1/terminal-sessions` returns.
+  With `channel: ONLINE` it is the hosted checkout (ADR 0042): card with CVV, the mocked 3-D Secure
+  code from €30 (`123456` in development), and saved cards for a `customerRef`.
 - `pnpm gen:api`: regenerates `src/api/schema.ts` from `contracts/processor/v1/terminal.yaml`.
 - `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm build`: what CI runs.
 
@@ -59,6 +61,12 @@ Refunds and webhooks (PR6, ADRs 0033 and 0034): a refund is a `ref-<refund>` cle
 settlement (a negative balance is carried). Webhook events are written in the same transaction as
 the change and sent by `WebhookDeliveryWorker` (`processor.webhooks.*`), signed with
 `Mooring-Signature`.
+
+Disputes (PR7, docs/design/PR7-disputes.md): the network owns them; `DisputeService` polls its
+changes every 5 s (`processor.disputes.*`) and before every settlement poll, keeping each dispute at
+the network's newest `sequence`. Merchants answer through `/v1/disputes/{id}/acceptance` and
+`/representment`, passed to the network synchronously. Dispute money moves only at settlement, as
+signed lines with no charge; what open disputes hold of a payment can't be refunded.
 
 Stack notes: JdbcTemplate only, no JPA (PR1 design). The merchant API (`/v1`) needs
 `Authorization: Bearer <API key>`; the admin API (`/admin/v1`) needs the operator key

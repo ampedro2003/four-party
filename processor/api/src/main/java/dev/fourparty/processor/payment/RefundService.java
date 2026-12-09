@@ -86,7 +86,9 @@ public class RefundService {
                         "A payment is refunded in its own currency.",
                         List.of(new Problem.FieldError("amount.currency", "is not the payment's currency")));
             }
-            long left = payment.capturedAmountMinor() - payment.refundedAmountMinor();
+            // Disputes the merchant hasn't won hold part of the payment: the network refuses refunds of it
+            // (acquirer.yaml), and the cardholder would get it back twice (PR7).
+            long left = payment.capturedAmountMinor() - payment.refundedAmountMinor() - payment.disputedAmountMinor();
             long amount = amountMinor == null ? left : amountMinor;
             if (left <= 0 || amount > left) {
                 throw new ApiException(

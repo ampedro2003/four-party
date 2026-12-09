@@ -22,7 +22,29 @@ public record AuthorizationRequest(
         String mcc,
         String merchantCity,
         String merchantCountry,
-        Instant transmittedAt) {
+        Instant transmittedAt,
+        boolean tokenized) {
+
+    /** The same request with the card number behind the acquirer's network token (PR8, ADR 0042). */
+    public AuthorizationRequest detokenized(String realPan, int realExpMonth, int realExpYear) {
+        return new AuthorizationRequest(
+                messageId,
+                stan,
+                rrn,
+                realPan,
+                realExpMonth,
+                realExpYear,
+                cvv,
+                amountMinor,
+                currency,
+                entryMode,
+                merchantName,
+                mcc,
+                merchantCity,
+                merchantCountry,
+                transmittedAt,
+                true);
+    }
 
     public String last4() {
         return pan.substring(pan.length() - 4);

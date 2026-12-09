@@ -1,4 +1,7 @@
 spring:
+  lifecycle:
+    # Rolling deploys (PL4, ADR 0038): requests in flight get this long to finish after SIGTERM.
+    timeout-per-shutdown-phase: 20s
   application:
     name: network
   datasource:
@@ -12,6 +15,8 @@ spring:
     default-property-inclusion: non_null
 
 server:
+  # Stop taking new requests on SIGTERM, finish those in flight, then stop (PL4).
+  shutdown: graceful
   port: 8081
 
 logging:
@@ -26,6 +31,9 @@ network:
   secrets:
     # AES-256 key (base64, 32 bytes) for issuers' outbound keys at rest (ADR 0022). Development only.
     member-key-encryption-key: ${NETWORK_MEMBER_KEY_ENCRYPTION_KEY:q2Hc0n0r2l8Cz8dJ0m2b3v6l4k1W9yT7xR5eP3aS1fU=}
+  tokens:
+    # AES-256 key (base64, 32 bytes) for the card numbers behind network tokens (ADR 0042). Development only.
+    vault-key: ${NETWORK_TOKENS_VAULT_KEY:Vt7q1mXr0b2KcY9dP4sW8nL3hF6jA5gZ2eQ1uR0tI9o=}
   routing:
     # How long an acquirer waits for an issuer before the network answers 91 and reverses (ADR 0023).
     issuer-timeout: PT3S
@@ -46,9 +54,58 @@ network:
     outbox-scheduler-enabled: true
     outbox-interval: PT2S
     cutoff-cron: ${NETWORK_SETTLEMENT_CUTOFF_CRON:0 0 22 * * *}
+  disputes:
+    # Days each side has to answer (ADR 0036): the acquirer a chargeback, the issuer a representment.
+    acquirer-days: 10
+    issuer-days: 10
+    # The issuer dispute-update outbox and the deadline sweeper.
+    scheduler-enabled: true
+    outbox-interval: PT2S
+    deadline-interval: PT1M
   bootstrap:
     # Development members (C1 design): the neobank as issuer `cais`, and a stub acquirer.
     enabled: true
     issuer-endpoint: ${NETWORK_CAIS_ENDPOINT:http://localhost:8080/network}
     issuer-outbound-key: ${NETWORK_CAIS_KEY:dev-network-key-change-me}
+    # The key Cais calls the network's issuer API with (disputes, ADR 0036).
+    issuer-inbound-key: ${NETWORK_CAIS_INBOUND_KEY:dev-cais-network-key-change-me}
     acquirer-key: ${NETWORK_STUB_ACQUIRER_KEY:dev-acquirer-key-change-me}
+    # Whether the stub acquirer takes disputes (ADR 0036): on once the processor reads dispute lines (PR7).
+    acquirer-disputes: ${NETWORK_STUB_ACQUIRER_DISPUTES:false}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # Health (and the probes) and the Prometheus scrape (PL5).
+        include: health,prometheus
+  # PL5 (ADR 0039): Prometheus scrapes /actuator/prometheus; every request is traced, and traces go
+  # over OTLP to MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT when it is set (Compose's
+  # observability profile). Metrics and logs are not pushed.
+  metrics:
+    distribution:
+      # Latency buckets, so Grafana can show percentiles across pods (PL5).
+      percentiles-histogram:
+        http.server.requests: true
+        http.client.requests: true
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  logging:
+    export:
+      otlp:
+        enabled: false
+  endpoint:
+    health:
+      probes:
+        # /actuator/health/liveness and /readiness, for Kubernetes (PL4). Readiness includes the
+        # database, so a pod that can't reach it gets no traffic; liveness doesn't, so it isn't
+        # restarted for it.
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db

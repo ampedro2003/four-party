@@ -76,8 +76,8 @@ public class RoutingRepository {
         return jdbc.queryForObject(
                 """
                 INSERT INTO authorizations (acquirer_id, acquirer_message_id, request_hash, issuer_id, bin_prefix, last4,
-                    amount_minor, currency, merchant_name, mcc, status, response_code, created_at, answered_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    amount_minor, currency, merchant_name, mcc, status, response_code, created_at, answered_at, tokenized)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """,
                 UUID.class,
@@ -96,7 +96,8 @@ public class RoutingRepository {
                 responseCode == null ? "PENDING" : "ANSWERED",
                 responseCode,
                 Timestamp.from(now),
-                responseCode == null ? null : Timestamp.from(now));
+                responseCode == null ? null : Timestamp.from(now),
+                r.tokenized());
     }
 
     /** PENDING → ANSWERED, guarded: the first final answer wins (ADR 0023). */

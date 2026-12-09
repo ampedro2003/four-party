@@ -25,6 +25,12 @@ public class WebhookEvents {
     public static final String REFUND_SUCCEEDED = "refund.succeeded";
     public static final String REFUND_FAILED = "refund.failed";
     public static final String PAYOUT_PAID = "payout.paid";
+    /** A payment was disputed (since 1.5.0). */
+    public static final String DISPUTE_CREATED = "dispute.created";
+    /** A dispute moved on (represented, in arbitration). */
+    public static final String DISPUTE_UPDATED = "dispute.updated";
+
+    public static final String DISPUTE_CLOSED = "dispute.closed";
 
     private final WebhookRepository webhooks;
     private final JsonMapper json;
