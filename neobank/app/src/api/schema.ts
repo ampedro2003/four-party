@@ -405,7 +405,7 @@ export interface paths {
          * Close my user.
          * @description Closes the calling user. Allowed from `ACTIVE`, `PENDING_VERIFICATION` and `REJECTED`. `CLOSED` is final: the email stays taken and the user can no longer log in.
          *
-         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED` (key longer than 255 characters), `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED` (also returned to a retry after a successful close), `409 USER_NOT_ACTIVE` (the status changed while the request ran), `409 ACCOUNT_NOT_ACTIVE` (an account is frozen by the bank), `409 OPERATIONS_IN_PROGRESS` (a withdrawal is still on its way, or completed recently enough to be returned, or a card payment is still pending; try again later), `422 BALANCE_NOT_ZERO` (every account must be empty), `422 IDEMPOTENCY_KEY_REUSED`.
+         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED` (key longer than 255 characters), `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED` (also returned to a retry after a successful close), `409 USER_NOT_ACTIVE` (the status changed while the request ran), `409 ACCOUNT_NOT_ACTIVE` (an account is frozen by the bank), `409 OPERATIONS_IN_PROGRESS` (a withdrawal is still on its way, or completed recently enough to be returned, or a card payment is still pending; try again later), `422 BALANCE_NOT_ZERO` (every account must be empty), `422 HOLDINGS_NOT_EMPTY` (sell every investment first, since 1.13.0), `422 IDEMPOTENCY_KEY_REUSED`.
          *
          *     Closing the user closes all their accounts in the same operation; if any account can't be closed, nothing is closed.
          */
@@ -431,7 +431,173 @@ export interface paths {
          */
         get: operations["listAccounts"];
         put?: never;
+        /**
+         * Open an account in another currency.
+         * @description One account per currency (since 1.12.0), for a verified (`ACTIVE`) user. The currencies Cais holds are the ones `GET /v1/fx-rates` lists, except EUR: the EUR account, the only one with an IBAN, opens with the identity check's approval. Money reaches the others by exchange (`POST /v1/fx-quotes`, then `POST /v1/fx-exchanges`).
+         *
+         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 MALFORMED_REQUEST`, `400 VALIDATION_FAILED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `409 ACCOUNT_ALREADY_OPEN`, `409 USER_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 CURRENCY_NOT_SUPPORTED` (including EUR), `422 IDEMPOTENCY_KEY_REUSED`.
+         */
+        post: operations["openAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/fx-rates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What one euro buys of each currency Cais holds, now.
+         * @description Mid-market rates, for display (since 1.12.0). They move: a quote is the price you can act on, and its rate is the mid less Cais's spread. The list is the currencies an account can be opened in; EUR is 1.
+         *
+         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
+         */
+        get: operations["listFxRates"];
+        put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/fx-quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Price an exchange between two of my accounts.
+         * @description Give `sellAmountMinor` (what leaves `fromAccountId`) or `buyAmountMinor` (what reaches `toAccountId`), not both (since 1.12.0). The quote fixes both amounts until `expiresAt` (30 seconds); nothing moves until it is exchanged. Every rounding favours Cais: what you get is rounded down and what you pay up, so asking to buy an amount may buy a little more. One exchange is worth at most €10,000 at the mid. Leftovers too small to buy one unit back (say $0.01 to euros) can be sold only all at once, for nothing: `sellAmountMinor` the whole balance gives a quote whose `buy` is 0, and exchanging it empties the account (refused with `409 QUOTE_EXPIRED` if the balance changed meanwhile). A quote moves nothing, so the `Idempotency-Key` is required but not stored: asking again makes another quote (a documented exception to conventions §6).
+         *
+         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 MALFORMED_REQUEST`, `400 VALIDATION_FAILED` (neither or both amounts), `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (an account that isn't yours), `409 ACCOUNT_NOT_ACTIVE`, `422 AMOUNT_OUT_OF_RANGE`, `422 CURRENCY_MISMATCH` (both accounts in one currency), `422 CURRENCY_NOT_SUPPORTED`, `415 UNSUPPORTED_MEDIA_TYPE`.
+         */
+        post: operations["createFxQuote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/fx-exchanges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange a quote.
+         * @description Moves the quote's amounts between the two accounts, at once (since 1.12.0): one transaction, `FX_EXCHANGE`, on both accounts' histories. The response is it as the from account shows it (a debit). A quote is exchanged once; retry with the same `Idempotency-Key` to get the same answer.
+         *
+         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 MALFORMED_REQUEST`, `400 VALIDATION_FAILED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (no such quote of yours), `409 ACCOUNT_NOT_ACTIVE`, `409 QUOTE_ALREADY_USED`, `409 QUOTE_EXPIRED` (ask for a new one), `409 USER_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 IDEMPOTENCY_KEY_REUSED`, `422 INSUFFICIENT_FUNDS`.
+         */
+        post: operations["createFxExchange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The assets Cais trades, with their prices now.
+         * @description Mid prices in euros per unit, for display (since 1.13.0). They move: a quote is the price you can act on. `quantityDecimals` is the smallest fraction of a unit that can be traded.
+         *
+         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
+         */
+        get: operations["listAssets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/holdings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What I hold, valued now.
+         * @description Every asset held (more than 0), with what it would sell for at the mid now, rounded down (since 1.13.0).
+         *
+         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
+         */
+        get: operations["listHoldings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/investment-quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Price buying or selling an asset.
+         * @description Give `amountMinor` (euros) or `quantity` (units), not both (since 1.13.0). The quote fixes the quantity, the price and the amount until `expiresAt` (30 seconds); nothing moves until it is executed. Every rounding favours Cais: buying, units round down and euros up; selling, units up and euros down. An order is worth €1 to €10,000, except that a whole holding can always be sold, even for less than €1 (or for nothing, if it is worth less than a cent). Paid from and to the main (EUR) account. A quote moves nothing, so the `Idempotency-Key` is required but not stored (a documented exception to conventions §6).
+         *
+         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 MALFORMED_REQUEST`, `400 VALIDATION_FAILED` (neither or both, a malformed quantity), `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `409 ACCOUNT_NOT_ACTIVE` (the main account isn't open), `415 UNSUPPORTED_MEDIA_TYPE`, `422 AMOUNT_OUT_OF_RANGE` (outside the limits, or more decimals than the asset trades in), `422 ASSET_NOT_SUPPORTED`, `422 INSUFFICIENT_HOLDINGS` (selling more than held).
+         */
+        post: operations["createInvestmentQuote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/investment-orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My executed orders, newest first.
+         * @description The last 100 (since 1.13.0).
+         *
+         *     Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
+         */
+        get: operations["listInvestmentOrders"];
+        put?: never;
+        /**
+         * Execute a quote.
+         * @description Buys or sells exactly the quote's quantity for exactly its amount, at once (since 1.13.0). The money is one transaction, `INVESTMENT_BUY` or `INVESTMENT_SELL`, on the main account's history (none when a whole holding worth less than a cent is sold for nothing). A quote is executed once; retry with the same `Idempotency-Key` to get the same answer.
+         *
+         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 MALFORMED_REQUEST`, `400 VALIDATION_FAILED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (no such quote of yours), `409 ACCOUNT_NOT_ACTIVE`, `409 QUOTE_ALREADY_USED`, `409 QUOTE_EXPIRED` (ask for a new one; also when selling a whole holding for nothing and it has grown), `409 USER_NOT_ACTIVE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 IDEMPOTENCY_KEY_REUSED`, `422 INSUFFICIENT_FUNDS`, `422 INSUFFICIENT_HOLDINGS`.
+         */
+        post: operations["createInvestmentOrder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -502,10 +668,156 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/disputes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's disputes, newest first.
+         * @description At most the 100 newest. Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`.
+         */
+        get: operations["listDisputes"];
+        put?: never;
+        /**
+         * Dispute a completed card payment.
+         * @description Opens a dispute on one of the caller's card payments that was completed (the merchant's bank collected it), by the payment's transaction: its `CARD_PAYMENT` row or, if it was collected after its hold was given back, its `CARD_CLEARING` row. One dispute per payment at a time (a refused one doesn't count). `amountMinor` defaults to everything not yet refunded.
+         *
+         *     The dispute starts `SUBMITTING`: Cais files it with the card network in the background (follow it with `GET /v1/disputes/{disputeId}`). Once the network has it (`OPEN`), the amount is credited back to the account (a `CARD_CHARGEBACK` transaction). If the merchant contests it with evidence (`REPRESENTED`), the money goes back to the merchant (`CARD_REPRESENTMENT`) and the caller has until `respondBy` to accept or escalate; if the network then rules for the caller, it is credited again (`CARD_ARBITRATION`). A dispute the network refuses is `REJECTED` with a `rejectionReason`, and nothing was credited.
+         *
+         *     If the response is lost, retry with the same `Idempotency-Key`: the dispute opens at most once.
+         *
+         *     Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND` (no card payment of the caller's has this transaction), `415 UNSUPPORTED_MEDIA_TYPE`, `422 NOT_DISPUTABLE` (not completed, refunded in full, already disputed, or its account is closed), `422 DISPUTE_EXCEEDS_PAYMENT`, `422 IDEMPOTENCY_KEY_REUSED`.
+         */
+        post: operations["createDispute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{disputeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of the caller's disputes.
+         * @description Errors: `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`.
+         */
+        get: operations["getDispute"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{disputeId}/acceptance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept the merchant's evidence; the merchant keeps the money.
+         * @description Only while the dispute is `REPRESENTED` and before `respondBy`. Idempotent by nature, a documented exception to conventions §6: the step is applied once at the card network, so a retry, with the same `Idempotency-Key` or another, returns the dispute as it is now.
+         *
+         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (another state, or too late), `503 NETWORK_UNAVAILABLE` (the card network didn't answer: try again).
+         */
+        post: operations["acceptDisputeOutcome"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{disputeId}/escalation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the card network to decide.
+         * @description Only while the dispute is `REPRESENTED` and before `respondBy`. Idempotent by nature, like acceptance. The network rules later; if it rules for the caller, the amount is credited again.
+         *
+         *     Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `401 UNAUTHORIZED`, `401 USER_BLOCKED`, `401 USER_CLOSED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION`, `503 NETWORK_UNAVAILABLE`.
+         */
+        post: operations["escalateDispute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        DisputeRequest: {
+            /**
+             * @description The payment's `CARD_PAYMENT` (or `CARD_CLEARING`) transaction.
+             * @example txn_01JDQ7ZK3M8X4VYB2N6T9RCWHF
+             */
+            transactionId: string;
+            reasonCode: components["schemas"]["DisputeReason"];
+            /**
+             * Format: int64
+             * @description How much to dispute, in the payment's currency; by default everything not yet refunded.
+             */
+            amountMinor?: number;
+            /** @description What happened, in the caller's words; passed on to the merchant's bank. */
+            note?: string;
+        };
+        /**
+         * @description FRAUD, the caller didn't make the payment; NOT_RECEIVED, the goods or service never came; NOT_AS_DESCRIBED; DUPLICATE, charged twice; CANCELLED, cancelled and not refunded.
+         * @enum {string}
+         */
+        DisputeReason: "FRAUD" | "NOT_RECEIVED" | "NOT_AS_DESCRIBED" | "DUPLICATE" | "CANCELLED";
+        /**
+         * @description SUBMITTING, being sent to the card network; REJECTED, the network refused it (nothing was credited); OPEN, credited, waiting for the merchant; REPRESENTED, the merchant contested it and the caller must answer by `respondBy`; ARBITRATION, the network decides; CLOSED, final (see `outcome`). Clients must tolerate new values.
+         * @enum {string}
+         */
+        DisputeStatus: "SUBMITTING" | "REJECTED" | "OPEN" | "REPRESENTED" | "ARBITRATION" | "CLOSED";
+        Dispute: {
+            id: string;
+            /** @description The disputed payment's transaction. */
+            transactionId: string;
+            cardId: string;
+            last4: string;
+            merchantName: string;
+            amount: components["schemas"]["Money"];
+            reasonCode: components["schemas"]["DisputeReason"];
+            note?: string;
+            status: components["schemas"]["DisputeStatus"];
+            /** @description When REJECTED, the card network's reason, for example NOT_CLEARED. */
+            rejectionReason?: string;
+            /** @description The merchant's evidence, once it contested the dispute. */
+            merchantEvidence?: string;
+            /**
+             * @description When CLOSED, from the caller's side.
+             * @enum {string}
+             */
+            outcome?: "WON" | "LOST";
+            /** @description When CLOSED: ACQUIRER_ACCEPTED (the merchant gave in), ISSUER_ACCEPTED (the caller accepted the evidence), ACQUIRER_LATE or ISSUER_LATE (a deadline passed), ARBITRATION (the network ruled). Clients must tolerate new values. */
+            closedReason?: string;
+            /** @description When REPRESENTED, the caller's deadline to accept or escalate; silence loses. */
+            respondBy?: components["schemas"]["Timestamp"];
+            createdAt: components["schemas"]["Timestamp"];
+            updatedAt: components["schemas"]["Timestamp"];
+        };
         SignUpRequest: {
             /**
              * Format: email
@@ -574,14 +886,92 @@ export interface components {
         TopUpRequest: {
             amount: components["schemas"]["Money"];
         };
+        /**
+         * @description A decimal rate or price as a string, never a binary float (up to 12 decimal places): units of one thing per unit of another (each use says which).
+         * @example 1.0850
+         */
+        Rate: string;
+        /**
+         * @description A number of units of an asset as a decimal string, never a binary float (since 1.13.0).
+         * @example 0.00125
+         */
+        Quantity: string;
+        /** @enum {string} */
+        TradeSide: "BUY" | "SELL";
+        /** @description An asset Cais trades (since 1.13.0). */
+        Asset: {
+            /** @example BTC */
+            code: string;
+            /** @example Bitcoin */
+            name: string;
+            /**
+             * @description CRYPTO, METAL or STOCK. Clients must tolerate new values.
+             * @example CRYPTO
+             */
+            kind: string;
+            /** @description Euros per unit at the mid. */
+            price: components["schemas"]["Rate"];
+            /** @description The smallest tradable fraction of a unit, in decimal places. */
+            quantityDecimals: number;
+        };
+        Holding: {
+            asset: string;
+            quantity: components["schemas"]["Quantity"];
+            /** @description What it would sell for at the mid now, rounded down. */
+            value: components["schemas"]["Money"];
+        };
+        /** @description A price for one trade, fixed until `expiresAt` (since 1.13.0). */
+        InvestmentQuote: {
+            id: string;
+            asset: string;
+            side: components["schemas"]["TradeSide"];
+            quantity: components["schemas"]["Quantity"];
+            /** @description Your price in euros per unit (the mid plus the spread buying, less it selling). */
+            price: components["schemas"]["Rate"];
+            /** @description The mid it came from, so the spread is visible. */
+            midPrice: components["schemas"]["Rate"];
+            /** @description What leaves the main account (buying) or reaches it (selling). */
+            amount: components["schemas"]["Money"];
+            expiresAt: components["schemas"]["Timestamp"];
+            createdAt: components["schemas"]["Timestamp"];
+        };
+        /** @description An executed quote (since 1.13.0). */
+        InvestmentOrder: {
+            /** @description The quote's id. */
+            id: string;
+            asset: string;
+            side: components["schemas"]["TradeSide"];
+            quantity: components["schemas"]["Quantity"];
+            price: components["schemas"]["Rate"];
+            amount: components["schemas"]["Money"];
+            /** @description The money's transaction on the main account; absent when nothing was paid. */
+            transactionId?: string;
+            executedAt: components["schemas"]["Timestamp"];
+        };
+        /** @description A price for one exchange, fixed until `expiresAt` (since 1.12.0). */
+        FxQuote: {
+            id: string;
+            fromAccountId: string;
+            toAccountId: string;
+            /** @description What leaves the from account. */
+            sell: components["schemas"]["Money"];
+            /** @description What reaches the to account. */
+            buy: components["schemas"]["Money"];
+            /** @description Your rate, units of the buy currency per unit of the sell currency (mid less the spread). */
+            rate: components["schemas"]["Rate"];
+            /** @description The mid-market rate it came from, so the spread is visible. */
+            midRate: components["schemas"]["Rate"];
+            expiresAt: components["schemas"]["Timestamp"];
+            createdAt: components["schemas"]["Timestamp"];
+        };
         /** @description One ledger transaction as one account sees it. The amount is always positive; `direction` says whether money came in (CREDIT) or went out (DEBIT) of this account. */
         Transaction: {
             id: components["schemas"]["Id"];
             /**
-             * @description What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account; REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank; CARD_TOP_UP, an approved charge on a linked card; CARD_PAYMENT, a payment with one of the user's cards (held until the merchant's bank collects it); CARD_PAYMENT_REVERSAL, a card payment's money given back after it was cancelled, after it expired uncollected, or the part the merchant didn't collect; CARD_CLEARING, a card payment collected after its hold was already given back, so the money is taken again. Clients must tolerate new values.
+             * @description What happened: TOP_UP; TRANSFER between two users; WITHDRAWAL to a linked bank account; REVERSAL, the money of a withdrawal the bank refused coming back; WITHDRAWAL_RETURN, a completed withdrawal sent back by the receiving bank; INCOMING_TRANSFER from another bank; CARD_TOP_UP, an approved charge on a linked card; CARD_PAYMENT, a payment with one of the user's cards (held until the merchant's bank collects it); CARD_PAYMENT_REVERSAL, a card payment's money given back after it was cancelled, after it expired uncollected, or the part the merchant didn't collect; CARD_CLEARING, a card payment collected after its hold was already given back, so the money is taken again; CARD_REFUND, money a merchant gave back on a card payment; CARD_CHARGEBACK, a disputed payment credited back; CARD_REPRESENTMENT, that money taken again because the merchant contested the dispute; CARD_ARBITRATION, credited again because the card network ruled for the customer; FX_EXCHANGE, an exchange between two of the user's accounts (since 1.12.0); INVESTMENT_BUY and INVESTMENT_SELL, euros paid for or received for an asset (since 1.13.0). Clients must tolerate new values.
              * @enum {string}
              */
-            type: "TOP_UP" | "TRANSFER" | "WITHDRAWAL" | "REVERSAL" | "WITHDRAWAL_RETURN" | "INCOMING_TRANSFER" | "CARD_TOP_UP" | "CARD_PAYMENT" | "CARD_PAYMENT_REVERSAL" | "CARD_CLEARING";
+            type: "TOP_UP" | "TRANSFER" | "WITHDRAWAL" | "REVERSAL" | "WITHDRAWAL_RETURN" | "INCOMING_TRANSFER" | "CARD_TOP_UP" | "CARD_PAYMENT" | "CARD_PAYMENT_REVERSAL" | "CARD_CLEARING" | "CARD_REFUND" | "CARD_CHARGEBACK" | "CARD_REPRESENTMENT" | "CARD_ARBITRATION" | "FX_EXCHANGE" | "INVESTMENT_BUY" | "INVESTMENT_SELL";
             /** @description Human-readable, for this account's point of view: for example "Top-up", "To Ana S." or "From João M.". */
             description: string;
             amount: components["schemas"]["Money"];
@@ -594,13 +984,18 @@ export interface components {
             cardPayment?: components["schemas"]["CardPaymentRef"];
             createdAt: components["schemas"]["Timestamp"];
         };
-        /** @description On a CARD_PAYMENT, CARD_PAYMENT_REVERSAL or CARD_CLEARING: the card used, the merchant's category group (absent if it's in none) and the state this row shows (a CARD_PAYMENT_REVERSAL row is always RELEASED, a CARD_CLEARING row COMPLETED). PENDING: the money is held until the merchant's bank collects it. COMPLETED: the merchant's bank collected it (if it collected less, a CARD_PAYMENT_REVERSAL gives the rest back). RELEASED: the money was given back (cancelled, or uncollected for 7 days). Clients must tolerate new statuses. */
+        /** @description On a CARD_PAYMENT, CARD_PAYMENT_REVERSAL, CARD_CLEARING, CARD_REFUND or a dispute's row: the card used, the merchant's category group (absent if it's in none), the state this row shows (a CARD_PAYMENT_REVERSAL row is always RELEASED, a CARD_CLEARING row COMPLETED, a CARD_REFUND row REFUNDED, a dispute's rows COMPLETED) and, on the CARD_PAYMENT, CARD_CLEARING and dispute rows, the payment's dispute, if any. PENDING: the money is held until the merchant's bank collects it. COMPLETED: the merchant's bank collected it (if it collected less, a CARD_PAYMENT_REVERSAL gives the rest back). RELEASED: the money was given back (cancelled, or uncollected for 7 days). Clients must tolerate new statuses. */
         CardPaymentRef: {
             cardId: components["schemas"]["Id"];
             last4: string;
             merchantCategory?: components["schemas"]["MerchantCategory"];
             /** @enum {string} */
-            status: "PENDING" | "COMPLETED" | "RELEASED";
+            status: "PENDING" | "COMPLETED" | "RELEASED" | "REFUNDED";
+            /** @description The payment's dispute, unless it was refused (then the payment can be disputed again). */
+            dispute?: {
+                id: string;
+                status: components["schemas"]["DisputeStatus"];
+            };
         };
         /** @description On a WITHDRAWAL, INCOMING_TRANSFER or CARD_TOP_UP: the operation behind it, with its current status, so a list can show "Processing" or "Returned" without fetching each operation. */
         OperationRef: {
@@ -839,6 +1234,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @example dsp_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+        DisputeId: string;
         /** @example crd_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
         CardId: string;
         /** @example acc_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
@@ -1530,6 +1927,307 @@ export interface operations {
             401: components["responses"]["Problem"];
         };
     };
+    openAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    currency: components["schemas"]["Currency"];
+                };
+            };
+        };
+        responses: {
+            /** @description The new account, empty. */
+            201: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    listFxRates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rates. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            currency: components["schemas"]["Currency"];
+                            perEuro: components["schemas"]["Rate"];
+                        }[];
+                        asOf: components["schemas"]["Timestamp"];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    createFxQuote: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    fromAccountId: string;
+                    toAccountId: string;
+                    /**
+                     * Format: int64
+                     * @description In minor units of the from account's currency.
+                     */
+                    sellAmountMinor?: number;
+                    /**
+                     * Format: int64
+                     * @description In minor units of the to account's currency.
+                     */
+                    buyAmountMinor?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The quote. */
+            201: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FxQuote"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    createFxExchange: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    quoteId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The exchange, as the from account's history shows it. */
+            201: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Transaction"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    listAssets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Asset"][];
+                        asOf: components["schemas"]["Timestamp"];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    listHoldings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Holding"][];
+                        asOf: components["schemas"]["Timestamp"];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    createInvestmentQuote: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    asset: string;
+                    side: components["schemas"]["TradeSide"];
+                    /**
+                     * Format: int64
+                     * @description Euros, in minor units.
+                     */
+                    amountMinor?: number;
+                    quantity?: components["schemas"]["Quantity"];
+                };
+            };
+        };
+        responses: {
+            /** @description The quote. */
+            201: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestmentQuote"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    listInvestmentOrders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["InvestmentOrder"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    createInvestmentOrder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    quoteId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The order. */
+            201: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestmentOrder"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
     getAccount: {
         parameters: {
             query?: never;
@@ -1626,6 +2324,154 @@ export interface operations {
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+        };
+    };
+    listDisputes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The disputes. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Dispute"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    createDispute: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisputeRequest"];
+            };
+        };
+        responses: {
+            /** @description The dispute, `SUBMITTING`. */
+            202: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            415: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    getDispute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example dsp_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                disputeId: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dispute. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    acceptDisputeOutcome: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @example dsp_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                disputeId: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dispute, closed. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    escalateDispute: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @example dsp_01JDQ7ZK3M8X4VYB2N6T9RCWHF */
+                disputeId: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dispute, in arbitration. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
 }

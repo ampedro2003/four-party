@@ -17,7 +17,7 @@ import org.springframework.stereotype.Repository;
 public class RegistryRepository {
 
     private static final String MEMBER_COLUMNS = """
-            m.id, m.code, m.name, m.role, m.status, m.endpoint, m.created_at,
+            m.id, m.code, m.name, m.role, m.status, m.endpoint, m.disputes_enabled, m.created_at,
             coalesce((SELECT array_agg(b.prefix ORDER BY b.prefix) FROM bin_ranges b WHERE b.issuer_id = m.id),
                      '{}') AS bins
             """;
@@ -84,6 +84,14 @@ public class RegistryRepository {
         jdbc.update("UPDATE members SET status = ?, updated_at = ? WHERE id = ?", status, Timestamp.from(now), id);
     }
 
+    void setDisputesEnabled(UUID id, boolean enabled, Instant now) {
+        jdbc.update(
+                "UPDATE members SET disputes_enabled = ?, updated_at = ? WHERE id = ?",
+                enabled,
+                Timestamp.from(now),
+                id);
+    }
+
     void setInboundKey(UUID id, String sha256, Instant now) {
         jdbc.update(
                 "UPDATE members SET inbound_key_sha256 = ?, updated_at = ? WHERE id = ?",
@@ -105,6 +113,18 @@ public class RegistryRepository {
                 .query(
                         "SELECT " + MEMBER_COLUMNS
                                 + " FROM members m WHERE m.inbound_key_sha256 = ? AND m.role = 'ACQUIRER' AND m.status = 'ACTIVE'",
+                        RegistryRepository::member,
+                        sha256)
+                .stream()
+                .findFirst();
+    }
+
+    /** An issuer calling the network's issuer API (disputes, ADR 0036) with the key the network gave it. */
+    Optional<Member> findActiveIssuerByKeyHash(String sha256) {
+        return jdbc
+                .query(
+                        "SELECT " + MEMBER_COLUMNS
+                                + " FROM members m WHERE m.inbound_key_sha256 = ? AND m.role = 'ISSUER' AND m.status = 'ACTIVE'",
                         RegistryRepository::member,
                         sha256)
                 .stream()
@@ -162,6 +182,7 @@ public class RegistryRepository {
                 rs.getString("status"),
                 rs.getString("endpoint"),
                 Arrays.asList((String[]) bins.getArray()),
+                rs.getBoolean("disputes_enabled"),
                 rs.getTimestamp("created_at").toInstant());
     }
 

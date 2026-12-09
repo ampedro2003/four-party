@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Card network — acquirer interface
-  version: 1.3.0
+  version: 1.5.0
   description: >-
     How an acquiring member asks for card payments to be authorized, with ISO 8583 meaning over JSON
     (ADR 0020). The network routes each request by the card number's BIN to the issuer that owns it,
@@ -19,6 +19,16 @@ info:
     on its own until the issuer acknowledges, ADR 0023);
     `05` for an authorization whose reversal arrived first;
     `94` for a reused `messageId` with different content.
+
+
+    **Network tokens** (since 1.5.0, ADR 0042): an acquirer can exchange a card number for a token
+    (`POST /v1/network-tokens`) and keep the token instead of the card. It pays like a card number in
+    `pan`, with the `expMonth`/`expYear` it was issued with, `entryMode` `ECOMMERCE` and no `cvv`
+    needed; the network gives the issuer the real card number. A token that is unknown, deleted,
+    another acquirer's, used in person, or sent with another expiry routes nowhere: `14`. A resend of
+    an authorization already received is answered for the card it was first sent for, even if the
+    token was deleted since. Token numbers are 16 digits starting `499999`, a range the network
+    reserves: no issuer can register a BIN in it. Token ids start `ntk_`.
 
 
     **`messageId` is the acquirer's idempotency key**, unique per acquirer. "Same content" means every
@@ -52,18 +62,35 @@ info:
     **Refunds** (ADR 0033) are clearing records with `type: REFUND`. A refund names the sale's
     authorization and gives back part or all of what that sale cleared: it needs an accepted sale
     record for that authorization (`NOT_CLEARED` otherwise), in its currency, and the refunds accepted
-    for an authorization may total at most its sale (`REFUND_EXCEEDS_CLEARED`). A reversal doesn't
+    for an authorization, together with the disputes the acquirer hasn't won, may total at most its sale
+    (`REFUND_EXCEEDS_CLEARED`), so a cardholder never gets the same money back twice. A reversal doesn't
     block a refund. Records without `type` are sales.
 
 
     **Settlement** (ADR 0029): when a settlement cycle closes, the network makes one report per acquirer
     and currency, which the acquirer reads (the network doesn't push to acquirers). Each line is an
-    accepted clearing record with its interchange (paid by the acquirer to the issuer) and the
+    accepted clearing record, or a dispute record once the acquirer takes disputes (below), with its interchange (paid by the acquirer to the issuer) and the
     acquirer's scheme fee, both basis points of the amount rounded half up to a minor unit. A refund
     line's amount and interchange are negative (the money goes back to the cardholder, and the issuer
     returns the interchange); its
     scheme fee is positive. The acquirer receives `gross − interchange − schemeFees`, which can be
     negative (it then pays). Reports never change once made.
+
+
+    **Disputes** (ADR 0036): once the network's operator has turned disputes on for the acquirer (it
+    asks for this when it can settle dispute lines), an issuer may dispute its cleared sales (see
+    issuer-api.yaml for the lifecycle); until then there are no dispute lines in its reports. The acquirer polls `GET /v1/disputes?after=<sequence>`: every change to any of its
+    disputes gets a new, larger `sequence`, numbered in the order changes commit, so polling with the
+    last `nextAfter` returns exactly what changed since, oldest first, each dispute as it is now. The
+    acquirer has until `respondBy` to **accept** a chargeback (`CLOSED`, `ISSUER_WON`) or **represent**
+    it with evidence; silence loses. Repeating either returns the dispute as it is; either on a dispute
+    in another state, or after `respondBy`, is `409 INVALID_TRANSITION`. Dispute money settles with no interchange and no scheme fees:
+    `CHARGEBACK` and `ARBITRATION` lines are negative (the acquirer pays), `REPRESENTMENT` positive.
+    Their lines carry `disputeId` (reconcile them by it); their `recordId` is made by the network, the
+    dispute's id and the lowercased type (`dsp_…-chargeback`, `-representment`, `-arbitration`), and
+    doesn't clash with the acquirer's own record ids. The report's `rates` don't apply to them. A line
+    of a `type` the acquirer doesn't know still carries money: the sign of its `amount` is
+    authoritative, so book it and set it aside for a human rather than refuse the report.
 
 
     Authentication: `Authorization: Bearer <key>`, the key the network issued to the acquirer
@@ -85,6 +112,8 @@ tags:
   - name: Authorization
   - name: Clearing
   - name: Settlement
+  - name: Tokens
+  - name: Disputes
 
 paths:
   /v1/authorizations:
@@ -133,6 +162,115 @@ paths:
         '400':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/network-tokens:
+    post:
+      operationId: provisionNetworkToken
+      tags: [Tokens]
+      summary: Exchange a card number for a network token.
+      description: >-
+        One token per `requestId` (the acquirer's idempotency key for this call): the same request again
+        returns the same token with `200` instead of `201` (that is how a replay shows; there is no
+        `Idempotent-Replayed` header); another card under the same `requestId` is refused. Answers
+        come within the network's usual time (well under 5 seconds); after a timeout or a `5xx`, send
+        the same request again. The token
+        is a 16-digit number of the network's own range (499999…) that passes the Luhn check and ends in
+        the card's own last four digits. Since 1.5.0.
+
+
+        Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `401 UNAUTHORIZED`, `404 NO_ROUTE` (no
+        issuer takes the card, or it is a token already), `415 UNSUPPORTED_MEDIA_TYPE`,
+        `422 CARD_EXPIRED`, `422 TOKEN_REQUEST_REUSED`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestId, pan, expMonth, expYear]
+              additionalProperties: false
+              properties:
+                requestId:
+                  $ref: '#/components/schemas/AcquirerMessageId'
+                pan:
+                  type: string
+                  pattern: '^[0-9]{12,19}$'
+                expMonth:
+                  type: integer
+                  minimum: 1
+                  maximum: 12
+                expYear:
+                  type: integer
+                  minimum: 2000
+                  maximum: 2099
+      responses:
+        '201':
+          description: A new token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkToken'
+        '200':
+          description: The token this request id already made.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkToken'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/network-tokens/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^ntk_[0-9A-HJKMNP-TV-Z]{26}$'
+    get:
+      operationId: getNetworkToken
+      tags: [Tokens]
+      summary: One of my tokens.
+      description: >-
+        Since 1.5.0. Errors: `401 UNAUTHORIZED`, `404 NOT_FOUND` (no such token, or another
+        acquirer's).
+      responses:
+        '200':
+          description: The token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkToken'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+    delete:
+      operationId: deleteNetworkToken
+      tags: [Tokens]
+      summary: Delete a token; it pays for nothing afterwards.
+      description: >-
+        Naturally idempotent: deleting a deleted token answers the same (since 1.5.0). Errors:
+        `401 UNAUTHORIZED`, `404 NOT_FOUND`.
+      responses:
+        '200':
+          description: The token, now `DELETED`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkToken'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
   /v1/clearing-batches:
@@ -215,6 +353,124 @@ paths:
         '404':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
+  /v1/disputes:
+    get:
+      operationId: listDisputeChanges
+      tags: [Disputes]
+      summary: This acquirer's disputes changed after a sequence number, oldest change first.
+      description: Each dispute appears once, as it is now, at its latest change (see the top).
+      parameters:
+        - name: after
+          in: query
+          description: The `nextAfter` of the previous poll; 0 (the default) for everything.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+        - $ref: '../../common/v1/common.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: The changed disputes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, nextAfter]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: 'issuer-api.yaml#/components/schemas/Dispute'
+                  nextAfter:
+                    type: integer
+                    format: int64
+                    description: Pass as `after` next time; equal to `after` when nothing changed.
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}:
+    get:
+      operationId: getDispute
+      tags: [Disputes]
+      summary: One of this acquirer's disputes.
+      description: Another acquirer's dispute is `404`, as is an unknown id.
+      parameters:
+        - $ref: 'issuer-api.yaml#/components/parameters/DisputeId'
+      responses:
+        '200':
+          description: The dispute.
+          content:
+            application/json:
+              schema:
+                $ref: 'issuer-api.yaml#/components/schemas/Dispute'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}/acceptance:
+    post:
+      operationId: acceptChargeback
+      tags: [Disputes]
+      summary: Accept the chargeback; the issuer wins.
+      description: Only on an `OPEN` dispute (see the top for repeats).
+      parameters:
+        - $ref: 'issuer-api.yaml#/components/parameters/DisputeId'
+      responses:
+        '200':
+          description: The dispute, closed.
+          content:
+            application/json:
+              schema:
+                $ref: 'issuer-api.yaml#/components/schemas/Dispute'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/disputes/{id}/representment:
+    post:
+      operationId: representChargeback
+      tags: [Disputes]
+      summary: Contest the chargeback with evidence; the money comes back until the issuer escalates.
+      description: Only on an `OPEN` dispute. Repeating with the same evidence returns the dispute; other evidence is `409`.
+      parameters:
+        - $ref: 'issuer-api.yaml#/components/parameters/DisputeId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [evidence]
+              additionalProperties: false
+              properties:
+                evidence:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+      responses:
+        '200':
+          description: The dispute, represented.
+          content:
+            application/json:
+              schema:
+                $ref: 'issuer-api.yaml#/components/schemas/Dispute'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
 components:
   securitySchemes:
     acquirerKey:
@@ -222,6 +478,38 @@ components:
       scheme: bearer
 
   schemas:
+    NetworkToken:
+      type: object
+      required: [id, token, last4, expMonth, expYear, status, createdAt]
+      additionalProperties: false
+      description: A network token (since 1.5.0).
+      properties:
+        id:
+          type: string
+          pattern: '^ntk_[0-9A-HJKMNP-TV-Z]{26}$'
+        token:
+          type: string
+          description: What to send as `pan` when paying with it.
+          pattern: '^499999[0-9]{10}$'
+        last4:
+          type: string
+          description: The card's last four digits (the token ends in them too).
+          pattern: '^[0-9]{4}$'
+        expMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expYear:
+          type: integer
+          minimum: 2000
+          maximum: 2099
+        status:
+          type: string
+          description: ACTIVE or DELETED. Clients must tolerate new values.
+        createdAt:
+          type: string
+          format: date-time
+
     AcquirerMessageId:
       type: string
       description: Chosen by the acquirer, unique per acquirer; the idempotency key.
@@ -265,7 +553,9 @@ components:
           maximum: 2099
         cvv:
           type: string
-          description: Required on card-not-present payments (ECOMMERCE). Forwarded, never stored.
+          description: >-
+            Required on card-not-present payments (ECOMMERCE), except when paying with a network token
+            (since 1.5.0). Forwarded, never stored.
           pattern: '^[0-9]{3,4}$'
         amount:
           type: object
@@ -482,18 +772,21 @@ components:
         clearingId:
           $ref: '../../common/v1/common.yaml#/components/schemas/Id'
         type:
-          $ref: 'issuer.yaml#/components/schemas/ClearingRecordType'
+          $ref: 'issuer.yaml#/components/schemas/SettlementLineType'
+        disputeId:
+          description: The dispute behind a `CHARGEBACK`, `REPRESENTMENT` or `ARBITRATION` line (`dsp_…`).
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
         recordId:
-          description: The acquirer's `recordId` from the clearing batch.
+          description: The acquirer's `recordId` from the clearing batch; for a dispute line, made by the network (`dsp_…-chargeback`).
           $ref: '#/components/schemas/AcquirerMessageId'
         originalMessageId:
           description: The `messageId` of the authorization the record cleared.
           $ref: '#/components/schemas/AcquirerMessageId'
         amount:
-          description: The record's amount; negative for a refund.
+          description: The record's amount; negative for a refund, a chargeback or an arbitration.
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         interchange:
-          description: Paid by the acquirer to the issuer for this record; negative for a refund (paid back).
+          description: Paid by the acquirer to the issuer for this record; negative for a refund (paid back); zero for dispute records.
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
         schemeFee:
           description: Paid by the acquirer to the network for this record.

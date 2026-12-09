@@ -104,32 +104,53 @@ public class RegistryService {
         return registry.find(code).orElseThrow();
     }
 
-    /** A new key for an acquirer; the old one stops working when this commits. */
+    /**
+     * Whether an acquirer takes disputes (ADR 0036): until it does, issuers can't dispute its sales, so
+     * its settlement reports never carry dispute lines it can't read. Idempotent.
+     */
+    @Transactional
+    public Member setDisputesEnabled(String code, boolean enabled) {
+        Member member = registry.lock(code).orElseThrow(RegistryService::notFound);
+        if (member.isIssuer()) {
+            throw new ApiException(ErrorCode.NOT_AN_ACQUIRER, "Issuers take part in disputes by filing them.");
+        }
+        registry.setDisputesEnabled(member.id(), enabled, clock.instant());
+        return registry.find(code).orElseThrow();
+    }
+
+    /**
+     * A new key for a member to call the network with: an acquirer's interface, or an issuer's API for
+     * disputes (ADR 0036). The old one stops working when this commits.
+     */
     @Transactional
     public String rotateKey(String code) {
         Member member = registry.lock(code).orElseThrow(RegistryService::notFound);
-        if (member.isIssuer()) {
-            throw new ApiException(ErrorCode.NOT_AN_ACQUIRER, "Only acquirers have a key issued by the network.");
-        }
         String key = secrets.newKey();
         registry.setInboundKey(member.id(), MemberSecrets.sha256(key), clock.instant());
         return key;
     }
 
-    /** Development bootstrap only: sets an acquirer's key to a configured value. */
+    /** Development bootstrap only: sets a member's key to the network to a configured value. */
     @Transactional
-    void setAcquirerKey(String code, String key) {
+    void setMemberKey(String code, String key) {
         Member member = registry.lock(code).orElseThrow(RegistryService::notFound);
         registry.setInboundKey(member.id(), MemberSecrets.sha256(key), clock.instant());
     }
 
     public record PutBinResult(BinRange bin, boolean created) {}
 
+    /** Reserved for network tokens (ADR 0042); kept in step with TokenVault.TOKEN_BIN. */
+    static final String TOKEN_BIN = "499999";
+
     @Transactional
     public PutBinResult putBin(String code, String prefix) {
         Member member = registry.lock(code).orElseThrow(RegistryService::notFound);
         if (!member.isIssuer()) {
             throw new ApiException(ErrorCode.NOT_AN_ISSUER, "Only issuers own BINs.");
+        }
+        // The network's own token range (ADR 0042): a card number in it would be taken for a token.
+        if (prefix.startsWith(TOKEN_BIN) || TOKEN_BIN.startsWith(prefix)) {
+            throw new ApiException(ErrorCode.BIN_OVERLAPS, prefix + " overlaps the network's token range.");
         }
         if (registry.insertBin(member.id(), prefix, clock.instant())) {
             return new PutBinResult(registry.findBin(prefix).orElseThrow(), true);
@@ -155,6 +176,12 @@ public class RegistryService {
     public BinRange route(String digits) {
         return registry.route(digits)
                 .orElseThrow(() -> new ApiException(ErrorCode.NO_ROUTE, "No issuer owns these card numbers."));
+    }
+
+    /** The ACTIVE issuer this key belongs to, if any (ADR 0036). */
+    @Transactional(readOnly = true)
+    public Optional<Member> findActiveIssuer(String key) {
+        return registry.findActiveIssuerByKeyHash(MemberSecrets.sha256(key));
     }
 
     /** The ACTIVE acquirer this key belongs to, if any (C2: who is calling). */

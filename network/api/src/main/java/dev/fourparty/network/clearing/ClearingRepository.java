@@ -55,7 +55,7 @@ public class ClearingRepository {
     Optional<UUID> acceptedRecord(UUID acquirerId, String recordId) {
         return jdbc
                 .queryForList(
-                        "SELECT id FROM clearing_records WHERE acquirer_id = ? AND acquirer_record_id = ?",
+                        "SELECT id FROM clearing_records WHERE acquirer_id = ? AND acquirer_record_id = ? AND dispute_id IS NULL",
                         UUID.class,
                         acquirerId,
                         recordId)
@@ -95,8 +95,13 @@ public class ClearingRepository {
                             EXISTS (SELECT 1 FROM acquirer_reversals r
                                     WHERE r.acquirer_id = a.acquirer_id AND r.original_message_id = a.acquirer_message_id) AS reversed,
                             s.amount_minor AS cleared_minor,
+                            -- Refunds, and disputes the acquirer hasn't won: the cardholder never gets the
+                            -- same money back twice (ADR 0036).
                             (SELECT coalesce(sum(r.amount_minor), 0) FROM clearing_records r
-                             WHERE r.authorization_id = a.id AND r.type = 'REFUND') AS refunded_minor
+                             WHERE r.authorization_id = a.id AND r.type = 'REFUND')
+                          + (SELECT coalesce(sum(d.amount_minor), 0) FROM disputes d
+                             WHERE d.authorization_id = a.id AND d.outcome IS DISTINCT FROM 'ACQUIRER_WON')
+                                AS refunded_minor
                         FROM authorizations a
                         LEFT JOIN clearing_records s ON s.authorization_id = a.id AND s.type = 'SALE'
                         WHERE a.acquirer_id = ? AND a.acquirer_message_id = ?

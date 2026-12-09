@@ -57,8 +57,41 @@ public class SettlementReportService {
         this.clock = clock;
     }
 
+    /**
+     * A refund line's amount and interchange are negative, its scheme fee positive (ADR 0033). Dispute
+     * lines (ADR 0036) name the network's dispute and carry no fees: a chargeback or arbitration is
+     * negative (we receive), a representment positive. A type we don't know is booked as the report
+     * says and set aside for a human.
+     */
     public record Line(
-            String clearingId, String currency, long amountMinor, long interchangeMinor, long schemeFeeMinor) {}
+            String clearingId,
+            String currency,
+            long amountMinor,
+            long interchangeMinor,
+            long schemeFeeMinor,
+            String type,
+            String disputeId) {
+
+        static final java.util.Set<String> KNOWN =
+                java.util.Set.of("SALE", "REFUND", "CHARGEBACK", "REPRESENTMENT", "ARBITRATION");
+
+        public boolean refund() {
+            return type.equals("REFUND");
+        }
+
+        public boolean dispute() {
+            return type.equals("CHARGEBACK") || type.equals("REPRESENTMENT") || type.equals("ARBITRATION");
+        }
+
+        /** Money back to the cardholder: we receive it. */
+        public boolean negative() {
+            return refund() || type.equals("CHARGEBACK") || type.equals("ARBITRATION");
+        }
+
+        boolean known() {
+            return KNOWN.contains(type);
+        }
+    }
 
     /** Thrown for a report whose money is not all in the report's currency (N5 review). */
     public static ApiException mixedCurrencies(String reportId) {
@@ -121,8 +154,15 @@ public class SettlementReportService {
                 && interchange == r.interchangeMinor()
                 && fees == r.schemeFeeMinor()
                 && r.lines().size() == r.recordCount()
-                // Every line is a payment, so it has an amount (a zero gross could not be booked).
-                && r.lines().stream().allMatch(l -> l.amountMinor() > 0)
+                // Every line moves money: positive for a sale or a representment, negative for a refund,
+                // a chargeback or an arbitration (ADRs 0033, 0036); an unknown type's sign is its own.
+                && r.lines().stream()
+                        .allMatch(l -> !l.known()
+                                ? l.amountMinor() != 0
+                                : l.negative() ? l.amountMinor() < 0 : l.amountMinor() > 0)
+                // A type we know carries disputeId exactly when it is a dispute step; a type added later
+                // may carry it either way, and is set aside, never refused (issuer.yaml; N6 reviews).
+                && r.lines().stream().allMatch(l -> !l.known() || l.dispute() == (l.disputeId() != null))
                 && r.lines().stream().allMatch(l -> l.currency().equals(r.currency()))
                 && r.netMinor() == Math.abs(payable)
                 && r.direction().equals(payable > 0 ? "PAY" : "RECEIVE");
@@ -135,9 +175,19 @@ public class SettlementReportService {
     private List<Difference> reconcile(Report r) {
         List<Difference> differences = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+        Set<String> disputeSteps = new HashSet<>();
         for (Line line : r.lines()) {
-            if (!seen.add(line.clearingId())) {
+            if (!seen.add(line.clearingId())
+                    || (line.dispute() && line.known() && !disputeSteps.add(line.disputeId() + "|" + line.type()))) {
                 differences.add(new Difference(line.clearingId(), "DUPLICATE_LINE"));
+                continue;
+            }
+            if (!line.known()) {
+                differences.add(new Difference(line.clearingId(), "UNKNOWN_TYPE"));
+                continue;
+            }
+            if (line.dispute()) {
+                reconcileDispute(r, line, differences);
                 continue;
             }
             Optional<SettlementReportRepository.OurClearing> ours = reports.clearing(line.clearingId());
@@ -148,18 +198,49 @@ public class SettlementReportService {
             } else if (reports.settledInAnotherReport(line.clearingId(), r.reportId())) {
                 // Booked anyway, as the report says; invariant 13 still holds, the difference is for a human.
                 differences.add(new Difference(line.clearingId(), "ALREADY_SETTLED"));
-            } else if (ours.get().amountMinor() != line.amountMinor()
+            } else if (ours.get().refund() != line.refund()
+                    || (ours.get().refund()
+                                    ? -ours.get().amountMinor()
+                                    : ours.get().amountMinor())
+                            != line.amountMinor()
                     || !ours.get().currency().equals(line.currency())) {
                 differences.add(new Difference(line.clearingId(), "AMOUNT_MISMATCH"));
             }
-            if (line.interchangeMinor() != fee(line.amountMinor(), r.interchangeBps())) {
+            long magnitude = Math.abs(line.amountMinor());
+            long interchange = fee(magnitude, r.interchangeBps());
+            if (line.interchangeMinor() != (line.refund() ? -interchange : interchange)) {
                 differences.add(new Difference(line.clearingId(), "INTERCHANGE_MISMATCH"));
             }
-            if (line.schemeFeeMinor() != fee(line.amountMinor(), r.schemeFeeBps())) {
+            if (line.schemeFeeMinor() != fee(magnitude, r.schemeFeeBps())) {
                 differences.add(new Difference(line.clearingId(), "SCHEME_FEE_MISMATCH"));
             }
         }
         return differences;
+    }
+
+    /**
+     * A dispute line against the posting we made for that dispute step (N6): same amount, signed as it
+     * settles, and no interchange or fees (ADR 0036).
+     */
+    private void reconcileDispute(Report r, Line line, List<Difference> differences) {
+        Optional<SettlementReportRepository.OurDisputePosting> ours =
+                reports.disputePosting(line.disputeId(), line.type());
+        if (ours.isEmpty()) {
+            differences.add(new Difference(line.clearingId(), "NOT_RECEIVED"));
+        } else if (reports.settledInAnotherReport(line.clearingId(), r.reportId())
+                || reports.disputeStepSettledInAnotherReport(line.disputeId(), line.type(), r.reportId())) {
+            // Matched by the dispute and its step, not only by clearing id (money review of N6).
+            differences.add(new Difference(line.clearingId(), "ALREADY_SETTLED"));
+        } else if ((line.negative() ? -ours.get().amountMinor() : ours.get().amountMinor()) != line.amountMinor()
+                || !ours.get().currency().equals(line.currency())) {
+            differences.add(new Difference(line.clearingId(), "AMOUNT_MISMATCH"));
+        }
+        if (line.interchangeMinor() != 0) {
+            differences.add(new Difference(line.clearingId(), "INTERCHANGE_MISMATCH"));
+        }
+        if (line.schemeFeeMinor() != 0) {
+            differences.add(new Difference(line.clearingId(), "SCHEME_FEE_MISMATCH"));
+        }
     }
 
     /** The network's rule (ADR 0029): basis points of the amount, rounded half up to a minor unit. */
@@ -167,12 +248,24 @@ public class SettlementReportService {
         return (amountMinor * bps + 5000) / 10000;
     }
 
+    /**
+     * Gross and interchange are signed (refunds, ADR 0033): what we owe the network goes down by gross
+     * (up, when refunds were larger), interchange income up by interchange (down, likewise).
+     */
     private UUID book(Report r) {
         String ccy = r.currency();
         List<Posting> postings = new ArrayList<>();
-        postings.add(Posting.forcedDebit(internal("NETWORK_SETTLEMENT_", ccy), r.grossMinor(), ccy));
+        UUID network = internal("NETWORK_SETTLEMENT_", ccy);
+        if (r.grossMinor() > 0) {
+            postings.add(Posting.forcedDebit(network, r.grossMinor(), ccy));
+        } else if (r.grossMinor() < 0) {
+            postings.add(Posting.forcedCredit(network, -r.grossMinor(), ccy));
+        }
+        UUID income = internal("INTERCHANGE_INCOME_", ccy);
         if (r.interchangeMinor() > 0) {
-            postings.add(Posting.credit(internal("INTERCHANGE_INCOME_", ccy), r.interchangeMinor(), ccy));
+            postings.add(Posting.credit(income, r.interchangeMinor(), ccy));
+        } else if (r.interchangeMinor() < 0) {
+            postings.add(Posting.forcedDebit(income, -r.interchangeMinor(), ccy));
         }
         if (r.schemeFeeMinor() > 0) {
             postings.add(Posting.forcedDebit(internal("SCHEME_FEES_", ccy), r.schemeFeeMinor(), ccy));

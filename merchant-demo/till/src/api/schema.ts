@@ -39,7 +39,7 @@ export interface paths {
         put?: never;
         /**
          * Authorize a card payment.
-         * @description Sends the payment to the card network and returns it with its final status (see the top). A decline is a successful request (`201`, status `DECLINED`). Errors: `400 VALIDATION_FAILED` (including an invalid card number, or a missing `cvv` on `ECOMMERCE`), `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS`, `422 IDEMPOTENCY_KEY_REUSED`.
+         * @description Network token numbers (16 digits starting `499999`) are refused as an invalid card (`400 VALIDATION_FAILED`, since 1.6.0): saved cards pay only through the hosted checkout. Sends the payment to the card network and returns it with its final status (see the top). A decline is a successful request (`201`, status `DECLINED`). Errors: `400 VALIDATION_FAILED` (including an invalid card number, or a missing `cvv` on `ECOMMERCE`), `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS`, `422 IDEMPOTENCY_KEY_REUSED`.
          */
         post: operations["createPayment"];
         delete?: never;
@@ -114,6 +114,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/{id}/refunds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["PaymentId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The payment's refunds, oldest first.
+         * @description Every refund of the payment, failed ones included. Errors: `404 NOT_FOUND`.
+         */
+        get: operations["listPaymentRefunds"];
+        put?: never;
+        /**
+         * Give back all or part of a captured payment.
+         * @description Without `amount`, refunds all that is left (captured minus refunded so far). The refund goes to the network with the next clearing run, after the payment itself was accepted there. Errors: `400 VALIDATION_FAILED` (an amount in another currency), `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 PAYMENT_NOT_REFUNDABLE` (not `CAPTURED` or `SETTLED`, or its clearing was rejected), `422 REFUND_EXCEEDS_CAPTURE` (more than is left to refund), `422 IDEMPOTENCY_KEY_REUSED` (also a key used for another payment operation).
+         */
+        post: operations["createRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/refunds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The merchant's latest refunds, newest first, at most 50.
+         * @description Across all payments, failed ones included.
+         */
+        get: operations["listRefunds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/refunds/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One refund.
+         * @description Errors: `404 NOT_FOUND` (also for another merchant's refund).
+         */
+        get: operations["getRefund"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payouts": {
         parameters: {
             query?: never;
@@ -154,6 +220,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/webhook-endpoints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The merchant's enabled endpoints, without their secrets.
+         * @description Deleted endpoints are not listed. A lost secret means a new endpoint.
+         */
+        get: operations["listWebhookEndpoints"];
+        put?: never;
+        /**
+         * Register a URL to receive events.
+         * @description Answers with the endpoint and its signing `secret`, shown only here (and on a replay). Every event from now on is sent to it. Errors: `400 VALIDATION_FAILED` (not an absolute `http` or `https` URL; production will require `https`), `400 IDEMPOTENCY_KEY_REQUIRED`, `409 TOO_MANY_WEBHOOK_ENDPOINTS` (5 enabled already), `422 IDEMPOTENCY_KEY_REUSED`.
+         */
+        post: operations["createWebhookEndpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Stop sending events to an endpoint.
+         * @description Deliveries not yet made to it are abandoned. Needs no `Idempotency-Key`: deleting an endpoint that is already deleted succeeds again. Errors: `404 NOT_FOUND` (an unknown id, or another merchant's endpoint).
+         */
+        delete: operations["deleteWebhookEndpoint"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The merchant's events, newest first.
+         * @description Exactly what was (or will be) delivered to webhook endpoints. Pass `nextCursor` back as `cursor` for older ones (conventions §8). Errors: `400 VALIDATION_FAILED` (a `limit` out of range or a malformed cursor).
+         */
+        get: operations["listEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/events/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One event.
+         * @description Exactly as delivered. Errors: `404 NOT_FOUND` (also for another merchant's event).
+         */
+        get: operations["getEvent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/terminal-sessions": {
         parameters: {
             query?: never;
@@ -164,8 +314,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Start an in-person payment on the hosted terminal.
-         * @description Returns the session and its `url`: open it on the device where the customer pays. The URL carries the session's token in its fragment; treat it as a secret for 15 minutes. A replay returns the same session and URL. Errors: `400 VALIDATION_FAILED`, `400 IDEMPOTENCY_KEY_REQUIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
+         * Start a payment on the hosted terminal (in person) or the hosted checkout (online).
+         * @description Returns the session and its `url`: open it on the device where the customer pays. The URL carries the session's token in its fragment; treat it as a secret for 15 minutes. A replay returns the same session and URL.
+         *
+         *     **Online** (`channel: ONLINE`, since 1.6.0, ADR 0042): the page takes a card with its security code, asks the cardholder for a one-time code (mocked 3-D Secure) from an amount the processor sets (3000 minor units of the session's currency in development, €30 in the demo), and for a `customerRef` offers the customer's saved cards and to save the one they type. An online payment is authorized only: capture it when you ship, as any payment.
+         *
+         *     Errors: `400 VALIDATION_FAILED` (also a `customerRef` without `channel: ONLINE`), `400 IDEMPOTENCY_KEY_REQUIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
          */
         post: operations["createTerminalSession"];
         delete?: never;
@@ -186,7 +340,7 @@ export interface paths {
         };
         /**
          * A terminal session, with its latest payment.
-         * @description `COMPLETED` means paid: its payment was approved and captured at once (`CAPTURED`, later `SETTLED`; ADR 0031). `CLOSED` means no payment: out of attempts or expired. Errors: `404 NOT_FOUND`.
+         * @description `COMPLETED` means paid: its payment was approved, and in person captured at once (`CAPTURED`, later `SETTLED`; ADR 0031); online it stays `AUTHORIZED` until you capture it (ADR 0042). `CLOSED` means no payment: out of attempts or expired. Errors: `404 NOT_FOUND`.
          */
         get: operations["getTerminalSession"];
         put?: never;
@@ -197,8 +351,158 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/saved-cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A customer's saved cards.
+         * @description The cards the online checkout saved for this `customerRef`, newest first, at most 50 (a customer has a handful; there is no paging); deleted ones are left out. A saved card is the card network's token, never the card number (ADR 0042). Since 1.6.0. Errors: `400 VALIDATION_FAILED`.
+         */
+        get: operations["listSavedCards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/saved-cards/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A saved card id (`sc_...`). */
+                id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a saved card.
+         * @description Deletes the card's network token too, so it pays for nothing afterwards. Naturally idempotent: deleting it again answers the same. Since 1.6.0. Errors: `404 NOT_FOUND`, `503 NETWORK_UNAVAILABLE` (nothing changed; try again).
+         */
+        delete: operations["deleteSavedCard"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The merchant's latest disputes, newest first, at most 100.
+         * @description Closed ones included; a dispute naming no payment of the merchant's is not listed.
+         */
+        get: operations["listDisputes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One dispute.
+         * @description Errors: `404 NOT_FOUND` (also for another merchant's dispute).
+         */
+        get: operations["getDispute"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{id}/acceptance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept the chargeback; the cardholder keeps the money.
+         * @description Only while `OPEN`. Accepting again returns the dispute as it is. The `Idempotency-Key` is required, but answering is naturally idempotent: the key isn't stored. Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION`, `503 NETWORK_UNAVAILABLE`.
+         */
+        post: operations["acceptDispute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{id}/representment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Contest the chargeback with evidence; the money comes back at the next settlement.
+         * @description Only while `OPEN`. Repeating with the same evidence returns the dispute; other evidence is `409 INVALID_TRANSITION`. The `Idempotency-Key` is required but not stored (see acceptance). Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION`, `503 NETWORK_UNAVAILABLE`.
+         */
+        post: operations["representDispute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
-export type webhooks = Record<string, never>;
+export interface webhooks {
+    event: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * An event, POSTed to each of the merchant's endpoints.
+         * @description Headers: `Mooring-Event-Id` and `Mooring-Event-Type`, and `Mooring-Signature: t=<unix seconds>,v1=<hex>` where `v1` is the HMAC-SHA256, keyed with the endpoint's secret, of `<t>.<raw body>`. Check it (in constant time) and reject a `t` more than 5 minutes old. Answer any `2xx` within 10 seconds; anything else, or no answer, is retried after 5 seconds, doubling up to an hour, 12 attempts in all. Events can arrive more than once and out of order: deduplicate by `id`, and read `data.object` as the resource at `createdAt`.
+         */
+        post: operations["receiveEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+}
 export interface components {
     schemas: {
         Merchant: {
@@ -292,13 +596,20 @@ export interface components {
              * @description When the network's settlement paid it (`SETTLED`).
              */
             settledAt?: string;
+            /** @description Once captured, the total of its refunds that have not failed (pending or succeeded); at most `capturedAmount`. Since 1.4.0. */
+            refundedAmount?: components["schemas"]["Money"];
+            /** @description What disputes the merchant hasn't won hold of it; refunds may take only what is left after this and `refundedAmount`. Absent when nothing is disputed. Since 1.5.0. */
+            disputedAmount?: components["schemas"]["Money"];
+            /** @description How the hosted checkout authenticated the cardholder (mocked 3-D Secure, ADR 0042): `FRICTIONLESS` without a code, `CHALLENGED` with one. Absent for payments not made online through the checkout. Clients must tolerate new values. Since 1.6.0. */
+            authentication?: string;
         };
-        /** @description What one settlement paid the merchant: the settled payments minus the processor's charge on each. `PAID` once sent to the merchant's bank account. Clients must tolerate new statuses. */
+        /** @description What one settlement paid the merchant: the settled payments minus the processor's charge on each (`payments`), minus the refunds it settled (`refunds`, since 1.4.0), plus its dispute steps (`disputes`, signed, since 1.5.0), minus anything left owing before (`carriedOver`): `amount` = Σ `payments[].net` − Σ `refunds[].amount` + Σ `disputes[].amount` − `carriedOver`. `PAID` once sent to the merchant's bank account. A settlement whose refunds and chargebacks outweigh its payments makes no payout: the difference is deducted from the next. Clients must tolerate new statuses. */
         Payout: {
             id: string;
             /** @enum {string} */
             status: "PAID";
             amount: components["schemas"]["Money"];
+            /** @description The payments in it: settled, or moved by a dispute step (since 1.5.0, so a payout of a representment alone counts its payment). Refunds are not counted. */
             paymentCount: number;
             /** @description The card network's settlement report this payout comes from. */
             settlementReportId: string;
@@ -311,6 +622,8 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             paidAt: string;
+            /** @description What earlier refunds or chargebacks left the merchant owing, deducted from this payout. Absent when nothing was. Since 1.4.0. */
+            carriedOver?: components["schemas"]["Money"];
             /** @description Every payment in the payout. Present only when the payout is fetched by id. */
             payments?: {
                 paymentId: string;
@@ -321,6 +634,113 @@ export interface components {
                 /** @description What the merchant got for it. */
                 net: components["schemas"]["Money"];
             }[];
+            /** @description The refunds this settlement deducted. Present only when the payout is fetched by id. Since 1.4.0. */
+            refunds?: {
+                refundId: string;
+                /** @description The payment refunded. */
+                paymentId: string;
+                /** @description What was given back (positive); no charge applies. */
+                amount: components["schemas"]["Money"];
+            }[];
+            /** @description The dispute steps this settlement moved. Present only when the payout is fetched by id. Since 1.5.0. */
+            disputes?: {
+                disputeId: string;
+                paymentId: string;
+                /** @description `CHARGEBACK` (taken back), `REPRESENTMENT` (returned), `ARBITRATION` (taken again, the network ruled for the cardholder). Clients must tolerate new values. */
+                type: string;
+                /** @description Signed as it moved the merchant's money; no charge applies. */
+                amount: components["schemas"]["Money"];
+            }[];
+        };
+        CreateRefundRequest: {
+            /** @description How much to give back. Absent means all that is left to refund. */
+            amount?: {
+                /** Format: int64 */
+                amountMinor: number;
+                currency: components["schemas"]["Currency"];
+            };
+            /** @description The merchant's note, for itself. */
+            reason?: string;
+        };
+        Refund: {
+            id: string;
+            paymentId: string;
+            amount: components["schemas"]["Money"];
+            /**
+             * @description `PENDING` until the network settles it (`SUCCEEDED`) or rejects it (`FAILED`). Clients must tolerate new values.
+             * @enum {string}
+             */
+            status: "PENDING" | "SUCCEEDED" | "FAILED";
+            reason?: string;
+            /** @description When `FAILED`: the network's reason for rejecting it (for example `REFUND_EXCEEDS_CLEARED`), or `SALE_NOT_CLEARED` when the network rejected its payment, so it was never sent. Clients must tolerate new values. */
+            failureReason?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: date-time */
+            settledAt?: string;
+        };
+        /** @description A cardholder's dispute of one of the merchant's payments (since 1.5.0). */
+        Dispute: {
+            id: string;
+            paymentId: string;
+            /** @description What the cardholder disputes; at most what the payment settled less refunds. */
+            amount: components["schemas"]["Money"];
+            /** @description The cardholder's reason: `FRAUD`, `NOT_RECEIVED`, `NOT_AS_DESCRIBED`, `DUPLICATE`, `CANCELLED`. Clients must tolerate new values. */
+            reasonCode: string;
+            /** @description The cardholder's bank's note, if any. */
+            note?: string;
+            /** @description `OPEN` (answer by `respondBy`), `REPRESENTED` (the cardholder's bank must answer), `ARBITRATION` (the network decides), `CLOSED` (see `outcome`). Clients must tolerate new values. */
+            status: string;
+            /** @description The merchant's evidence, once represented. */
+            evidence?: string;
+            /**
+             * @description When `CLOSED`, from the merchant's side.
+             * @enum {string}
+             */
+            outcome?: "WON" | "LOST";
+            /** @description When `CLOSED`: `ACQUIRER_ACCEPTED` (the merchant accepted), `ISSUER_ACCEPTED` (the cardholder's bank accepted the evidence), `ACQUIRER_LATE` / `ISSUER_LATE` (a deadline passed), `ARBITRATION` (the network ruled). Clients must tolerate new values. */
+            closedReason?: string;
+            /**
+             * Format: date-time
+             * @description While `OPEN`, the merchant's deadline; silence loses.
+             */
+            respondBy?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        RefundList: {
+            data: components["schemas"]["Refund"][];
+        };
+        WebhookEndpoint: {
+            id: string;
+            url: string;
+            /**
+             * @description Clients must tolerate new values.
+             * @enum {string}
+             */
+            status: "ENABLED" | "DISABLED";
+            /** Format: date-time */
+            createdAt: string;
+            /** @description The signing secret (`whsec_…`). Only in the answer to the create. */
+            secret?: string;
+        };
+        Event: {
+            id: string;
+            /**
+             * @description What happened. Clients must ignore types they don't know (new ones are added in minor versions).
+             * @enum {string}
+             */
+            type: "payment.authorized" | "payment.declined" | "payment.failed" | "payment.captured" | "payment.cancelled" | "payment.settled" | "refund.created" | "refund.succeeded" | "refund.failed" | "payout.paid" | "dispute.created" | "dispute.updated" | "dispute.closed";
+            /** Format: date-time */
+            createdAt: string;
+            data: {
+                /** @description The resource as this API showed it when the event happened. */
+                object: components["schemas"]["Payment"] | components["schemas"]["Refund"] | components["schemas"]["Payout"] | components["schemas"]["Dispute"];
+            };
         };
         TerminalSession: {
             id: string;
@@ -350,6 +770,24 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             expiresAt: string;
+            channel?: components["schemas"]["SessionChannel"];
+            customerRef?: components["schemas"]["CustomerRef"];
+        };
+        /**
+         * @description `IN_PERSON` (the default): the hosted terminal. `ONLINE`: the hosted checkout (since 1.6.0). Clients must tolerate new values.
+         * @enum {string}
+         */
+        SessionChannel: "IN_PERSON" | "ONLINE";
+        /** @description The merchant's own id for a customer, online only (since 1.6.0). */
+        CustomerRef: string;
+        /** @description A card the online checkout saved, as its network token (since 1.6.0). */
+        SavedCard: {
+            id: string;
+            last4: string;
+            expMonth: number;
+            expYear: number;
+            /** @description ACTIVE or DELETED. Clients must tolerate new values. */
+            status: string;
         };
         FieldError: {
             /** @description Path of the invalid field, for example amount.amountMinor. */
@@ -423,11 +861,14 @@ export interface components {
         };
     };
     parameters: {
+        DisputeId: string;
         PaymentId: components["schemas"]["Id"];
         /** @description A terminal session id (`ts_...`). */
         TerminalSessionId: components["schemas"]["Id"];
         /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
         IdempotencyKey: string;
+        Limit: number;
+        Cursor: string;
     };
     requestBodies: never;
     headers: {
@@ -608,6 +1049,110 @@ export interface operations {
             422: components["responses"]["Problem"];
         };
     };
+    listPaymentRefunds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["PaymentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The refunds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefundList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    createRefund: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["PaymentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreateRefundRequest"];
+            };
+        };
+        responses: {
+            /** @description The refund, `PENDING` (or as it is now, on a replay). */
+            201: {
+                headers: {
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Refund"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    listRefunds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The refunds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefundList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    getRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The refund. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Refund"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
     listPayouts: {
         parameters: {
             query?: never;
@@ -655,6 +1200,139 @@ export interface operations {
             404: components["responses"]["Problem"];
         };
     };
+    listWebhookEndpoints: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The endpoints. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["WebhookEndpoint"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    createWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uri */
+                    url: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The endpoint, with its secret. */
+            201: {
+                headers: {
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpoint"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    deleteWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    listEvents: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of events. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Event"][];
+                        /** @description Present when there are older events. */
+                        nextCursor?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+        };
+    };
+    getEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The event. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
     createTerminalSession: {
         parameters: {
             query?: never;
@@ -676,6 +1354,8 @@ export interface operations {
                     reference?: string;
                     /** @description Where the terminal page sends the customer when done (http or https). */
                     returnUrl?: string;
+                    channel?: components["schemas"]["SessionChannel"];
+                    customerRef?: components["schemas"]["CustomerRef"];
                 };
             };
         };
@@ -718,6 +1398,198 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+        };
+    };
+    listSavedCards: {
+        parameters: {
+            query: {
+                customerRef: components["schemas"]["CustomerRef"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cards. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SavedCard"][];
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+        };
+    };
+    deleteSavedCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A saved card id (`sc_...`). */
+                id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The card, now `DELETED`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedCard"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    listDisputes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The disputes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Dispute"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+        };
+    };
+    getDispute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dispute. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    acceptDispute: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dispute, now `CLOSED` and `LOST`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    representDispute: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key (a UUID is recommended). Retrying with the same key never repeats the effect. See docs/conventions.md, section 6. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["DisputeId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description What shows the payment was right, for the cardholder's bank and the network. */
+                    evidence: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The dispute, now `REPRESENTED`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dispute"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    receiveEvent: {
+        parameters: {
+            query?: never;
+            header: {
+                "Mooring-Signature": string;
+                "Mooring-Event-Id": string;
+                "Mooring-Event-Type": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Event"];
+            };
+        };
+        responses: {
+            /** @description Received; any other answer is retried. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
 }

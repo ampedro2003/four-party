@@ -302,3 +302,46 @@ input:focus-visible {
     display: none;
   }
 }
+
+/* Read by screen readers, not shown. */
+.d-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.d-detail label {
+  display: block;
+  margin: 12px 0 6px;
+  font-weight: 550;
+}
+
+.d-detail input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  padding: 12px;
+  font: inherit;
+}
+
+.d-detail button[type="submit"] {
+  margin-top: 12px;
+  width: 100%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: 0;
+  border-radius: 10px;
+  padding: 12px;
+  font-weight: 650;
+}
+
+.d-detail button[type="submit"]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

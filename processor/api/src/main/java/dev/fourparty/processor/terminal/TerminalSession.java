@@ -17,4 +17,13 @@ public record TerminalSession(
         UUID paymentId,
         Instant createdAt,
         Instant expiresAt,
-        Instant updatedAt) {}
+        Instant updatedAt,
+        /** IN_PERSON (the virtual terminal) or ONLINE (the hosted checkout, ADR 0042). */
+        String channel,
+        /** The merchant's customer, online only: whose saved cards the checkout offers. */
+        String customerRef) {
+
+    public boolean online() {
+        return channel.equals("ONLINE");
+    }
+}

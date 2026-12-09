@@ -20,6 +20,9 @@ public final class PublicId {
     public static final String CLEARING = "clr";
     public static final String CYCLE = "stc";
     public static final String REPORT = "str";
+    public static final String DISPUTE = "dsp";
+    public static final String DISPUTE_UPDATE = "dsu";
+    public static final String NETWORK_TOKEN = "ntk";
 
     private static final String ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     private static final int LENGTH = 26;
