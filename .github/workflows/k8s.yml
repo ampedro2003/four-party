@@ -58,6 +58,27 @@ jobs:
           kubectl -n four-party rollout status statefulset --timeout=300s
           kubectl -n four-party rollout status deployment --timeout=600s
 
+      - name: Wait for the host ports to serve
+        # A finished rollout says the pods are ready, not that the NodePort path from the runner
+        # (docker-proxy, kube-proxy, a pod on another node) is wired yet. Wait for it on both the
+        # IPv4 and the name the checks use, and show why if it never comes.
+        run: |
+          for port in 8080 8081 8082; do
+            for host in 127.0.0.1 localhost; do
+              ok=
+              for i in $(seq 90); do
+                if curl -fsS -o /dev/null "http://$host:$port/actuator/health/readiness"; then ok=1; break; fi
+                sleep 2
+              done
+              if [ -z "$ok" ]; then
+                echo "::error::$host:$port never answered"
+                curl -v "http://$host:$port/actuator/health/readiness" || true
+                exit 1
+              fi
+              echo "$host:$port serves"
+            done
+          done
+
       - name: The M1 checklist, on Kubernetes
         run: python3 tools/demo/m1_check.py
 
@@ -68,5 +89,6 @@ jobs:
         if: failure()
         run: |
           kubectl -n four-party get pods -o wide
+          kubectl -n four-party get svc,endpointslices -o wide
           kubectl -n four-party get events --sort-by=.lastTimestamp | tail -50
           kubectl -n four-party logs -l app.kubernetes.io/part-of --all-containers --prefix --tail 150
