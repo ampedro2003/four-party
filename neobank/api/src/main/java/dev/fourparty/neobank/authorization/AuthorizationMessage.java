@@ -22,7 +22,8 @@ public record AuthorizationMessage(
         String mcc,
         String merchantCity,
         String merchantCountry,
-        Instant transmittedAt) {
+        Instant transmittedAt,
+        boolean tokenized) {
 
     public boolean cardNotPresent() {
         return entryMode.equals("ECOMMERCE");

@@ -28,6 +28,12 @@ server {
         proxy_pass ${PROCESSOR_URL};
     }
 
+    location ~ "^/api/v1/payments/pay_[0-9A-Z]{26}/capture$" {
+        if ($request_method != POST) { return 404; }
+        rewrite ^/api(/.*)$ $1 break;
+        proxy_pass ${PROCESSOR_URL};
+    }
+
     location /api/ {
         default_type application/json;
         return 404 '{"code":"NOT_FOUND","message":"Not available through the till."}';

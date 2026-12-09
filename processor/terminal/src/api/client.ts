@@ -52,19 +52,26 @@ export async function getSession(id: string, token: string): Promise<Session> {
 }
 
 export type Card = { number: string; expMonth: number; expYear: number; cvv?: string };
+export type SavedCard = components["schemas"]["SavedCard"];
+export type EntryMode = "CONTACTLESS" | "CHIP" | "ECOMMERCE";
+
+/** How an attempt pays: a card (and, online, whether to save it) or a saved card (ADR 0042). */
+export type Method =
+  | { card: Card; entryMode: EntryMode; saveCard?: boolean }
+  | { savedCardId: string; entryMode: "ECOMMERCE" };
 
 export async function paySession(
   id: string,
   token: string,
   attemptKey: string,
-  card: Card,
-  entryMode: "CONTACTLESS" | "CHIP",
+  method: Method,
+  challengeCode?: string,
 ): Promise<Session> {
   try {
     const { data, error, response } = await api.POST("/v1/sessions/{id}/payments", {
       params: { path: { id }, header: { "Idempotency-Key": attemptKey } },
       headers: { Authorization: `Bearer ${token}` },
-      body: { card, entryMode },
+      body: { ...method, ...(challengeCode ? { challengeCode } : {}) },
     });
     if (data) return data;
     return fail(response.status, error);

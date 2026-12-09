@@ -75,7 +75,8 @@ public class AcquirerController {
                     merchant.mcc(),
                     merchant.city(),
                     merchant.country(),
-                    transmittedAt);
+                    transmittedAt,
+                    false);
         }
     }
 

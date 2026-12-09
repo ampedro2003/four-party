@@ -39,7 +39,7 @@ export interface paths {
         put?: never;
         /**
          * Authorize a card payment.
-         * @description Sends the payment to the card network and returns it with its final status (see the top). A decline is a successful request (`201`, status `DECLINED`). Errors: `400 VALIDATION_FAILED` (including an invalid card number, or a missing `cvv` on `ECOMMERCE`), `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS`, `422 IDEMPOTENCY_KEY_REUSED`.
+         * @description Network token numbers (16 digits starting `499999`) are refused as an invalid card (`400 VALIDATION_FAILED`, since 1.6.0): saved cards pay only through the hosted checkout. Sends the payment to the card network and returns it with its final status (see the top). A decline is a successful request (`201`, status `DECLINED`). Errors: `400 VALIDATION_FAILED` (including an invalid card number, or a missing `cvv` on `ECOMMERCE`), `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS`, `422 IDEMPOTENCY_KEY_REUSED`.
          */
         post: operations["createPayment"];
         delete?: never;
@@ -314,8 +314,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Start an in-person payment on the hosted terminal.
-         * @description Returns the session and its `url`: open it on the device where the customer pays. The URL carries the session's token in its fragment; treat it as a secret for 15 minutes. A replay returns the same session and URL. Errors: `400 VALIDATION_FAILED`, `400 IDEMPOTENCY_KEY_REQUIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
+         * Start a payment on the hosted terminal (in person) or the hosted checkout (online).
+         * @description Returns the session and its `url`: open it on the device where the customer pays. The URL carries the session's token in its fragment; treat it as a secret for 15 minutes. A replay returns the same session and URL.
+         *
+         *     **Online** (`channel: ONLINE`, since 1.6.0, ADR 0042): the page takes a card with its security code, asks the cardholder for a one-time code (mocked 3-D Secure) from an amount the processor sets (3000 minor units of the session's currency in development, €30 in the demo), and for a `customerRef` offers the customer's saved cards and to save the one they type. An online payment is authorized only: capture it when you ship, as any payment.
+         *
+         *     Errors: `400 VALIDATION_FAILED` (also a `customerRef` without `channel: ONLINE`), `400 IDEMPOTENCY_KEY_REQUIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
          */
         post: operations["createTerminalSession"];
         delete?: never;
@@ -336,12 +340,55 @@ export interface paths {
         };
         /**
          * A terminal session, with its latest payment.
-         * @description `COMPLETED` means paid: its payment was approved and captured at once (`CAPTURED`, later `SETTLED`; ADR 0031). `CLOSED` means no payment: out of attempts or expired. Errors: `404 NOT_FOUND`.
+         * @description `COMPLETED` means paid: its payment was approved, and in person captured at once (`CAPTURED`, later `SETTLED`; ADR 0031); online it stays `AUTHORIZED` until you capture it (ADR 0042). `CLOSED` means no payment: out of attempts or expired. Errors: `404 NOT_FOUND`.
          */
         get: operations["getTerminalSession"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/saved-cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A customer's saved cards.
+         * @description The cards the online checkout saved for this `customerRef`, newest first, at most 50 (a customer has a handful; there is no paging); deleted ones are left out. A saved card is the card network's token, never the card number (ADR 0042). Since 1.6.0. Errors: `400 VALIDATION_FAILED`.
+         */
+        get: operations["listSavedCards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/saved-cards/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A saved card id (`sc_...`). */
+                id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a saved card.
+         * @description Deletes the card's network token too, so it pays for nothing afterwards. Naturally idempotent: deleting it again answers the same. Since 1.6.0. Errors: `404 NOT_FOUND`, `503 NETWORK_UNAVAILABLE` (nothing changed; try again).
+         */
+        delete: operations["deleteSavedCard"];
         options?: never;
         head?: never;
         patch?: never;
@@ -553,6 +600,8 @@ export interface components {
             refundedAmount?: components["schemas"]["Money"];
             /** @description What disputes the merchant hasn't won hold of it; refunds may take only what is left after this and `refundedAmount`. Absent when nothing is disputed. Since 1.5.0. */
             disputedAmount?: components["schemas"]["Money"];
+            /** @description How the hosted checkout authenticated the cardholder (mocked 3-D Secure, ADR 0042): `FRICTIONLESS` without a code, `CHALLENGED` with one. Absent for payments not made online through the checkout. Clients must tolerate new values. Since 1.6.0. */
+            authentication?: string;
         };
         /** @description What one settlement paid the merchant: the settled payments minus the processor's charge on each (`payments`), minus the refunds it settled (`refunds`, since 1.4.0), plus its dispute steps (`disputes`, signed, since 1.5.0), minus anything left owing before (`carriedOver`): `amount` = Σ `payments[].net` − Σ `refunds[].amount` + Σ `disputes[].amount` − `carriedOver`. `PAID` once sent to the merchant's bank account. A settlement whose refunds and chargebacks outweigh its payments makes no payout: the difference is deducted from the next. Clients must tolerate new statuses. */
         Payout: {
@@ -721,6 +770,24 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             expiresAt: string;
+            channel?: components["schemas"]["SessionChannel"];
+            customerRef?: components["schemas"]["CustomerRef"];
+        };
+        /**
+         * @description `IN_PERSON` (the default): the hosted terminal. `ONLINE`: the hosted checkout (since 1.6.0). Clients must tolerate new values.
+         * @enum {string}
+         */
+        SessionChannel: "IN_PERSON" | "ONLINE";
+        /** @description The merchant's own id for a customer, online only (since 1.6.0). */
+        CustomerRef: string;
+        /** @description A card the online checkout saved, as its network token (since 1.6.0). */
+        SavedCard: {
+            id: string;
+            last4: string;
+            expMonth: number;
+            expYear: number;
+            /** @description ACTIVE or DELETED. Clients must tolerate new values. */
+            status: string;
         };
         FieldError: {
             /** @description Path of the invalid field, for example amount.amountMinor. */
@@ -1287,6 +1354,8 @@ export interface operations {
                     reference?: string;
                     /** @description Where the terminal page sends the customer when done (http or https). */
                     returnUrl?: string;
+                    channel?: components["schemas"]["SessionChannel"];
+                    customerRef?: components["schemas"]["CustomerRef"];
                 };
             };
         };
@@ -1329,6 +1398,58 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+        };
+    };
+    listSavedCards: {
+        parameters: {
+            query: {
+                customerRef: components["schemas"]["CustomerRef"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cards. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SavedCard"][];
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+        };
+    };
+    deleteSavedCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A saved card id (`sc_...`). */
+                id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The card, now `DELETED`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedCard"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listDisputes: {

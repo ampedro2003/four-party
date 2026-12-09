@@ -84,6 +84,54 @@ describe("Till", () => {
     });
   });
 
+  it("an online order opens the checkout for the shop's customer", async () => {
+    const calls = processor(() => respond(201, session({ channel: "ONLINE" })));
+    const navigate = vi.fn();
+    render(<Till navigate={navigate} />);
+    await userEvent.click(screen.getByRole("button", { name: "Add Croissant, €1.80" }));
+    await userEvent.click(screen.getByLabelText("Online order"));
+
+    await userEvent.click(screen.getByRole("button", { name: "Check out €1.80" }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(URL_));
+    const body = await calls.find((c) => c.method === "POST")?.json();
+    expect(body.channel).toBe("ONLINE");
+    expect(body.customerRef).toBe("demo-customer");
+  });
+
+  it("ships an online order by capturing its payment, once", async () => {
+    const calls: Request[] = [];
+    const paid = session({
+      status: "COMPLETED",
+      channel: "ONLINE",
+      payment: { id: "pay_01JDQ7ZK3M8X4VYB2N6T9RCWHF", status: "AUTHORIZED", last4: "0015" },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (request: Request) => {
+        calls.push(request);
+        if (request.method === "GET") return respond(200, paid);
+        return respond(200, {
+          id: "pay_01JDQ7ZK3M8X4VYB2N6T9RCWHF",
+          status: "CAPTURED",
+          amount: { amountMinor: 350, currency: "EUR" },
+          card: { bin: "489537", last4: "0015", expMonth: 12, expYear: 2029 },
+          entryMode: "ECOMMERCE",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+      }),
+    );
+    render(<Done sessionId={ID} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Ship and capture" }));
+    expect(await screen.findByText("Shipped · payment captured")).toBeInTheDocument();
+    const capture = calls.find((c) => c.method === "POST");
+    expect(capture?.url).toBe(
+      `${window.location.origin}/api/v1/payments/pay_01JDQ7ZK3M8X4VYB2N6T9RCWHF/capture`,
+    );
+    expect(capture?.headers.get("Idempotency-Key")).toBe("ship-pay_01JDQ7ZK3M8X4VYB2N6T9RCWHF");
+  });
+
   it("reuses the order's key for the same basket and makes a new one when it changes", async () => {
     const calls = processor(() => respond(500, { code: "INTERNAL_ERROR" }));
     render(<Till navigate={vi.fn()} />);
@@ -192,7 +240,10 @@ describe("Done", () => {
 });
 
 describe("proxy allowlist (ADR 0027)", () => {
-  it("forwards only the till's three calls", () => {
+  it("forwards only the till's four calls", () => {
+    expect(allowed("POST", "/api/v1/payments/pay_01JDQ7ZK3M8X4VYB2N6T9RCWHF/capture")).toBe(true);
+    expect(allowed("POST", "/api/v1/payments/pay_01JDQ7ZK3M8X4VYB2N6T9RCWHF/refunds")).toBe(false);
+    expect(allowed("GET", "/api/v1/payments/pay_01JDQ7ZK3M8X4VYB2N6T9RCWHF/capture")).toBe(false);
     expect(allowed("GET", "/api/v1/merchant")).toBe(true);
     expect(allowed("POST", "/api/v1/terminal-sessions")).toBe(true);
     expect(allowed("GET", `/api/v1/terminal-sessions/${ID}`)).toBe(true);

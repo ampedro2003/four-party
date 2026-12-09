@@ -32,4 +32,6 @@ public record Payment(
         /** What refunds that did not fail give back (ADR 0033); zero until there are any. */
         long refundedAmountMinor,
         /** What disputes the merchant hasn't won hold of it (PR7): refunds may take only the rest. */
-        long disputedAmountMinor) {}
+        long disputedAmountMinor,
+        /** Online only (PR8): FRICTIONLESS or CHALLENGED (mocked 3-D Secure); null in person and by API. */
+        String authentication) {}

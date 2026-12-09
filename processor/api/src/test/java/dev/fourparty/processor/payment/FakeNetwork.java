@@ -11,6 +11,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import tools.jackson.databind.JsonNode;
@@ -70,6 +71,7 @@ public final class FakeNetwork implements AutoCloseable {
         server.createContext("/acquirer/v1/clearing-batches", this::clear);
         server.createContext("/acquirer/v1/settlement-reports", this::reports);
         server.createContext("/acquirer/v1/disputes", this::disputes);
+        server.createContext("/acquirer/v1/network-tokens", this::tokens);
         server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
         server.start();
     }
@@ -88,6 +90,7 @@ public final class FakeNetwork implements AutoCloseable {
         rejections.clear();
         batchAnswers.clear();
         disputeMode = DisputeMode.ANSWER;
+        tokensDown = false;
     }
 
     public List<Received> authorizations() {
@@ -119,6 +122,11 @@ public final class FakeNetwork implements AutoCloseable {
             }
             default -> {}
         }
+        String pan = body.get("pan").asString();
+        if (pan.startsWith("499999") && !liveTokens.containsKey(pan)) {
+            send(exchange, 200, "{\"messageId\": \"%s\", \"responseCode\": \"14\"}".formatted(id));
+            return;
+        }
         Mode now = mode;
         String answer = answers.computeIfAbsent(id, m -> switch (now) {
             case DECLINE_51 -> "{\"messageId\": \"%s\", \"responseCode\": \"51\"}".formatted(m);
@@ -127,6 +135,73 @@ public final class FakeNetwork implements AutoCloseable {
                 "{\"messageId\": \"%s\", \"responseCode\": \"00\", \"authorizationCode\": \"A1B2C3\"}".formatted(m);
         });
         send(exchange, 200, answer);
+    }
+
+    // --- Network tokens (ADR 0042), as the network issues them.
+
+    /** When true, the token endpoints answer 500: a card can't be saved. */
+    public volatile boolean tokensDown = false;
+
+    /** Token requests by request id, and the tokens that still pay (token number → token id). */
+    private final ConcurrentHashMap<String, String> tokenAnswers = new ConcurrentHashMap<>();
+
+    private final ConcurrentHashMap<String, String> liveTokens = new ConcurrentHashMap<>();
+
+    public List<Received> tokenRequests() {
+        return received.stream()
+                .filter(r -> r.path().contains("network-tokens"))
+                .toList();
+    }
+
+    private void tokens(HttpExchange exchange) throws IOException {
+        JsonNode body = read(exchange);
+        if (tokensDown) {
+            send(exchange, 500, "{}");
+            return;
+        }
+        if (exchange.getRequestMethod().equals("DELETE")) {
+            String tokenId = exchange.getRequestURI().getPath().replaceAll(".*/", "");
+            liveTokens.values().removeIf(tokenId::equals);
+            send(exchange, 200, """
+                    {"id": "%s", "token": "4999990000000000", "last4": "0000", "expMonth": 12, "expYear": 2029,
+                     "status": "DELETED", "createdAt": "2026-12-09T10:00:00Z"}
+                    """.formatted(tokenId));
+            return;
+        }
+        String requestId = body.get("requestId").asString();
+        boolean replay = tokenAnswers.containsKey(requestId);
+        String answer = tokenAnswers.computeIfAbsent(requestId, r -> {
+            String pan = body.get("pan").asString();
+            String last4 = pan.substring(pan.length() - 4);
+            String token = luhnToken(String.format("499999%05d", Math.floorMod(r.hashCode(), 100_000)), last4);
+            String tokenId = "ntk_"
+                    + UUID.randomUUID()
+                            .toString()
+                            .replace("-", "")
+                            .substring(0, 26)
+                            .toUpperCase();
+            liveTokens.put(token, tokenId);
+            return """
+                    {"id": "%s", "token": "%s", "last4": "%s", "expMonth": %d, "expYear": %d, "status": "ACTIVE",
+                     "createdAt": "2026-12-09T10:00:00Z"}
+                    """.formatted(
+                            tokenId,
+                            token,
+                            last4,
+                            body.get("expMonth").asInt(),
+                            body.get("expYear").asInt());
+        });
+        send(exchange, replay ? 200 : 201, answer);
+    }
+
+    private static String luhnToken(String first11, String last4) {
+        for (int d = 0; d < 10; d++) {
+            String candidate = first11 + d + last4;
+            if (dev.fourparty.processor.payment.PaymentController.luhn(candidate)) {
+                return candidate;
+            }
+        }
+        throw new IllegalStateException();
     }
 
     private void reverse(HttpExchange exchange) throws IOException {
@@ -532,9 +607,9 @@ public final class FakeNetwork implements AutoCloseable {
 
     private JsonNode read(HttpExchange exchange) throws IOException {
         String raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        boolean get = exchange.getRequestMethod().equals("GET");
+        boolean get = !exchange.getRequestMethod().equals("POST");
         SimpleRequest.Builder request = new SimpleRequest.Builder(
-                get ? Request.Method.GET : Request.Method.POST,
+                Request.Method.valueOf(exchange.getRequestMethod()),
                 exchange.getRequestURI().getPath());
         if (!get && !raw.isEmpty()) {
             request.withBody(raw);

@@ -133,6 +133,83 @@ describe("Terminal", () => {
     expect(keys[0]).toBe(keys[1]);
   });
 
+  it("online: asks for the bank's code and sends the same attempt with it", async () => {
+    const posts: { key: string | null; body: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (request: Request) => {
+        if (request.method === "GET") {
+          return respond(
+            200,
+            session({ channel: "ONLINE", amount: { amountMinor: 4500, currency: "EUR" } }),
+          );
+        }
+        const body = await request.json();
+        posts.push({ key: request.headers.get("Idempotency-Key"), body });
+        if (!body.challengeCode) return respond(422, { code: "AUTHENTICATION_REQUIRED" });
+        return respond(
+          201,
+          session({
+            channel: "ONLINE",
+            status: "COMPLETED",
+            payment: { id: "p", status: "AUTHORIZED", last4: "0015", authorizationCode: "A1B2C3" },
+          }),
+        );
+      }),
+    );
+    render(<Terminal id={ID} token="tok" />);
+    await userEvent.type(await screen.findByLabelText("Card number"), "4895370000000015");
+    await userEvent.type(screen.getByLabelText("Expiry"), "12/29");
+    await userEvent.type(screen.getByLabelText("Security code"), "123");
+    await userEvent.click(screen.getByRole("button", { name: "Pay" }));
+
+    expect(await screen.findByText("Confirm it's you")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Code"), "123456");
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    expect(await screen.findByText("Paid")).toBeInTheDocument();
+    expect(posts).toHaveLength(2);
+    expect(posts[1]?.key).toBe(posts[0]?.key);
+    expect(posts[0]?.body).toEqual({
+      card: { number: "4895370000000015", expMonth: 12, expYear: 2029, cvv: "123" },
+      entryMode: "ECOMMERCE",
+    });
+    expect(posts[1]?.body.challengeCode).toBe("123456");
+    expect(screen.getByText("Mooring · secure checkout")).toBeInTheDocument();
+  });
+
+  it("online: pays with a saved card by its id, and offers to save a new one", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const saved = [{ id: "sc_1", last4: "0015", expMonth: 12, expYear: 2029, status: "ACTIVE" }];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (request: Request) => {
+        if (request.method === "GET")
+          return respond(200, session({ channel: "ONLINE", savedCards: saved }));
+        bodies.push(await request.json());
+        return respond(
+          201,
+          session({
+            channel: "ONLINE",
+            savedCards: saved,
+            status: "COMPLETED",
+            payment: { id: "p", status: "AUTHORIZED", last4: "0015", authorizationCode: "A1B2C3" },
+          }),
+        );
+      }),
+    );
+    render(<Terminal id={ID} token="tok" />);
+
+    expect(await screen.findByLabelText("Card ••0015 · 12/29")).toBeChecked();
+    await userEvent.click(screen.getByLabelText("Another card"));
+    expect(screen.getByLabelText("Save this card for next time")).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Card ••0015 · 12/29"));
+    await userEvent.click(screen.getByRole("button", { name: "Pay" }));
+
+    expect(await screen.findByText("Saved for next time")).toBeInTheDocument();
+    expect(bodies).toEqual([{ savedCardId: "sc_1", entryMode: "ECOMMERCE" }]);
+  });
+
   it("says when the link is broken", async () => {
     vi.stubGlobal(
       "fetch",

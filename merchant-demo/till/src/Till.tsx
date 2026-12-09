@@ -10,6 +10,8 @@ export function Till({ navigate }: Props) {
   const [basket, setBasket] = useState<Basket>(() => load());
   const [shop, setShop] = useState("Coffee Corner");
   const [charging, setCharging] = useState(false);
+  // In the shop (the terminal) or an online order (the hosted checkout, ADR 0042).
+  const [online, setOnline] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => save(basket), [basket]);
@@ -38,6 +40,7 @@ export function Till({ navigate }: Props) {
         amount,
         keyed.orderKey as string,
         `${window.location.origin}/done`,
+        online,
       );
       navigate(session.url);
     } catch (e) {
@@ -51,6 +54,27 @@ export function Till({ navigate }: Props) {
       <header className="till-header">
         <h1>{shop}</h1>
         <p className="till-muted">Till</p>
+        <fieldset className="till-channel">
+          <legend className="till-visually-hidden">Where the customer pays</legend>
+          {[
+            { value: false, label: "In the shop" },
+            { value: true, label: "Online order" },
+          ].map((option) => (
+            <label key={option.label} className={online === option.value ? "on" : undefined}>
+              <input
+                type="radio"
+                name="channel"
+                checked={online === option.value}
+                onChange={() => {
+                  setOnline(option.value);
+                  // Another kind of session is another request: it needs its own key.
+                  setBasket((current) => ({ ...current, orderKey: null }));
+                }}
+              />
+              {option.label}
+            </label>
+          ))}
+        </fieldset>
       </header>
 
       <section className="till-items" aria-label="Menu">
@@ -116,7 +140,11 @@ export function Till({ navigate }: Props) {
           disabled={amount === 0 || charging}
           onClick={charge}
         >
-          {charging ? "Opening the terminal…" : `Charge ${formatMoney(amount)}`}
+          {charging
+            ? online
+              ? "Opening the checkout…"
+              : "Opening the terminal…"
+            : `${online ? "Check out" : "Charge"} ${formatMoney(amount)}`}
         </button>
       </section>
     </main>
