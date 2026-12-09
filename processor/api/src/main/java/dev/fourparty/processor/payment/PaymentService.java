@@ -304,15 +304,17 @@ public class PaymentService {
      */
     private static String canonical(PaymentRequest r) {
         return String.join(
-                "|",
-                String.valueOf(r.amountMinor()),
-                r.currency(),
-                r.cardNumber(),
-                String.valueOf(r.expMonth()),
-                String.valueOf(r.expYear()),
-                r.cvv() == null ? "no-cvv" : "cvv",
-                r.entryMode(),
-                r.reference() == null ? "" : r.reference());
+                        "|",
+                        String.valueOf(r.amountMinor()),
+                        r.currency(),
+                        r.cardNumber(),
+                        String.valueOf(r.expMonth()),
+                        String.valueOf(r.expYear()),
+                        r.cvv() == null ? "no-cvv" : "cvv",
+                        r.entryMode(),
+                        r.reference() == null ? "" : r.reference())
+                // Only an authenticated checkout payment adds a part, so keys stored before it still match.
+                + (r.authentication() == null ? "" : "|" + r.authentication());
     }
 
     private static ApiException reused() {

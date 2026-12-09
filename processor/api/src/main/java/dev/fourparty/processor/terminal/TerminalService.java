@@ -14,6 +14,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -41,6 +42,8 @@ public class TerminalService {
     private final PaymentService payments;
     private final MerchantService merchants;
     private final TerminalTokens tokens;
+    private final SavedCardService savedCards;
+    private final CheckoutProperties checkout;
     private final TransactionTemplate transactions;
     private final Clock clock;
 
@@ -49,8 +52,12 @@ public class TerminalService {
             PaymentService payments,
             MerchantService merchants,
             TerminalTokens tokens,
+            SavedCardService savedCards,
+            CheckoutProperties checkout,
             PlatformTransactionManager transactionManager,
             Clock clock) {
+        this.savedCards = savedCards;
+        this.checkout = checkout;
         this.sessions = sessions;
         this.payments = payments;
         this.merchants = merchants;
@@ -61,8 +68,11 @@ public class TerminalService {
 
     public record Created(TerminalSession session, boolean replayed) {}
 
-    /** What the terminal page shows: the session, its merchant and its latest payment. */
-    public record View(TerminalSession session, Merchant merchant, Payment payment) {}
+    /**
+     * What the terminal page shows: the session, its merchant, its latest payment, and (online, for a
+     * known customer) the customer's saved cards.
+     */
+    public record View(TerminalSession session, Merchant merchant, Payment payment, List<SavedCard> savedCards) {}
 
     // --- Merchant side.
 
@@ -72,9 +82,17 @@ public class TerminalService {
             long amountMinor,
             String currency,
             String reference,
-            String returnUrl) {
+            String returnUrl,
+            String channel,
+            String customerRef) {
         String fingerprint = sha256(String.join(
-                "|", String.valueOf(amountMinor), currency, String.valueOf(reference), String.valueOf(returnUrl)));
+                        "|",
+                        String.valueOf(amountMinor),
+                        currency,
+                        String.valueOf(reference),
+                        String.valueOf(returnUrl))
+                // Only an online session adds parts, so keys stored before checkout existed still match.
+                + (channel.equals("ONLINE") ? "|ONLINE|" + customerRef : ""));
         return transactions.execute(status -> {
             sessions.lockKey(merchant.id(), idempotencyKey);
             Optional<TerminalRepository.Keyed> keyed = sessions.findByKey(merchant.id(), idempotencyKey);
@@ -94,6 +112,8 @@ public class TerminalService {
                     currency,
                     reference,
                     returnUrl,
+                    channel,
+                    customerRef,
                     now,
                     now.plus(LIFETIME));
             return new Created(sessions.find(id).orElseThrow(), false);
@@ -123,25 +143,22 @@ public class TerminalService {
     /** The terminal's answer to a payment attempt, and whether it is a replay of an earlier one. */
     public record Paid(View view, boolean replayed) {}
 
-    public Paid pay(UUID id, String token, String pageKey, Card card) {
+    public Paid pay(UUID id, String token, String pageKey, Method method, String challengeCode, boolean saveCard) {
         Merchant merchant = authenticate(id, token);
         // Hashed, so any key the page sends (1-255 characters) makes a payment key of fixed length.
         String attempt = sha256(pageKey);
         String paymentKey = paymentKey(id, attempt);
         TerminalSession session = sessions.find(id).orElseThrow(TerminalService::notFound);
-        PaymentRequest request = new PaymentRequest(
-                session.amountMinor(),
-                session.currency(),
-                card.number(),
-                card.expMonth(),
-                card.expYear(),
-                card.cvv(),
-                card.entryMode(),
-                session.reference());
+        PaymentRequest request = request(merchant, session, method, saveCard);
+        boolean happened = payments.findByKey(merchant, paymentKey).isPresent();
+        if (request.authentication() != null && request.authentication().equals("CHALLENGED") && !happened) {
+            authenticateCardholder(merchant, id, attempt, challengeCode);
+        }
         boolean proceed = Boolean.TRUE.equals(transactions.execute(status -> claim(merchant, id, attempt, paymentKey)));
         if (!proceed) {
             // This attempt already happened. authorize replays it, or refuses another card with 422.
-            payments.authorize(merchant, paymentKey, request);
+            Payment earlier = payments.authorize(merchant, paymentKey, request).payment();
+            saveIfAsked(merchant, session, method, saveCard, earlier); // a save the network missed, again
             return new Paid(view(id), true);
         }
         Payment payment;
@@ -156,11 +173,113 @@ public class TerminalService {
             throw e;
         }
         finish(merchant, id, attempt, payment);
+        saveIfAsked(merchant, session, method, saveCard, payment);
         return new Paid(view(id), false);
     }
 
-    /** The card as the terminal page took it. Never stored. */
-    public record Card(String number, int expMonth, int expYear, String cvv, String entryMode) {
+    /** How the page pays: a card typed in, or (online) one of the customer's saved cards. */
+    public sealed interface Method permits Card, Saved {}
+
+    /** A saved card, by id; it pays with its network token, card-not-present, without a CVV. */
+    public record Saved(UUID savedCardId) implements Method {}
+
+    /**
+     * The payment this method makes in this session, or a 400 for what the session's channel doesn't
+     * take: in person, a card read by CHIP or CONTACTLESS; online, a card typed in with its security
+     * code (ECOMMERCE), or one of the customer's saved cards; saving only a typed card, for a customer.
+     */
+    private PaymentRequest request(Merchant merchant, TerminalSession session, Method method, boolean saveCard) {
+        String authentication = !session.online()
+                ? null
+                : session.amountMinor() >= checkout.challengeFromMinor() ? "CHALLENGED" : "FRICTIONLESS";
+        if (saveCard && (!session.online() || session.customerRef() == null || !(method instanceof Card))) {
+            throw invalid("saveCard", "needs an online session for a customer, and a card typed in");
+        }
+        return switch (method) {
+            case Card card -> {
+                if (session.online() != card.entryMode().equals("ECOMMERCE")) {
+                    throw invalid(
+                            "entryMode",
+                            session.online() ? "must be ECOMMERCE online" : "must be CHIP or CONTACTLESS in person");
+                }
+                if (session.online() && card.cvv() == null) {
+                    throw invalid("card.cvv", "is required online");
+                }
+                yield new PaymentRequest(
+                        session.amountMinor(),
+                        session.currency(),
+                        card.number(),
+                        card.expMonth(),
+                        card.expYear(),
+                        card.cvv(),
+                        card.entryMode(),
+                        session.reference(),
+                        authentication);
+            }
+            case Saved saved -> {
+                SavedCard card = session.online() && session.customerRef() != null
+                        ? savedCards
+                                .usable(merchant.id(), session.customerRef(), saved.savedCardId())
+                                .orElseThrow(() -> invalid("savedCardId", "is not one of this customer's cards"))
+                        : null;
+                if (card == null) {
+                    throw invalid("savedCardId", "saved cards are only for an online session's customer");
+                }
+                yield new PaymentRequest(
+                        session.amountMinor(),
+                        session.currency(),
+                        card.token(),
+                        card.expMonth(),
+                        card.expYear(),
+                        null,
+                        "ECOMMERCE",
+                        session.reference(),
+                        authentication);
+            }
+        };
+    }
+
+    /**
+     * Mocked 3-D Secure (ADR 0042): without a code, 422 AUTHENTICATION_REQUIRED and nothing changes
+     * (the page asks the cardholder and sends the same payment with it); a wrong code uses up one of
+     * the session's attempts, as a decline would, so it can't be guessed.
+     */
+    private void authenticateCardholder(Merchant merchant, UUID id, String attempt, String challengeCode) {
+        if (challengeCode == null) {
+            throw new ApiException(
+                    ErrorCode.AUTHENTICATION_REQUIRED, "The card issuer asks the cardholder for a code.");
+        }
+        if (MessageDigest.isEqual(
+                challengeCode.getBytes(StandardCharsets.UTF_8),
+                checkout.challengeCode().getBytes(StandardCharsets.UTF_8))) {
+            return;
+        }
+        boolean counted = Boolean.TRUE.equals(transactions.execute(status -> {
+            if (sessions.failChallenge(id, clock.instant())) {
+                return true;
+            }
+            refuseUnlessOpen(resolveLocked(merchant, id), attempt); // why it couldn't count: say that
+            return false;
+        }));
+        log.info("Terminal session {}: a wrong authentication code (counted: {})", id, counted);
+        throw new ApiException(ErrorCode.AUTHENTICATION_FAILED, "That code is not right.");
+    }
+
+    private void saveIfAsked(Merchant merchant, TerminalSession session, Method method, boolean save, Payment p) {
+        if (save && method instanceof Card card && p.status().equals("AUTHORIZED")) {
+            savedCards.save(merchant, session.customerRef(), p.id(), card.number(), card.expMonth(), card.expYear());
+        }
+    }
+
+    private static ApiException invalid(String field, String message) {
+        return new ApiException(
+                ErrorCode.VALIDATION_FAILED,
+                "This session can't take that payment.",
+                List.of(new dev.fourparty.processor.error.Problem.FieldError(field, message)));
+    }
+
+    /** The card as the terminal page took it. Never stored (a saved card keeps only a network token). */
+    public record Card(String number, int expMonth, int expYear, String cvv, String entryMode) implements Method {
         @Override
         public String toString() {
             return "Card[<hidden>, " + entryMode + "]";
@@ -182,6 +301,13 @@ public class TerminalService {
         if (earlier.isPresent() && !earlier.get().status().equals("RECEIVED")) {
             return false;
         }
+        refuseUnlessOpen(session, attempt);
+        sessions.startPaying(id, attempt, clock.instant());
+        return true;
+    }
+
+    /** Throws what to answer when the session can't take an attempt now. */
+    private void refuseUnlessOpen(TerminalSession session, String attempt) {
         boolean expired = !clock.instant().isBefore(session.expiresAt());
         switch (session.status()) {
             case "COMPLETED" -> throw new ApiException(ErrorCode.SESSION_COMPLETED, "This session has been paid.");
@@ -200,8 +326,6 @@ public class TerminalService {
         if (expired) {
             throw expired();
         }
-        sessions.startPaying(id, attempt, clock.instant());
-        return true;
     }
 
     /**
@@ -239,7 +363,10 @@ public class TerminalService {
             });
         }
         Payment payment = session.paymentId() == null ? null : payments.get(merchant, session.paymentId());
-        return new View(session, merchant, payment);
+        List<SavedCard> cards = session.online() && session.customerRef() != null
+                ? savedCards.list(merchant, session.customerRef())
+                : List.of();
+        return new View(session, merchant, payment, cards);
     }
 
     /**
@@ -268,13 +395,14 @@ public class TerminalService {
 
     /**
      * Ends the attempt with its final payment, in the caller's transaction. An approved in-person
-     * payment is captured at once, in full, as card-present terminals do (ADR 0031): the customer has
+     * (never an online) payment is captured at once, in full, as card-present terminals do (ADR 0031): the customer has
      * gone, and there is nothing left to decide. The capture key is reserved, so it can't collide.
      */
     private boolean complete(Merchant merchant, UUID id, String attempt, Payment payment, Instant now) {
         boolean authorized = payment.status().equals("AUTHORIZED");
         boolean finished = sessions.finishPaying(id, attempt, payment.id(), authorized, now);
-        if (finished && authorized) {
+        // Online, the merchant captures when it ships (ADR 0042), as with any API authorization.
+        if (finished && authorized && !payment.entryMode().equals("ECOMMERCE")) {
             payments.autoCapture(merchant, payment.id());
         }
         return finished;

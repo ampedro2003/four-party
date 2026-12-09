@@ -267,6 +267,58 @@ public class HttpNetworkClient implements NetworkClient {
                 disputeId);
     }
 
+    @Override
+    public Optional<NetworkToken> provisionToken(String requestId, String pan, int expMonth, int expYear) {
+        HttpRequest request = post(
+                        "/v1/network-tokens",
+                        Map.of("requestId", requestId, "pan", pan, "expMonth", expMonth, "expYear", expYear))
+                .build();
+        try {
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200 && response.statusCode() != 201) {
+                log.warn("Network answered {} to a token request {}", response.statusCode(), requestId);
+                return Optional.empty();
+            }
+            JsonNode t = json.readTree(response.body());
+            return Optional.of(new NetworkToken(
+                    t.get("id").asString(),
+                    t.get("token").asString(),
+                    t.get("last4").asString(),
+                    t.get("expMonth").asInt(),
+                    t.get("expYear").asInt()));
+        } catch (IOException | RuntimeException e) {
+            log.warn("No usable answer from the network to token request {}: {}", requestId, e.toString());
+            return Optional.empty();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public boolean deleteToken(String tokenId) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(
+                        properties.url() + "/v1/network-tokens/" + URLEncoder.encode(tokenId, StandardCharsets.UTF_8)))
+                .timeout(properties.timeout())
+                .header("Authorization", "Bearer " + properties.key())
+                .DELETE()
+                .build();
+        try {
+            int status =
+                    http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+            if (status != 200) {
+                log.warn("Network answered {} to deleting token {}", status, tokenId);
+            }
+            return status == 200;
+        } catch (IOException | RuntimeException e) {
+            log.warn("No answer from the network to deleting token {}: {}", tokenId, e.toString());
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     /** Like {@link #send}, but keeps a 4xx's problem code: the merchant is told why the network refused. */
     private DisputeAnswer answer(HttpRequest.Builder builder, String disputeId) {
         HttpRequest request = builder.build();

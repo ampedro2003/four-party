@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Processor — merchant API
-  version: 1.5.0
+  version: 1.6.0
   description: >-
     How merchants take card payments through the processor (PR2 design; ADR 0025).
 
@@ -96,6 +96,7 @@ tags:
   - name: Merchant
   - name: Payments
   - name: Terminal sessions
+  - name: Saved cards
   - name: Payouts
   - name: Refunds
   - name: Webhooks
@@ -570,11 +571,20 @@ paths:
     post:
       operationId: createTerminalSession
       tags: [Terminal sessions]
-      summary: Start an in-person payment on the hosted terminal.
+      summary: Start a payment on the hosted terminal (in person) or the hosted checkout (online).
       description: >-
         Returns the session and its `url`: open it on the device where the customer pays. The URL
         carries the session's token in its fragment; treat it as a secret for 15 minutes. A replay
-        returns the same session and URL. Errors: `400 VALIDATION_FAILED`,
+        returns the same session and URL.
+
+
+        **Online** (`channel: ONLINE`, since 1.6.0, ADR 0042): the page takes a card with its security
+        code, asks the cardholder for a one-time code (mocked 3-D Secure) from €30, and for a
+        `customerRef` offers the customer's saved cards and to save the one they type. An online
+        payment is authorized only: capture it when you ship, as any payment.
+
+
+        Errors: `400 VALIDATION_FAILED` (also a `customerRef` without `channel: ONLINE`),
         `400 IDEMPOTENCY_KEY_REQUIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
       parameters:
         - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
@@ -607,6 +617,10 @@ paths:
                   description: Where the terminal page sends the customer when done (http or https).
                   maxLength: 2000
                   pattern: '^https?://.+'
+                channel:
+                  $ref: '#/components/schemas/SessionChannel'
+                customerRef:
+                  $ref: '#/components/schemas/CustomerRef'
       responses:
         '201':
           description: The session, created now or replayed.
@@ -632,8 +646,8 @@ paths:
       tags: [Terminal sessions]
       summary: A terminal session, with its latest payment.
       description: >-
-        `COMPLETED` means paid: its payment was approved and captured at once (`CAPTURED`, later
-        `SETTLED`; ADR 0031). `CLOSED` means no payment: out of attempts or expired. Errors:
+        `COMPLETED` means paid: its payment was approved, and in person captured at once (`CAPTURED`,
+        later `SETTLED`; ADR 0031); online it stays `AUTHORIZED` until you capture it (ADR 0042). `CLOSED` means no payment: out of attempts or expired. Errors:
         `404 NOT_FOUND`.
       responses:
         '200':
@@ -645,6 +659,70 @@ paths:
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/saved-cards:
+    get:
+      operationId: listSavedCards
+      tags: [Saved cards]
+      summary: A customer's saved cards.
+      description: >-
+        The cards the online checkout saved for this `customerRef`, newest first; deleted ones are
+        left out. A saved card is the card network's token, never the card number (ADR 0042). Since
+        1.6.0. Errors: `400 VALIDATION_FAILED`.
+      parameters:
+        - name: customerRef
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/CustomerRef'
+      responses:
+        '200':
+          description: The cards.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SavedCard'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/saved-cards/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: A saved card id (`sc_...`).
+        schema:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Id'
+    delete:
+      operationId: deleteSavedCard
+      tags: [Saved cards]
+      summary: Delete a saved card.
+      description: >-
+        Deletes the card's network token too, so it pays for nothing afterwards. Naturally
+        idempotent: deleting it again answers the same. Since 1.6.0. Errors: `404 NOT_FOUND`,
+        `503 NETWORK_UNAVAILABLE` (nothing changed; try again).
+      responses:
+        '200':
+          description: The card, now `DELETED`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedCard'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '503':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
   /v1/disputes:
@@ -1022,6 +1100,12 @@ components:
             What disputes the merchant hasn't won hold of it; refunds may take only what is left after
             this and `refundedAmount`. Absent when nothing is disputed. Since 1.5.0.
           $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        authentication:
+          type: string
+          description: >-
+            How the hosted checkout authenticated the cardholder (mocked 3-D Secure, ADR 0042):
+            `FRICTIONLESS` without a code, `CHALLENGED` with one. Absent for payments not made online
+            through the checkout. Clients must tolerate new values. Since 1.6.0.
 
     Payout:
       type: object
@@ -1358,3 +1442,43 @@ components:
         expiresAt:
           type: string
           format: date-time
+        channel:
+          $ref: '#/components/schemas/SessionChannel'
+        customerRef:
+          $ref: '#/components/schemas/CustomerRef'
+
+    SessionChannel:
+      type: string
+      description: >-
+        `IN_PERSON` (the default): the hosted terminal. `ONLINE`: the hosted checkout (since 1.6.0).
+        Clients must tolerate new values.
+      enum: [IN_PERSON, ONLINE]
+
+    CustomerRef:
+      type: string
+      description: The merchant's own id for a customer, online only (since 1.6.0).
+      pattern: '^[A-Za-z0-9_.@-]{1,64}$'
+
+    SavedCard:
+      type: object
+      required: [id, last4, expMonth, expYear, status]
+      additionalProperties: false
+      description: A card the online checkout saved, as its network token (since 1.6.0).
+      properties:
+        id:
+          type: string
+          pattern: '^sc_[0-9A-HJKMNP-TV-Z]{26}$'
+        last4:
+          type: string
+          pattern: '^[0-9]{4}$'
+        expMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expYear:
+          type: integer
+          minimum: 2000
+          maximum: 2099
+        status:
+          type: string
+          description: ACTIVE or DELETED. Clients must tolerate new values.

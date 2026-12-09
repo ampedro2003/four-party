@@ -18,7 +18,7 @@ class PaymentRepository {
             id, merchant_id, reference, amount_minor, currency, entry_mode, card_bin, card_last4, exp_month,
             exp_year, status, response_code, authorization_code, decline_reason, created_at, updated_at,
             captured_amount_minor, clearing_status, clearing_id, clearing_rejection, settled_at,
-            refunded_amount_minor AS refunded_minor, disputed_amount_minor AS disputed_minor
+            refunded_amount_minor AS refunded_minor, disputed_amount_minor AS disputed_minor, authentication
             """;
 
     /**
@@ -62,8 +62,9 @@ class PaymentRepository {
         UUID id = jdbc.queryForObject(
                 """
                 INSERT INTO payments (merchant_id, idempotency_key, request_fingerprint, reference, amount_minor,
-                    currency, entry_mode, card_bin, card_last4, exp_month, exp_year, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RECEIVED', ?, ?)
+                    currency, entry_mode, card_bin, card_last4, exp_month, exp_year, status, created_at, updated_at,
+                    authentication)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RECEIVED', ?, ?, ?)
                 RETURNING id
                 """,
                 UUID.class,
@@ -79,7 +80,8 @@ class PaymentRepository {
                 r.expMonth(),
                 r.expYear(),
                 Timestamp.from(now),
-                Timestamp.from(now));
+                Timestamp.from(now),
+                r.authentication());
         event(id, null, "RECEIVED", null, now);
         return id;
     }
@@ -294,7 +296,8 @@ class PaymentRepository {
                         ? null
                         : rs.getTimestamp("settled_at").toInstant(),
                 rs.getLong("refunded_minor"),
-                rs.getLong("disputed_minor"));
+                rs.getLong("disputed_minor"),
+                rs.getString("authentication"));
     }
 
     /** Whether a refund was made with this key: refunds share the payment operations' key space. */

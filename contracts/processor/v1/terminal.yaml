@@ -4,11 +4,22 @@
 openapi: 3.1.0
 info:
   title: Processor — terminal API
-  version: 1.0.0
+  version: 1.1.0
   description: >-
     The API behind the processor's hosted virtual terminal page. A merchant's server creates a
     terminal session for one amount (`POST /v1/terminal-sessions` in payments.yaml) and opens its
     `url`. The page reads the session and pays it with a card, nothing else.
+
+
+    **Online sessions** (`channel: ONLINE`, since 1.1.0, ADR 0042) are the hosted checkout: the card
+    is typed in with its security code (`entryMode: ECOMMERCE`). From the amount the processor sets
+    (€30 in development), the first try is `422 AUTHENTICATION_REQUIRED` and changes nothing: ask the
+    cardholder for the code their bank sent (mocked 3-D Secure; `123456` in development) and send the
+    same payment, same `Idempotency-Key`, with `challengeCode`. A wrong code is
+    `422 AUTHENTICATION_FAILED` and uses up an attempt. For a session with a customer, `savedCards`
+    lists the cards they saved; pay with one by `savedCardId` (no security code), or save the card
+    being typed with `saveCard: true` (only its network token is kept). An online payment is
+    authorized, not captured: the merchant captures it.
 
 
     Authentication: `Authorization: Bearer <session token>`, the token in the session URL's fragment.
@@ -75,10 +86,13 @@ paths:
       description: >-
         Authorizes the session's amount through the card network and returns the session with the
         attempt's outcome in `payment` (a decline is a successful request: `201`, payment `DECLINED`).
-        Errors: `400 VALIDATION_FAILED`, `400 IDEMPOTENCY_KEY_REQUIRED`,
+        Send exactly one of `card` and `savedCardId`.
+        Errors: `400 VALIDATION_FAILED` (also: an entry mode or a field the session's channel doesn't
+        take), `400 IDEMPOTENCY_KEY_REQUIRED`,
         `409 IDEMPOTENCY_KEY_IN_PROGRESS` (this attempt is still running; only this one carries
         `Retry-After`), `409 SESSION_BUSY` (another attempt is), `409 SESSION_COMPLETED`,
-        `409 SESSION_CLOSED`, `409 SESSION_EXPIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
+        `409 SESSION_CLOSED`, `409 SESSION_EXPIRED`, `422 IDEMPOTENCY_KEY_REUSED`,
+        `422 AUTHENTICATION_REQUIRED`, `422 AUTHENTICATION_FAILED` (online, since 1.1.0).
       parameters:
         - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
       requestBody:
@@ -87,7 +101,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [card, entryMode]
+              required: [entryMode]
               additionalProperties: false
               properties:
                 card:
@@ -110,10 +124,25 @@ paths:
                     cvv:
                       type: string
                       pattern: '^[0-9]{3,4}$'
+                savedCardId:
+                  type: string
+                  description: "Online, instead of `card`: one of the session's `savedCards` (since 1.1.0)."
+                  pattern: '^sc_'
                 entryMode:
                   type: string
-                  description: How the card was presented.
-                  enum: [CONTACTLESS, CHIP]
+                  description: >-
+                    How the card was presented: `CONTACTLESS` or `CHIP` in person, `ECOMMERCE` online
+                    (since 1.1.0).
+                  enum: [CONTACTLESS, CHIP, ECOMMERCE]
+                challengeCode:
+                  type: string
+                  description: The cardholder's one-time code, when the session asked for one (since 1.1.0).
+                  pattern: '^[0-9]{6}$'
+                saveCard:
+                  type: boolean
+                  description: >-
+                    Online, for a session with a customer, with a `card`: keep it (as a network token)
+                    for their next payment if this one is approved (since 1.1.0).
       responses:
         '201':
           description: The session after the attempt, made now or replayed.
@@ -192,6 +221,37 @@ components:
         expiresAt:
           type: string
           format: date-time
+        channel:
+          type: string
+          description: IN_PERSON or ONLINE (since 1.1.0). Clients must tolerate new values.
+        savedCards:
+          type: array
+          description: Online, for a session with a customer, their saved cards (since 1.1.0).
+          items:
+            $ref: '#/components/schemas/SavedCard'
+
+    SavedCard:
+      type: object
+      required: [id, last4, expMonth, expYear, status]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: '^sc_[0-9A-HJKMNP-TV-Z]{26}$'
+        last4:
+          type: string
+          pattern: '^[0-9]{4}$'
+        expMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expYear:
+          type: integer
+          minimum: 2000
+          maximum: 2099
+        status:
+          type: string
+          description: ACTIVE or DELETED. Clients must tolerate new values.
 
     PaymentSummary:
       type: object
