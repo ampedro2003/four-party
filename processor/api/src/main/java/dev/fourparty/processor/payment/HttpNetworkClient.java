@@ -11,6 +11,7 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -362,7 +363,7 @@ public class HttpNetworkClient implements NetworkClient {
         HttpRequest request = builder.build();
         String path = request.uri().getPath();
         try {
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = sendOnce(request, path, messageId);
             if (response.statusCode() != 200) {
                 log.warn("Network answered {} to {} {}", response.statusCode(), path, messageId);
                 return new Reply(response.statusCode(), Optional.empty());
@@ -374,6 +375,25 @@ public class HttpNetworkClient implements NetworkClient {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new Reply(0, Optional.empty());
+        }
+    }
+
+    /**
+     * One call, sent again once if the connection failed without a timeout: a pooled keep-alive
+     * connection to a network pod that is shutting down (a rolling deploy, ADR 0038) is reset under
+     * the next request. Every call here is safe to resend (acquirer.yaml: same message id, same
+     * answer, never a second hold), so the resend can only make the answer arrive. A timeout is not
+     * resent here: the payment's own timeout handling decides.
+     */
+    private HttpResponse<String> sendOnce(HttpRequest request, String path, String messageId)
+            throws IOException, InterruptedException {
+        try {
+            return http.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (HttpTimeoutException e) {
+            throw e;
+        } catch (IOException e) {
+            log.info("Connection to the network failed on {} {} ({}); sending it again", path, messageId, e.toString());
+            return http.send(request, HttpResponse.BodyHandlers.ofString());
         }
     }
 
