@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Card network — operator API
-  version: 1.2.0
+  version: 1.3.0
   description: >-
     How the network's operator registers members (issuers and acquirers) and the card number prefixes
     (BINs) each issuer owns. Not for members: they use the issuer and acquirer interfaces.
@@ -249,7 +249,8 @@ paths:
       description: >-
         Errors: `400 VALIDATION_FAILED`, `404 NOT_FOUND` (no such member), `409 NOT_AN_ISSUER`,
         `409 BIN_TAKEN` (another issuer owns this exact prefix), `409 BIN_OVERLAPS` (another prefix
-        covers part of this one, or this one covers part of another).
+        covers part of this one, or this one covers part of another; also a prefix that overlaps
+        `499999`, the range the network keeps for its own tokens, since 1.3.0, ADR 0042).
       responses:
         '200':
           description: The issuer already had it.

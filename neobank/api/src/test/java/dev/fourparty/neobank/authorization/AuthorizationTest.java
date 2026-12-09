@@ -123,6 +123,28 @@ class AuthorizationTest {
     }
 
     @Test
+    void aTokenizedOnlinePaymentNeedsNoSecurityCode() {
+        String tokenized = tokenized(message(250).ecommerce(null).build());
+
+        assertThat(code(message(250).ecommerce(null).build())).isEqualTo("82");
+        assertThat(authorize(tokenized).get("responseCode").asString()).isEqualTo("00");
+        // A wrong code still declines, token or not: the network vouches for the acquirer, not the code.
+        String wrong = tokenized(
+                message(250).ecommerce("000".equals(card.cvv()) ? "111" : "000").build());
+        assertThat(authorize(wrong).get("responseCode").asString()).isEqualTo("82");
+        // The flag is part of the message: the same id resent without it is a different message.
+        assertThat(authorize(tokenized).get("responseCode").asString()).isEqualTo("00");
+        assertThat(authorize(tokenized.replace("\"tokenized\": true, ", ""))
+                        .get("responseCode")
+                        .asString())
+                .isEqualTo("94");
+    }
+
+    private static String tokenized(Message message) {
+        return message.json().replace("\"entryMode\"", "\"tokenized\": true, \"entryMode\"");
+    }
+
+    @Test
     void declinesWithTheCodeOfTheFirstFailingCheck() {
         assertThat(code(message(100).pan("4895370000000000").build())).isEqualTo("14");
         assertThat(code(message(100).expYear(card.expYear() + 1).build())).isEqualTo("14");
@@ -382,10 +404,14 @@ class AuthorizationTest {
     }
 
     private JsonNode authorize(Message message) {
+        return authorize(message.json());
+    }
+
+    private JsonNode authorize(String json) {
         HttpResponse<String> response = api.post("/network/v1/authorizations")
                 .against(ApiClient.NETWORK)
                 .bearer(NETWORK_KEY)
-                .body(message.json())
+                .body(json)
                 .send();
         assertThat(response.statusCode()).isEqualTo(200);
         return ApiClient.json(response);

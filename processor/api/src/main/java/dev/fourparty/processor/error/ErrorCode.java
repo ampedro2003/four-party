@@ -20,6 +20,8 @@ public enum ErrorCode {
     SESSION_COMPLETED(HttpStatus.CONFLICT, "This session has been paid"),
     SESSION_CLOSED(HttpStatus.CONFLICT, "This session takes no more attempts"),
     SESSION_EXPIRED(HttpStatus.CONFLICT, "This session has expired"),
+    AUTHENTICATION_REQUIRED(HttpStatus.UNPROCESSABLE_CONTENT, "The cardholder must enter a code"),
+    AUTHENTICATION_FAILED(HttpStatus.UNPROCESSABLE_CONTENT, "The cardholder's code was wrong"),
     INVALID_TRANSITION(HttpStatus.CONFLICT, "Not allowed in the current status"),
     CAPTURE_EXCEEDS_AUTHORIZATION(HttpStatus.UNPROCESSABLE_CONTENT, "More than the authorized amount"),
     REFUND_EXCEEDS_CAPTURE(HttpStatus.UNPROCESSABLE_CONTENT, "More than is left to refund"),

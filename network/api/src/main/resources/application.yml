@@ -31,6 +31,9 @@ network:
   secrets:
     # AES-256 key (base64, 32 bytes) for issuers' outbound keys at rest (ADR 0022). Development only.
     member-key-encryption-key: ${NETWORK_MEMBER_KEY_ENCRYPTION_KEY:q2Hc0n0r2l8Cz8dJ0m2b3v6l4k1W9yT7xR5eP3aS1fU=}
+  tokens:
+    # AES-256 key (base64, 32 bytes) for the card numbers behind network tokens (ADR 0042). Development only.
+    vault-key: ${NETWORK_TOKENS_VAULT_KEY:Vt7q1mXr0b2KcY9dP4sW8nL3hF6jA5gZ2eQ1uR0tI9o=}
   routing:
     # How long an acquirer waits for an issuer before the network answers 91 and reverses (ADR 0023).
     issuer-timeout: PT3S

@@ -79,6 +79,10 @@ public class HttpIssuerClient implements IssuerClient {
         }
         body.put("amount", Map.of("amountMinor", r.amountMinor(), "currency", r.currency()));
         body.put("entryMode", r.entryMode());
+        if (r.tokenized()) {
+            // The network checked the token belongs to this acquirer: the issuer can skip the CVV (ADR 0042).
+            body.put("tokenized", true);
+        }
         body.put(
                 "merchant",
                 Map.of(
