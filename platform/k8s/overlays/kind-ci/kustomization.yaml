@@ -7,3 +7,15 @@ resources:
   - ../prod-like
 components:
   - ../../components/host-ports
+patches:
+  # A CI runner's kind nodes share a few CPUs between all three products, two replicas each, their
+  # databases and web pods. At prod-like requests (500m) the extra pod a rolling update surges can't
+  # be scheduled ("Insufficient cpu"), so the rollout never finishes. Requests here are a quarter of
+  # that; limits and everything else stay prod-like, so the check still exercises the real rollout.
+  - target:
+      kind: Deployment
+      labelSelector: app.kubernetes.io/name in (neobank,network,processor)
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests
+        value: {cpu: 125m, memory: 512Mi}
