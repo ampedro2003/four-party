@@ -49,3 +49,21 @@ quote is 404; validation and limits, including overflow. After each: the ledger'
 holding equals its executed orders, no price on the customer's side of its mid. App: the investments
 screen, buying in euros, selling all, "Try again" with the same quote and key after a lost answer, a
 balance check before pricing.
+
+## Reviews
+
+Money review: no money or units created or lost. Contract review: additive, spec matches. Fixed:
+
+- **Selling "everything" by euros failed:** the app showed the holding's market value as available,
+  which a sale at the mid less the spread can't reach (`422 INSUFFICIENT_HOLDINGS`). Selling shows no
+  available figure; "Sell all" sends the quantity.
+- **The minimum at execution:** a sale under €1 is allowed only as the whole holding; if the holding
+  grew after the quote, executing it is `409 QUOTE_EXPIRED` (it was checked only for sales for nothing).
+- **Every sale checks the main account is active**, including a sale for nothing that never reaches
+  the ledger.
+- **Configuration is validated at startup:** asset codes, at most 10 quantity decimals (the columns'
+  scale), positive centres; and the main currency must be EUR, the prices' currency.
+- **A malformed `quoteId`** is `400 VALIDATION_FAILED`, as the spec's pattern says (FX too).
+- Tests: two sells of one holding at once, the minimum after growth, a frozen account.
+- Spec: `quantityDecimals` at most 10; `Rate` describes prices too.
+

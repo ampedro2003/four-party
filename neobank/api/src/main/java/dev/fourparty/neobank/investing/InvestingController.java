@@ -166,7 +166,8 @@ public class InvestingController {
                 .toList());
     }
 
-    public record OrderRequest(@NotNull String quoteId) {}
+    public record OrderRequest(
+            @NotNull @Pattern(regexp = "ivq_.+") String quoteId) {}
 
     @PostMapping("/v1/investment-orders")
     public ResponseEntity<String> execute(

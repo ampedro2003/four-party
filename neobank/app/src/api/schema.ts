@@ -887,7 +887,7 @@ export interface components {
             amount: components["schemas"]["Money"];
         };
         /**
-         * @description A decimal rate as a string, never a binary float (up to 12 decimal places): units of one currency per unit of another.
+         * @description A decimal rate or price as a string, never a binary float (up to 12 decimal places): units of one thing per unit of another (each use says which).
          * @example 1.0850
          */
         Rate: string;

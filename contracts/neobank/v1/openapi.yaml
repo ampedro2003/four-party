@@ -1970,8 +1970,8 @@ components:
       type: string
       pattern: '^[0-9]+(\.[0-9]+)?$'
       description: >-
-        A decimal rate as a string, never a binary float (up to 12 decimal places): units of one
-        currency per unit of another.
+        A decimal rate or price as a string, never a binary float (up to 12 decimal places): units of
+        one thing per unit of another (each use says which).
       example: '1.0850'
 
     Quantity:
@@ -2007,6 +2007,7 @@ components:
         quantityDecimals:
           type: integer
           minimum: 0
+          maximum: 10
           description: The smallest tradable fraction of a unit, in decimal places.
 
     Holding:

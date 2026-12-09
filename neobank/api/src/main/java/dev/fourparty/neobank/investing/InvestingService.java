@@ -63,6 +63,12 @@ public class InvestingService {
         this.ledgerService = ledgerService;
         this.ledger = ledger;
         this.clock = clock;
+        // Prices are configured in euros, and custody is INVESTMENT_CUSTODY_EUR: refuse to start
+        // rather than label euro prices with another currency.
+        if (!"EUR".equals(accounts.mainCurrency())) {
+            throw new IllegalStateException(
+                    "Investing prices are in EUR; the main currency is " + accounts.mainCurrency());
+        }
     }
 
     public record AssetPrice(String code, InvestingProperties.Asset asset, BigDecimal price) {}
@@ -210,11 +216,16 @@ public class InvestingService {
                             Posting.forcedCredit(custody, q.amountMinor(), q.currency())));
             repository.add(userId, q.asset(), q.quantity(), now);
         } else {
+            // A sale for nothing never touches the ledger, so its account's status is checked here.
+            if (accounts.get(userId, q.accountId()).status() != AccountStatus.ACTIVE) {
+                throw new ApiException(ErrorCode.ACCOUNT_NOT_ACTIVE, "Your main account isn't open.");
+            }
             if (!repository.take(userId, q.asset(), q.quantity(), now)) {
                 throw new ApiException(ErrorCode.INSUFFICIENT_HOLDINGS, "You no longer hold " + units + ".");
             }
-            if (q.amountMinor() == 0 && repository.held(userId, q.asset()).signum() != 0) {
-                // Selling for nothing is only ever the whole holding; it grew since the quote.
+            if (belowMinimum(q.amountMinor(), q.currency())
+                    && repository.held(userId, q.asset()).signum() != 0) {
+                // Under the minimum is allowed only for the whole holding; it grew since the quote.
                 throw new ApiException(ErrorCode.QUOTE_EXPIRED, "Your holding changed; ask for a new quote.");
             }
             if (q.amountMinor() > 0) {
@@ -230,6 +241,12 @@ public class InvestingService {
             throw new IllegalStateException("Quote " + q.id() + " executed while locked");
         }
         return repository.find(q.id()).orElseThrow();
+    }
+
+    private boolean belowMinimum(long amountMinor, String currency) {
+        BigDecimal euros = BigDecimal.valueOf(amountMinor)
+                .movePointLeft(Currency.getInstance(currency).getDefaultFractionDigits());
+        return euros.compareTo(properties.minOrderEur()) < 0;
     }
 
     private Account mainAccount(UUID userId) {

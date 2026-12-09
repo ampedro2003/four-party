@@ -37,7 +37,7 @@ const MESSAGES: Record<string, string> = {
   ACCOUNT_ALREADY_OPEN: "You already have an account in that currency.",
   CURRENCY_NOT_SUPPORTED: "Cais doesn't hold that currency.",
   QUOTE_EXPIRED: "That price has expired. Get a new one.",
-  QUOTE_ALREADY_USED: "That exchange already went through.",
+  QUOTE_ALREADY_USED: "That already went through.",
   ASSET_NOT_SUPPORTED: "Cais doesn't trade that.",
   INSUFFICIENT_HOLDINGS: "You don't hold that much.",
   HOLDINGS_NOT_EMPTY: "Sell your investments before closing.",

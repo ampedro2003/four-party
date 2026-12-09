@@ -107,7 +107,8 @@ public class FxController {
                 fx.quote(CurrentUser.id(jwt), from, to, request.sellAmountMinor(), request.buyAmountMinor()));
     }
 
-    public record ExchangeRequest(@NotNull String quoteId) {}
+    public record ExchangeRequest(
+            @NotNull @jakarta.validation.constraints.Pattern(regexp = "fxq_.+") String quoteId) {}
 
     @PostMapping("/v1/fx-exchanges")
     public ResponseEntity<String> exchange(
