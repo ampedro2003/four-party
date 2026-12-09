@@ -64,7 +64,7 @@ CI runs them too.
 | `python tools/demo/m1_check.py` | [M1](docs/milestones/M1-tap-to-pay.md) tap to pay |
 | `python tools/demo/m2_check.py` | [M2](docs/milestones/M2-money-moves.md) clearing, settlement, payouts |
 | `python tools/demo/m3_check.py` | [M3](docs/milestones/M3-merchant-ready.md) dashboard, refunds, webhooks |
-| `tools/simulator/` | [M4](docs/milestones/M4-things-go-wrong.md) faults and global invariants ([README](tools/simulator/)) |
+| `tools/simulator/` | [M4](docs/milestones/M4-things-go-wrong.md) faults and global invariants (see [tools/README](tools/README.md)) |
 | `python tools/demo/pl5_check.py` | [M5](docs/milestones/M5-production-like.md) metrics and traces (with observability) |
 | `python tools/demo/m6_check.py` | [M6](docs/milestones/M6-disputes.md) chargebacks |
 | `python tools/demo/m7_check.py` | [M7](docs/milestones/M7-full-neobank.md) transfers, FX, investing |
