@@ -4,6 +4,7 @@ import dev.fourparty.network.registry.BinRange;
 import dev.fourparty.network.registry.Member;
 import dev.fourparty.network.registry.MemberSecrets;
 import dev.fourparty.network.registry.RegistryService;
+import dev.fourparty.network.token.TokenService;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -37,6 +38,7 @@ public class RoutingService {
     private final RoutingRepository routing;
     private final IssuerClient issuers;
     private final TransactionTemplate transactions;
+    private final TokenService tokens;
     private final Clock clock;
 
     public RoutingService(
@@ -45,7 +47,9 @@ public class RoutingService {
             RoutingRepository routing,
             IssuerClient issuers,
             PlatformTransactionManager transactionManager,
+            TokenService tokens,
             Clock clock) {
+        this.tokens = tokens;
         this.registry = registry;
         this.secrets = secrets;
         this.routing = routing;
@@ -68,9 +72,16 @@ public class RoutingService {
 
     private record Forward(UUID authorizationId, String issuerCode) implements Step {}
 
-    public Answer authorize(Member acquirer, AuthorizationRequest request) {
-        String hash = requestHash(request);
-        Step step = transactions.execute(status -> record(acquirer, request, hash));
+    public Answer authorize(Member acquirer, AuthorizationRequest sent) {
+        // The acquirer's own message decides "the same request" (a token, if it sent one); everything
+        // after works on the card the issuer sees: the real number, marked tokenized (ADR 0042).
+        String hash = requestHash(sent);
+        Optional<AuthorizationRequest> resolved = TokenService.isToken(sent.pan())
+                ? tokens.resolve(acquirer, sent.pan(), sent.expMonth(), sent.expYear(), sent.entryMode())
+                        .map(card -> sent.detokenized(card.pan(), card.expMonth(), card.expYear()))
+                : Optional.of(sent);
+        AuthorizationRequest request = resolved.orElse(sent);
+        Step step = transactions.execute(status -> record(acquirer, request, hash, resolved.isPresent()));
         if (step instanceof Done done) {
             return done.answer();
         }
@@ -79,7 +90,7 @@ public class RoutingService {
         return transactions.execute(status -> conclude(acquirer, request, forward.authorizationId(), answer));
     }
 
-    private Step record(Member acquirer, AuthorizationRequest request, String hash) {
+    private Step record(Member acquirer, AuthorizationRequest request, String hash, boolean payable) {
         routing.lockMessage(acquirer.id(), request.messageId());
         Optional<RoutingRepository.Stored> stored = routing.find(acquirer.id(), request.messageId());
         if (stored.isPresent()) {
@@ -97,7 +108,8 @@ public class RoutingService {
             routing.insert(acquirer.id(), request, hash, null, DO_NOT_HONOUR, now);
             return new Done(new Answer(request.messageId(), DO_NOT_HONOUR, null));
         }
-        Optional<BinRange> route = registry.routeCard(request.pan());
+        // A token that can't pay here (unknown, deleted, another acquirer's) routes nowhere: 14.
+        Optional<BinRange> route = payable ? registry.routeCard(request.pan()) : Optional.empty();
         if (route.isEmpty()) {
             routing.insert(acquirer.id(), request, hash, null, NO_ROUTE, now);
             return new Done(new Answer(request.messageId(), NO_ROUTE, null));

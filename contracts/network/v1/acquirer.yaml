@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Card network — acquirer interface
-  version: 1.4.0
+  version: 1.5.0
   description: >-
     How an acquiring member asks for card payments to be authorized, with ISO 8583 meaning over JSON
     (ADR 0020). The network routes each request by the card number's BIN to the issuer that owns it,
@@ -19,6 +19,13 @@ info:
     on its own until the issuer acknowledges, ADR 0023);
     `05` for an authorization whose reversal arrived first;
     `94` for a reused `messageId` with different content.
+
+
+    **Network tokens** (since 1.5.0, ADR 0042): an acquirer can exchange a card number for a token
+    (`POST /v1/network-tokens`) and keep the token instead of the card. It pays like a card number in
+    `pan`, with its `expMonth`/`expYear`, `entryMode` `ECOMMERCE` and no `cvv` needed; the network
+    gives the issuer the real card number. A token that is unknown, deleted, another acquirer's, or used
+    in person routes nowhere: `14`.
 
 
     **`messageId` is the acquirer's idempotency key**, unique per acquirer. "Same content" means every
@@ -102,6 +109,7 @@ tags:
   - name: Authorization
   - name: Clearing
   - name: Settlement
+  - name: Tokens
   - name: Disputes
 
 paths:
@@ -151,6 +159,112 @@ paths:
         '400':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/network-tokens:
+    post:
+      operationId: provisionNetworkToken
+      tags: [Tokens]
+      summary: Exchange a card number for a network token.
+      description: >-
+        One token per `requestId` (the acquirer's idempotency key for this call): the same request again
+        returns the same token with `200`; another card under the same `requestId` is refused. The token
+        is a 16-digit number of the network's own range (499999…) that passes the Luhn check and ends in
+        the card's own last four digits. Since 1.5.0.
+
+
+        Errors: `400 VALIDATION_FAILED`, `400 MALFORMED_REQUEST`, `401 UNAUTHORIZED`, `404 NO_ROUTE` (no
+        issuer takes the card, or it is a token already), `415 UNSUPPORTED_MEDIA_TYPE`,
+        `422 CARD_EXPIRED`, `422 TOKEN_REQUEST_REUSED`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestId, pan, expMonth, expYear]
+              additionalProperties: false
+              properties:
+                requestId:
+                  $ref: 'issuer.yaml#/components/schemas/MessageId'
+                pan:
+                  type: string
+                  pattern: '^[0-9]{12,19}$'
+                expMonth:
+                  type: integer
+                  minimum: 1
+                  maximum: 12
+                expYear:
+                  type: integer
+                  minimum: 2000
+                  maximum: 2099
+      responses:
+        '201':
+          description: A new token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkToken'
+        '200':
+          description: The token this request id already made.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkToken'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '415':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '422':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/network-tokens/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^ntk_'
+    get:
+      operationId: getNetworkToken
+      tags: [Tokens]
+      summary: One of my tokens.
+      description: >-
+        Since 1.5.0. Errors: `401 UNAUTHORIZED`, `404 NOT_FOUND` (no such token, or another
+        acquirer's).
+      responses:
+        '200':
+          description: The token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkToken'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+    delete:
+      operationId: deleteNetworkToken
+      tags: [Tokens]
+      summary: Delete a token; it pays for nothing afterwards.
+      description: >-
+        Naturally idempotent: deleting a deleted token answers the same (since 1.5.0). Errors:
+        `401 UNAUTHORIZED`, `404 NOT_FOUND`.
+      responses:
+        '200':
+          description: The token, now `DELETED`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkToken'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
 
   /v1/clearing-batches:
@@ -358,6 +472,38 @@ components:
       scheme: bearer
 
   schemas:
+    NetworkToken:
+      type: object
+      required: [id, token, last4, expMonth, expYear, status, createdAt]
+      additionalProperties: false
+      description: A network token (since 1.5.0).
+      properties:
+        id:
+          type: string
+          pattern: '^ntk_'
+        token:
+          type: string
+          description: What to send as `pan` when paying with it.
+          pattern: '^499999[0-9]{10}$'
+        last4:
+          type: string
+          description: The card's last four digits (the token ends in them too).
+          pattern: '^[0-9]{4}$'
+        expMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expYear:
+          type: integer
+          minimum: 2000
+          maximum: 2099
+        status:
+          type: string
+          description: ACTIVE or DELETED. Clients must tolerate new values.
+        createdAt:
+          type: string
+          format: date-time
+
     AcquirerMessageId:
       type: string
       description: Chosen by the acquirer, unique per acquirer; the idempotency key.
