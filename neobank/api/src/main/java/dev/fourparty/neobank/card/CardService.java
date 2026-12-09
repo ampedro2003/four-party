@@ -69,7 +69,8 @@ public class CardService {
             throw new ApiException(ErrorCode.TOO_MANY_CARDS, "At most " + MAX_OPEN + " cards at a time.");
         }
         Account account = accounts.list(userId).stream()
-                .filter(a -> a.status() == AccountStatus.ACTIVE)
+                // The main account: card payments are in its currency, never in a currency account (N7).
+                .filter(a -> a.status() == AccountStatus.ACTIVE && a.currency().equals(accounts.mainCurrency()))
                 .findFirst()
                 .orElseThrow(
                         () -> new ApiException(ErrorCode.ACCOUNT_NOT_ACTIVE, "No active account to link a card to."));

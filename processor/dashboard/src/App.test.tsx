@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import { parseAmount, paymentState, refundable, settlingTotal } from "./format";
+import { disputeState, parseAmount, paymentState, refundable, settlingTotal } from "./format";
 
 const merchant = {
   id: "mer_1",
@@ -66,8 +66,23 @@ const refund = {
   updatedAt: "2026-12-07T12:00:00.000Z",
 };
 
+const dispute = {
+  id: "dp_1",
+  paymentId: "pay_A",
+  amount: { amountMinor: 2000, currency: "EUR" },
+  reasonCode: "NOT_RECEIVED",
+  note: "Never arrived",
+  status: "OPEN",
+  respondBy: "2026-12-17T10:00:00.000Z",
+  createdAt: "2026-12-07T12:00:00.000Z",
+  updatedAt: "2026-12-07T12:00:00.000Z",
+};
+
 /** Refund requests the fake processor received: idempotency key and body. */
 let refundCalls: { key: string | null; body: unknown }[] = [];
+/** Dispute answers the fake processor received: path, idempotency key and body. */
+let disputeCalls: { path: string; key: string | null; body: unknown }[] = [];
+let disputeAnswered = false;
 
 /** The merchant API as the processor answers it, for the key "sk_good". */
 function processor() {
@@ -76,6 +91,24 @@ function processor() {
       return respond(401, { code: "UNAUTHORIZED" });
     const path = new URL(request.url).pathname;
     if (path === "/v1/refunds") return respond(200, { data: [refund] });
+    if (path === "/v1/disputes")
+      return respond(200, {
+        data: [
+          disputeAnswered ? { ...dispute, status: "REPRESENTED", respondBy: undefined } : dispute,
+        ],
+      });
+    if (path.startsWith("/v1/disputes/dp_1/") && request.method === "POST") {
+      const text = await request.text();
+      disputeCalls.push({
+        path,
+        key: request.headers.get("Idempotency-Key"),
+        body: text ? JSON.parse(text) : undefined,
+      });
+      if (disputeCalls.length === 1 && path.endsWith("representment"))
+        return respond(503, { code: "NETWORK_UNAVAILABLE" });
+      disputeAnswered = true;
+      return respond(200, { ...dispute, status: "REPRESENTED" });
+    }
     if (path === "/v1/payments/pay_A/refunds" && request.method === "POST") {
       const body = (await request.json()) as { amount: { amountMinor: number } };
       refundCalls.push({ key: request.headers.get("Idempotency-Key"), body });
@@ -99,6 +132,14 @@ function processor() {
         refunds: [
           { refundId: "re_0", paymentId: "pay_Z", amount: { amountMinor: 500, currency: "EUR" } },
         ],
+        disputes: [
+          {
+            disputeId: "dp_0",
+            paymentId: "pay_Y",
+            type: "CHARGEBACK",
+            amount: { amountMinor: -300, currency: "EUR" },
+          },
+        ],
         carriedOver: { amountMinor: 200, currency: "EUR" },
       });
     return respond(404, { code: "NOT_FOUND" });
@@ -107,6 +148,8 @@ function processor() {
 
 beforeEach(() => {
   refundCalls = [];
+  disputeCalls = [];
+  disputeAnswered = false;
   sessionStorage.clear();
   vi.stubGlobal("fetch", processor());
 });
@@ -164,9 +207,35 @@ describe("the dashboard", () => {
     const refundRow = within(detail).getAllByRole("row")[2];
     expect(refundRow).toHaveTextContent("Refund of pay_Z");
     expect(refundRow).toHaveTextContent("−€5.00");
-    expect(within(detail).getByText("Owed from earlier refunds").closest("tr")).toHaveTextContent(
-      "−€2.00",
-    );
+    const disputeRow = within(detail).getAllByRole("row")[3];
+    expect(disputeRow).toHaveTextContent("Chargeback of pay_Y");
+    expect(disputeRow).toHaveTextContent("−€3.00");
+    expect(
+      within(detail).getByText("Owed from earlier refunds and disputes").closest("tr"),
+    ).toHaveTextContent("−€2.00");
+  });
+
+  it("answers a dispute with evidence, retrying with the same key after no answer", async () => {
+    render(<App />);
+    const tab = await screen.findByRole("button", { name: /Disputes/ });
+    expect(tab).toHaveTextContent("1"); // one waits on the merchant
+    await userEvent.click(tab);
+    expect(screen.getByText("Needs your answer")).toBeInTheDocument();
+    expect(screen.getByText("Never received it")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Answer" }));
+
+    const form = screen.getByRole("form", { name: "Answer dispute" });
+    expect(within(form).getByText(/Never arrived/)).toBeInTheDocument();
+    await userEvent.type(within(form).getByLabelText("Evidence"), "Signed delivery note");
+    await userEvent.click(within(form).getByRole("button", { name: "Send evidence" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent("didn't answer");
+    await userEvent.click(within(form).getByRole("button", { name: "Send evidence" }));
+
+    expect(await screen.findByText("Evidence sent")).toBeInTheDocument();
+    expect(disputeCalls).toHaveLength(2);
+    expect(disputeCalls[1]).toEqual(disputeCalls[0]);
+    expect(disputeCalls[0]?.body).toEqual({ evidence: "Signed delivery note" });
+    expect(screen.queryByRole("button", { name: "Answer" })).not.toBeInTheDocument();
   });
 
   it("refunds part of a payment once, however often it is retried", async () => {
@@ -257,6 +326,27 @@ describe("refund helpers", () => {
     expect(parseAmount("1.234")).toBeNull();
     expect(parseAmount("-3")).toBeNull();
     expect(parseAmount("")).toBeNull();
+  });
+});
+
+describe("dispute states", () => {
+  it("says whose move it is", () => {
+    expect(disputeState({ status: "OPEN" })).toMatchObject({ yourMove: true });
+    expect(disputeState({ status: "REPRESENTED" }).yourMove).toBe(false);
+    expect(disputeState({ status: "CLOSED", outcome: "WON" }).label).toBe("Won");
+    expect(disputeState({ status: "CLOSED", outcome: "LOST" }).label).toBe("Lost");
+    expect(disputeState({ status: "SOMETHING_NEW" }).label).toBe("SOMETHING_NEW");
+  });
+
+  it("keeps what disputes hold from refunds", () => {
+    expect(
+      refundable({
+        status: "SETTLED",
+        capturedAmount: { amountMinor: 6000 },
+        refundedAmount: { amountMinor: 1000 },
+        disputedAmount: { amountMinor: 2000 },
+      }),
+    ).toBe(3000);
   });
 });
 

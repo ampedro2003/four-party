@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Money } from "../money/money";
-import { api, call, type UpdateCard } from "./client";
+import { api, call, type DisputeReason, newIdempotencyKey, type UpdateCard } from "./client";
 
 export const keys = {
   me: ["me"] as const,
@@ -10,6 +10,11 @@ export const keys = {
   bankAccounts: ["bank-accounts"] as const,
   operation: (id: string) => ["operation", id] as const,
   cards: ["cards"] as const,
+  disputes: ["disputes"] as const,
+  dispute: (id: string) => ["dispute", id] as const,
+  fxRates: ["fx-rates"] as const,
+  assets: ["assets"] as const,
+  holdings: ["holdings"] as const,
 };
 
 /** Operations that are still moving: the screen keeps asking until they settle (N2 design, polling). */
@@ -318,5 +323,209 @@ export function useRevealCard(id: string) {
   return useMutation({
     mutationFn: () =>
       call(api.GET("/v1/cards/{cardId}/details", { params: { path: { cardId: id } } })),
+  });
+}
+
+/** Disputes still moving (being filed, or waiting on the merchant or the network) are polled. */
+export function isDisputeSettled(status: string): boolean {
+  return status === "REJECTED" || status === "CLOSED";
+}
+
+const DISPUTE_POLL_MS = 2000;
+
+export function useDisputes() {
+  return useQuery({
+    queryKey: keys.disputes,
+    queryFn: () => call(api.GET("/v1/disputes")),
+  });
+}
+
+export function useDispute(id: string) {
+  return useQuery({
+    queryKey: keys.dispute(id),
+    queryFn: () =>
+      call(api.GET("/v1/disputes/{disputeId}", { params: { path: { disputeId: id } } })),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status && isDisputeSettled(status) ? false : DISPUTE_POLL_MS;
+    },
+  });
+}
+
+/**
+ * Disputes a card payment. The answer is 202 SUBMITTING: the card network hears of it a moment later,
+ * and the money comes back once it's OPEN (N6 design). One key per attempt, reused on retries.
+ */
+export function useCreateDispute() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      transactionId,
+      reasonCode,
+      note,
+      idempotencyKey,
+    }: {
+      transactionId: string;
+      reasonCode: DisputeReason;
+      note?: string;
+      idempotencyKey: string;
+    }) =>
+      call(
+        api.POST("/v1/disputes", {
+          params: { header: { "Idempotency-Key": idempotencyKey } },
+          body: { transactionId, reasonCode, ...(note ? { note } : {}) },
+        }),
+      ),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: keys.disputes }),
+        queryClient.invalidateQueries({ queryKey: ["transactions"] }),
+      ]),
+  });
+}
+
+/** Accepting the merchant's evidence or escalating: both safe to repeat, the server answers as it is. */
+export function useAnswerDispute(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      answer,
+      idempotencyKey,
+    }: {
+      answer: "accept" | "escalate";
+      idempotencyKey: string;
+    }) => {
+      const params = {
+        path: { disputeId: id },
+        header: { "Idempotency-Key": idempotencyKey },
+      };
+      return call(
+        answer === "accept"
+          ? api.POST("/v1/disputes/{disputeId}/acceptance", { params })
+          : api.POST("/v1/disputes/{disputeId}/escalation", { params }),
+      );
+    },
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: keys.dispute(id) }),
+        queryClient.invalidateQueries({ queryKey: keys.disputes }),
+        queryClient.invalidateQueries({ queryKey: ["transactions"] }),
+        queryClient.invalidateQueries({ queryKey: keys.accounts }),
+      ]),
+  });
+}
+
+/** Mid rates against the euro, for display; refreshed every 10 s while shown (N7). */
+export function useFxRates() {
+  return useQuery({
+    queryKey: keys.fxRates,
+    queryFn: () => call(api.GET("/v1/fx-rates")),
+    refetchInterval: 10_000,
+  });
+}
+
+export function useOpenAccount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ currency, idempotencyKey }: { currency: string; idempotencyKey: string }) =>
+      call(
+        api.POST("/v1/accounts", {
+          params: { header: { "Idempotency-Key": idempotencyKey } },
+          body: { currency },
+        }),
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.accounts }),
+  });
+}
+
+/** A price to act on: it moves nothing, so each ask may use a fresh key (the server doesn't keep it). */
+export function useFxQuote() {
+  return useMutation({
+    mutationFn: (body: { fromAccountId: string; toAccountId: string; sellAmountMinor: number }) =>
+      call(
+        api.POST("/v1/fx-quotes", {
+          params: { header: { "Idempotency-Key": newIdempotencyKey() } },
+          body,
+        }),
+      ),
+  });
+}
+
+/** Exchanges a quote; the caller owns the key (useAttempt), so a retry never exchanges twice. */
+export function useExchange() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ quoteId, idempotencyKey }: { quoteId: string; idempotencyKey: string }) =>
+      call(
+        api.POST("/v1/fx-exchanges", {
+          params: { header: { "Idempotency-Key": idempotencyKey } },
+          body: { quoteId },
+        }),
+      ),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: keys.accounts });
+      queryClient.invalidateQueries({ queryKey: ["transactions"] });
+    },
+  });
+}
+
+/** The main account (EUR, with the IBAN and the cards), whatever other currencies are open (N7). */
+export function mainAccount<A extends { currency: string }>(
+  accounts: A[] | undefined,
+): A | undefined {
+  return accounts?.find((a) => a.currency === "EUR") ?? accounts?.[0];
+}
+
+/** Asset prices for display, refreshed every 10 s while shown (N8). */
+export function useAssets() {
+  return useQuery({
+    queryKey: keys.assets,
+    queryFn: () => call(api.GET("/v1/assets")),
+    refetchInterval: 10_000,
+  });
+}
+
+export function useHoldings() {
+  return useQuery({
+    queryKey: keys.holdings,
+    queryFn: () => call(api.GET("/v1/holdings")),
+    refetchInterval: 10_000,
+  });
+}
+
+/** A price for a trade: it moves nothing, so each ask may use a fresh key (the server doesn't keep it). */
+export function useInvestmentQuote() {
+  return useMutation({
+    mutationFn: (body: {
+      asset: string;
+      side: "BUY" | "SELL";
+      amountMinor?: number;
+      quantity?: string;
+    }) =>
+      call(
+        api.POST("/v1/investment-quotes", {
+          params: { header: { "Idempotency-Key": newIdempotencyKey() } },
+          body,
+        }),
+      ),
+  });
+}
+
+/** Executes a quote; the caller owns the key (useAttempt), so a retry never trades twice. */
+export function useInvestmentOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ quoteId, idempotencyKey }: { quoteId: string; idempotencyKey: string }) =>
+      call(
+        api.POST("/v1/investment-orders", {
+          params: { header: { "Idempotency-Key": idempotencyKey } },
+          body: { quoteId },
+        }),
+      ),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: keys.accounts });
+      queryClient.invalidateQueries({ queryKey: keys.holdings });
+      queryClient.invalidateQueries({ queryKey: ["transactions"] });
+    },
   });
 }

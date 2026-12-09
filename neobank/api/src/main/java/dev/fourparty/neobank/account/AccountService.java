@@ -34,6 +34,34 @@ public class AccountService {
         return accounts.saveAndFlush(Account.customer(userId, properties.mainCurrency(), iban, now));
     }
 
+    /**
+     * Opens an account in another currency (N7), with no IBAN: money reaches it by exchange. In the
+     * IdempotentExecutor's transaction (MANDATORY). One per currency, by the unique index; asking again
+     * for one the user has is {@code 409 ACCOUNT_ALREADY_OPEN}.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Account openCurrencyAccount(UUID userId, String currency, java.util.Set<String> supported, Instant now) {
+        if (currency.equals(properties.mainCurrency()) || !supported.contains(currency)) {
+            // The main account only ever opens with the identity check's approval, with its IBAN.
+            throw new ApiException(ErrorCode.CURRENCY_NOT_SUPPORTED, currency + " isn't a currency Cais holds.");
+        }
+        if (accounts.findCustomerAccounts(userId).stream()
+                .anyMatch(a -> a.currency().equals(currency))) {
+            throw new ApiException(ErrorCode.ACCOUNT_ALREADY_OPEN, "You already have a " + currency + " account.");
+        }
+        try {
+            return accounts.saveAndFlush(Account.customer(userId, currency, null, now));
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            // Another request opened it a moment ago (the unique index on user and currency).
+            throw new ApiException(ErrorCode.ACCOUNT_ALREADY_OPEN, "You already have a " + currency + " account.");
+        }
+    }
+
+    /** The currency of the main account, the one with the IBAN and the cards (EUR). */
+    public String mainCurrency() {
+        return properties.mainCurrency();
+    }
+
     @Transactional(readOnly = true)
     public List<Account> list(UUID userId) {
         return accounts.findCustomerAccounts(userId);
@@ -73,6 +101,10 @@ public class AccountService {
             throw new ApiException(
                     ErrorCode.OPERATIONS_IN_PROGRESS,
                     "Money is still on its way to or from an account; try again once it has arrived.");
+        }
+        // Assets are worth money too, and only an open account can receive what they sell for (N8).
+        if (accounts.hasHoldings(userId)) {
+            throw new ApiException(ErrorCode.HOLDINGS_NOT_EMPTY, "Sell every investment before closing.");
         }
         List<Account> stillOpen = accounts.findOpenCustomerAccounts(userId);
         if (stillOpen.isEmpty()) {

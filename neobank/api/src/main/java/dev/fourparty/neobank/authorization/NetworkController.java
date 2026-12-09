@@ -66,7 +66,8 @@ public class NetworkController {
             String entryMode,
 
             @NotNull @Valid Merchant merchant,
-            @NotNull Instant transmittedAt) {
+            @NotNull Instant transmittedAt,
+            Boolean tokenized) {
 
         @Override
         public String toString() {
@@ -90,7 +91,8 @@ public class NetworkController {
                     merchant.mcc(),
                     merchant.city(),
                     merchant.country(),
-                    transmittedAt);
+                    transmittedAt,
+                    Boolean.TRUE.equals(tokenized));
         }
     }
 

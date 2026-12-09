@@ -54,7 +54,7 @@ public class SecurityConfig {
         return http.build();
     }
 
-    /** A merchant key on everything except the health probes. */
+    /** A merchant key on everything except the health probes and the Prometheus scrape (PL5). */
     static final class MerchantsOnly extends MerchantKeyFilter {
         MerchantsOnly(MerchantService merchants, ProblemWriter problems) {
             super(merchants, problems);
@@ -62,7 +62,8 @@ public class SecurityConfig {
 
         @Override
         protected boolean shouldNotFilter(HttpServletRequest request) {
-            return request.getRequestURI().startsWith("/actuator/health");
+            return request.getRequestURI().startsWith("/actuator/health")
+                    || request.getRequestURI().equals("/actuator/prometheus");
         }
     }
 }

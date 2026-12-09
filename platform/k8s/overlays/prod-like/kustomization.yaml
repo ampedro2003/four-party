@@ -1,0 +1,141 @@
+# As production would run it: two of every serving pod, spread over nodes, disruption budgets, and
+# CPU limits on the APIs. Image tags are set per release (`kustomize edit set image`); `dev` here so
+# the kind workflow can use the images it loads.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: four-party
+resources:
+  - namespace.yaml
+  - pdbs.yaml
+  - ../../base
+replicas:
+  - name: neobank
+    count: 2
+  - name: network
+    count: 2
+  - name: processor
+    count: 2
+  - name: cais-app
+    count: 2
+  - name: terminal
+    count: 2
+  - name: dashboard
+    count: 2
+  - name: till
+    count: 2
+images:
+  - name: four-party/neobank-api
+    newTag: dev
+  - name: four-party/network-api
+    newTag: dev
+  - name: four-party/processor-api
+    newTag: dev
+  - name: four-party/cais-app
+    newTag: dev
+  - name: four-party/terminal
+    newTag: dev
+  - name: four-party/dashboard
+    newTag: dev
+  - name: four-party/till
+    newTag: dev
+patches:
+  - target:
+      kind: Deployment
+      name: neobank
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: neobank
+  - target:
+      kind: Deployment
+      name: network
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: network
+  - target:
+      kind: Deployment
+      name: processor
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: processor
+  - target:
+      kind: Deployment
+      name: cais-app
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: cais-app
+  - target:
+      kind: Deployment
+      name: terminal
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: terminal
+  - target:
+      kind: Deployment
+      name: dashboard
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: dashboard
+  - target:
+      kind: Deployment
+      name: till
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: till
+  - target:
+      kind: Deployment
+      labelSelector: app.kubernetes.io/name in (neobank,network,processor)
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: {cpu: 500m, memory: 768Mi}
+          limits: {cpu: "2", memory: 1Gi}

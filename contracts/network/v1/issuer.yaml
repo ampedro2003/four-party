@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: Card network — issuer interface
-  version: 1.4.0
+  version: 1.5.0
   description: >-
     The messages the network sends to an issuing member, with ISO 8583 meaning over JSON (ADR 0020).
 
@@ -319,7 +319,8 @@ components:
         cvv:
           type: string
           description: >-
-            Required on card-not-present payments (ECOMMERCE). Usually absent otherwise; if present it
+            Required on card-not-present payments (ECOMMERCE), except tokenized ones (see `tokenized`).
+            Usually absent otherwise; if present it
             is verified all the same.
           pattern: '^[0-9]{3,4}$'
         amount:
@@ -330,6 +331,16 @@ components:
             How the card was read. The network adds values only with a new minor version and notice to
             members; an issuer may refuse a value it doesn't know with HTTP 400.
           enum: [CHIP, CONTACTLESS, ECOMMERCE]
+        tokenized:
+          type: boolean
+          description: >-
+            Present and true when the acquirer paid with a network token (since 1.5.0, ADR 0042): the
+            network swapped it for this card number after checking the token is active, belongs to
+            that acquirer and is used card-not-present. The CVV is then absent, and the issuer may
+            approve without it. Absent for every other payment. Rollout: like a new `entryMode` value,
+            the network sends this field only from this minor version on, with notice to members, so an
+            issuer validating strictly against 1.4.0 upgrades first; until then members don't
+            provision tokens for its cards.
         merchant:
           $ref: '#/components/schemas/Merchant'
         transmittedAt:
