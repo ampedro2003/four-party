@@ -3,6 +3,7 @@ package dev.fourparty.processor.payment;
 import dev.fourparty.processor.error.ApiException;
 import dev.fourparty.processor.error.ErrorCode;
 import dev.fourparty.processor.merchant.Merchant;
+import dev.fourparty.processor.webhook.WebhookEvents;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -43,6 +44,7 @@ public class PaymentService {
     private final PaymentRepository payments;
     private final NetworkClient network;
     private final Fingerprints fingerprints;
+    private final PaymentEvents events;
     private final TransactionTemplate transactions;
     private final Clock clock;
 
@@ -50,11 +52,13 @@ public class PaymentService {
             PaymentRepository payments,
             NetworkClient network,
             Fingerprints fingerprints,
+            PaymentEvents events,
             PlatformTransactionManager transactionManager,
             Clock clock) {
         this.payments = payments;
         this.network = network;
         this.fingerprints = fingerprints;
+        this.events = events;
         this.transactions = new TransactionTemplate(transactionManager);
         this.clock = clock;
     }
@@ -74,7 +78,8 @@ public class PaymentService {
         String fingerprint = fingerprints.of(canonical(request));
         Optional<Payment> earlier = transactions.execute(status -> {
             payments.lockKey(merchant.id(), idempotencyKey);
-            if (payments.findAction(merchant.id(), idempotencyKey).isPresent()) {
+            if (payments.findAction(merchant.id(), idempotencyKey).isPresent()
+                    || payments.refundKeyUsed(merchant.id(), idempotencyKey)) {
                 throw reused();
             }
             Optional<PaymentRepository.Keyed> keyed = payments.findByKey(merchant.id(), idempotencyKey);
@@ -115,11 +120,12 @@ public class PaymentService {
         if (outcome instanceof NetworkClient.Unknown) {
             if (payments.transition(id, "RECEIVED", "FAILED", null, null, NETWORK_UNAVAILABLE, "no answer", now)) {
                 payments.enqueueReversal(id, "TIMEOUT", now);
+                events.emit(merchant.id(), id, WebhookEvents.PAYMENT_FAILED, now);
                 log.warn("Payment {} got no answer from the network; reversal queued", id);
             }
         } else if (outcome instanceof NetworkClient.Rejected rejected) {
             // The network refused the message: nothing was authorized, so nothing to reverse.
-            payments.transition(
+            if (payments.transition(
                     id,
                     "RECEIVED",
                     "FAILED",
@@ -127,13 +133,18 @@ public class PaymentService {
                     null,
                     NETWORK_REJECTED,
                     "network refused " + rejected.status(),
-                    now);
+                    now)) {
+                events.emit(merchant.id(), id, WebhookEvents.PAYMENT_FAILED, now);
+            }
         } else if (outcome instanceof NetworkClient.Answered answer
                 && answer.responseCode().equals("00")) {
-            payments.transition(id, "RECEIVED", "AUTHORIZED", "00", answer.authorizationCode(), null, "approved", now);
+            if (payments.transition(
+                    id, "RECEIVED", "AUTHORIZED", "00", answer.authorizationCode(), null, "approved", now)) {
+                events.emit(merchant.id(), id, WebhookEvents.PAYMENT_AUTHORIZED, now);
+            }
         } else {
             String code = ((NetworkClient.Answered) outcome).responseCode();
-            payments.transition(
+            if (payments.transition(
                     id,
                     "RECEIVED",
                     "DECLINED",
@@ -141,7 +152,9 @@ public class PaymentService {
                     null,
                     DECLINE_REASONS.getOrDefault(code, "DO_NOT_HONOUR"),
                     "declined " + code,
-                    now);
+                    now)) {
+                events.emit(merchant.id(), id, WebhookEvents.PAYMENT_DECLINED, now);
+            }
         }
         return payments.find(merchant.id(), id).orElseThrow();
     }
@@ -203,6 +216,7 @@ public class PaymentService {
                 return;
             }
             payments.insertAction(merchant.id(), key, id, "CAPTURE", null, null, now);
+            events.emit(merchant.id(), id, WebhookEvents.PAYMENT_CAPTURED, now);
         });
     }
 
@@ -232,8 +246,9 @@ public class PaymentService {
             Move move) {
         return transactions.execute(status -> {
             payments.lockKey(merchant.id(), idempotencyKey);
-            // One key space per merchant across every POST (conventions §6).
-            if (payments.findByKey(merchant.id(), idempotencyKey).isPresent()) {
+            // Payment operations and refunds share one key space per merchant (payments.yaml).
+            if (payments.findByKey(merchant.id(), idempotencyKey).isPresent()
+                    || payments.refundKeyUsed(merchant.id(), idempotencyKey)) {
                 throw reused();
             }
             Optional<PaymentRepository.Action> done = payments.findAction(merchant.id(), idempotencyKey);
@@ -255,6 +270,11 @@ public class PaymentService {
                                 + (action.equals("CAPTURE") ? "captured" : "cancelled") + ".");
             }
             payments.insertAction(merchant.id(), idempotencyKey, id, action, amountMinor, currency, now);
+            events.emit(
+                    merchant.id(),
+                    id,
+                    action.equals("CAPTURE") ? WebhookEvents.PAYMENT_CAPTURED : WebhookEvents.PAYMENT_CANCELLED,
+                    now);
             return new Result(payments.find(merchant.id(), id).orElseThrow(), false);
         });
     }
@@ -284,15 +304,18 @@ public class PaymentService {
      */
     private static String canonical(PaymentRequest r) {
         return String.join(
-                "|",
-                String.valueOf(r.amountMinor()),
-                r.currency(),
-                r.cardNumber(),
-                String.valueOf(r.expMonth()),
-                String.valueOf(r.expYear()),
-                r.cvv() == null ? "no-cvv" : "cvv",
-                r.entryMode(),
-                r.reference() == null ? "" : r.reference());
+                        "|",
+                        String.valueOf(r.amountMinor()),
+                        r.currency(),
+                        r.cardNumber(),
+                        String.valueOf(r.expMonth()),
+                        String.valueOf(r.expYear()),
+                        r.cvv() == null ? "no-cvv" : "cvv",
+                        r.entryMode(),
+                        r.reference() == null ? "" : r.reference())
+                // Only an authenticated checkout payment adds a part, so keys stored before it still match.
+                + (r.authentication() == null ? "" : "|" + r.authentication())
+                + (r.saveCard() ? "|save" : "");
     }
 
     private static ApiException reused() {

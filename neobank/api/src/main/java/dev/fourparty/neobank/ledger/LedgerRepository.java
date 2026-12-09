@@ -55,7 +55,9 @@ public class LedgerRepository {
             UUID cardId,
             String cardLast4,
             String cardMcc,
-            String cardPaymentStatus) {}
+            String cardPaymentStatus,
+            UUID disputeId,
+            String disputeStatus) {}
 
     public List<AccountRef> findAccounts(Collection<UUID> ids) {
         if (ids.isEmpty()) {
@@ -214,9 +216,10 @@ public class LedgerRepository {
                    tr.note, cu.id AS counterparty_user_id,
                    cu.first_name AS counterparty_first_name, cu.last_name AS counterparty_last_name,
                    op.id AS operation_id, op.status AS operation_status,
-                   coalesce(ah.card_id, ar.card_id, ac.card_id) AS card_id, crd.last4 AS card_last4,
-                   coalesce(ah.mcc, ar.mcc, ac.mcc) AS card_mcc,
-                   coalesce(ah.status, ar.status, ac.status) AS card_payment_status
+                   coalesce(ah.card_id, ar.card_id, ac.card_id, af.card_id, ad.card_id) AS card_id, crd.last4 AS card_last4,
+                   coalesce(ah.mcc, ar.mcc, ac.mcc, af.mcc, ad.mcc) AS card_mcc,
+                   coalesce(ah.status, ar.status, ac.status, af.status, ad.status) AS card_payment_status,
+                   pd.id AS dispute_id, pd.status AS dispute_status
             FROM ledger_entries e
             JOIN ledger_transactions t ON t.id = e.transaction_id
             LEFT JOIN transfers tr ON tr.transaction_id = e.transaction_id
@@ -227,7 +230,13 @@ public class LedgerRepository {
             LEFT JOIN card_authorizations ah ON ah.hold_transaction_id = e.transaction_id
             LEFT JOIN card_authorizations ar ON ar.release_transaction_id = e.transaction_id
             LEFT JOIN card_authorizations ac ON ac.clearing_transaction_id = e.transaction_id
-            LEFT JOIN cards crd ON crd.id = coalesce(ah.card_id, ar.card_id, ac.card_id)
+            LEFT JOIN card_clearings rc ON rc.transaction_id = e.transaction_id
+            LEFT JOIN card_authorizations af ON af.id = rc.authorization_id
+            LEFT JOIN card_dispute_postings dp ON dp.transaction_id = e.transaction_id
+            LEFT JOIN card_disputes dd ON dd.id = dp.dispute_id
+            LEFT JOIN card_authorizations ad ON ad.id = dd.authorization_id
+            LEFT JOIN cards crd ON crd.id = coalesce(ah.card_id, ar.card_id, ac.card_id, af.card_id, ad.card_id)
+            LEFT JOIN card_disputes pd ON pd.authorization_id = coalesce(ah.id, ac.id, ad.id) AND pd.status <> 'REJECTED'
             """;
 
     private HistoryEntry historyEntry(ResultSet rs, int rowNum) throws SQLException {
@@ -247,7 +256,9 @@ public class LedgerRepository {
                 rs.getObject("card_id", UUID.class),
                 rs.getString("card_last4"),
                 rs.getString("card_mcc"),
-                rs.getString("card_payment_status"));
+                rs.getString("card_payment_status"),
+                rs.getObject("dispute_id", UUID.class),
+                rs.getString("dispute_status"));
     }
 
     private static String counterpartyName(ResultSet rs) throws SQLException {

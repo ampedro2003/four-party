@@ -1,0 +1,21 @@
+# prod-like, plus the host ports, for the kind workflow (.github/workflows/k8s.yml): the demo checks
+# and the rolling-restart check reach it from the runner as they reach Compose.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: four-party
+resources:
+  - ../prod-like
+components:
+  - ../../components/host-ports
+patches:
+  # A CI runner's kind nodes share a few CPUs between all three products, two replicas each, their
+  # databases and web pods. At prod-like requests (500m) the extra pod a rolling update surges can't
+  # be scheduled ("Insufficient cpu"), so the rollout never finishes. Requests here are a quarter of
+  # that; limits and everything else stay prod-like, so the check still exercises the real rollout.
+  - target:
+      kind: Deployment
+      labelSelector: app.kubernetes.io/name in (neobank,network,processor)
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests
+        value: {cpu: 125m, memory: 512Mi}

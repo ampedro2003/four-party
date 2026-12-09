@@ -26,5 +26,19 @@ public enum TransactionType {
      */
     CARD_CLEARING,
     /** Internal only: a settlement report booked (N5): owed to the network, interchange, fees, paid. */
-    CARD_SETTLEMENT
+    CARD_SETTLEMENT,
+    /** A merchant's refund (ADR 0033): what we will get from the network, credited to the customer. */
+    CARD_REFUND,
+    /** A dispute filed (ADR 0036): what the network will take back from the merchant, credited to the customer. */
+    CARD_CHARGEBACK,
+    /** The merchant contested a dispute: the chargeback's money goes back to the network. */
+    CARD_REPRESENTMENT,
+    /** The network ruled for the customer after arbitration: credited again. */
+    CARD_ARBITRATION,
+    /** An exchange between two of the customer's accounts (N7, ADR 0040), through the bank's FX positions. */
+    FX_EXCHANGE,
+    /** Euros paid for an asset (N8, ADR 0041), into the bank's investment custody account. */
+    INVESTMENT_BUY,
+    /** Euros received for an asset sold, out of the bank's investment custody account. */
+    INVESTMENT_SELL
 }

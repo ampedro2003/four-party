@@ -287,6 +287,46 @@ class SettlementTest {
     }
 
     @Test
+    void aRefundSettlesNegativeAndTheAcquirerPays() {
+        String auth = authorize(10_000);
+        clear(auth, 10_000);
+        close(UUID.randomUUID().toString());
+        refund(auth, 4_000);
+
+        JsonNode cycle = ApiClient.json(close(UUID.randomUUID().toString()));
+
+        // A refund of 4 000: interchange 8 goes back to the acquirer; fees are still charged (1 and 0).
+        JsonNode acquirerPosition = position(cycle, acquirerCode);
+        assertThat(minor(acquirerPosition, "gross")).isEqualTo(-4_000);
+        assertThat(minor(acquirerPosition, "interchange")).isEqualTo(-8);
+        assertThat(minor(acquirerPosition, "schemeFees")).isEqualTo(1);
+        assertThat(minor(acquirerPosition, "net")).isEqualTo(4_000 - 8 + 1);
+        assertThat(acquirerPosition.get("direction").asString()).isEqualTo("PAY");
+        JsonNode issuerPosition = position(cycle, issuerCode);
+        assertThat(minor(issuerPosition, "net")).isEqualTo(4_000 - 8 - 0);
+        assertThat(issuerPosition.get("direction").asString()).isEqualTo("RECEIVE");
+        assertThat(-minor(acquirerPosition, "net") + minor(issuerPosition, "net") + 1)
+                .isZero();
+
+        JsonNode report = ApiClient.json(acquirer(
+                "/acquirer/v1/settlement-reports/"
+                        + acquirerPosition.get("reportId").asString(),
+                acquirerKey));
+        JsonNode line = report.get("lines").get(0);
+        assertThat(line.get("type").asString()).isEqualTo("REFUND");
+        assertThat(minor(line, "amount")).isEqualTo(-4_000);
+        assertThat(minor(line, "interchange")).isEqualTo(-8);
+        assertThat(minor(line, "schemeFee")).isEqualTo(1);
+
+        clearingOutbox.runOnce();
+        settlementOutbox.runOnce();
+        FakeIssuer.Received received = issuer.settlementReports().getLast();
+        ApiClient.ISSUER.assertRequestMatches(received.path(), received.raw());
+        assertThat(received.body().get("direction").asString()).isEqualTo("RECEIVE");
+        assertThat(received.body().get("lines").get(0).get("type").asString()).isEqualTo("REFUND");
+    }
+
+    @Test
     void cyclesArePaginatedNewestFirst() {
         String first =
                 ApiClient.json(close(UUID.randomUUID().toString())).get("id").asString();
@@ -356,6 +396,19 @@ class SettlementTest {
                         {"batchId": "b-%s", "records": [{"recordId": "r-%s", "originalMessageId": "%s",
                          "amount": {"amountMinor": %d, "currency": "EUR"}}]}
                         """.formatted(UUID.randomUUID(), auth, auth, amountMinor))
+                .send();
+        assertThat(ApiClient.json(response).get("records").get(0).get("status").asString())
+                .isEqualTo("ACCEPTED");
+    }
+
+    private void refund(String auth, long amountMinor) {
+        HttpResponse<String> response = api.post("/acquirer/v1/clearing-batches")
+                .against(ApiClient.ACQUIRER)
+                .bearer(acquirerKey)
+                .body("""
+                        {"batchId": "b-%s", "records": [{"recordId": "ref-%s", "originalMessageId": "%s",
+                         "amount": {"amountMinor": %d, "currency": "EUR"}, "type": "REFUND"}]}
+                        """.formatted(UUID.randomUUID(), UUID.randomUUID(), auth, amountMinor))
                 .send();
         assertThat(ApiClient.json(response).get("records").get(0).get("status").asString())
                 .isEqualTo("ACCEPTED");

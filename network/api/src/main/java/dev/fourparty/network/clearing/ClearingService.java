@@ -39,10 +39,18 @@ public class ClearingService {
         ALREADY_CLEARED,
         DUPLICATE_RECORD,
         CURRENCY_MISMATCH,
-        AMOUNT_EXCEEDS_AUTHORIZATION
+        AMOUNT_EXCEEDS_AUTHORIZATION,
+        NOT_CLEARED,
+        REFUND_EXCEEDS_CLEARED
     }
 
-    public record Line(String recordId, String originalMessageId, long amountMinor, String currency) {}
+    /** A sale presents an authorization; a refund gives part or all of a cleared sale back (ADR 0033). */
+    public enum Type {
+        SALE,
+        REFUND
+    }
+
+    public record Line(String recordId, String originalMessageId, long amountMinor, String currency, Type type) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record RecordResult(String recordId, String status, String clearingId, Reason reason) {
@@ -133,14 +141,22 @@ public class ClearingService {
             return RecordResult.rejected(line.recordId(), Reason.UNKNOWN_AUTHORIZATION);
         }
         ClearingRepository.Authorization authorization = found.get();
-        Optional<Reason> refusal = refusal(authorization, line);
+        Optional<Reason> refusal =
+                line.type() == Type.REFUND ? refundRefusal(authorization, line) : refusal(authorization, line);
         if (refusal.isPresent()) {
             return RecordResult.rejected(line.recordId(), refusal.get());
         }
         UUID issuerBatch = issuerBatches.computeIfAbsent(
                 authorization.issuerId(), issuer -> clearing.insertIssuerBatch(issuer, batch, now));
         UUID id = clearing.insertRecord(
-                batch, issuerBatch, authorization, acquirer.id(), line.recordId(), line.amountMinor(), now);
+                batch,
+                issuerBatch,
+                authorization,
+                acquirer.id(),
+                line.recordId(),
+                line.amountMinor(),
+                line.type().name(),
+                now);
         return RecordResult.accepted(line.recordId(), PublicId.encode(PublicId.CLEARING, id));
     }
 
@@ -164,7 +180,28 @@ public class ClearingService {
         return Optional.empty();
     }
 
-    /** "Same records": every field of every line, in order. */
+    /**
+     * Why this cleared authorization can't be refunded by this line, if it can't (ADR 0033): it needs an
+     * accepted sale, in its currency, and the refunds may not add up to more than the sale. A reversal
+     * doesn't matter: once cleared, giving money back is a refund.
+     */
+    private static Optional<Reason> refundRefusal(ClearingRepository.Authorization authorization, Line line) {
+        if (!authorization.cleared()) {
+            return Optional.of(Reason.NOT_CLEARED);
+        }
+        if (!authorization.currency().equals(line.currency())) {
+            return Optional.of(Reason.CURRENCY_MISMATCH);
+        }
+        if (line.amountMinor() > authorization.clearedMinor() - authorization.refundedMinor()) {
+            return Optional.of(Reason.REFUND_EXCEEDS_CLEARED);
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * "Same records": every field of every line, in order. A refund adds its type; a sale adds nothing,
+     * so batches stored before refunds existed still hash the same (ADR 0033).
+     */
     private static String hash(List<Line> lines) {
         StringBuilder canonical = new StringBuilder();
         for (Line line : lines) {
@@ -176,6 +213,7 @@ public class ClearingService {
                     .append(line.amountMinor())
                     .append('|')
                     .append(line.currency())
+                    .append(line.type() == Type.REFUND ? "|REFUND" : "")
                     .append('\n');
         }
         try {

@@ -24,7 +24,11 @@ import org.springframework.context.annotation.Import;
             "processor.network.clearing-timeout=PT2S",
             // Tests run clearing and settlement intake themselves (ADR 0031).
             "processor.clearing.scheduler-enabled=false",
-            "processor.settlement.poll-enabled=false"
+            "processor.settlement.poll-enabled=false",
+            "processor.disputes.poll-enabled=false",
+            "processor.webhooks.delivery-enabled=false",
+            "processor.webhooks.initial-backoff=PT0S",
+            "processor.webhooks.timeout=PT2S"
         })
 @Import(TestcontainersConfiguration.class)
 public @interface IntegrationTest {}

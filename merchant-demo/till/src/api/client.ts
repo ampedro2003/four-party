@@ -43,10 +43,14 @@ async function call<T>(
   }
 }
 
+/** The shop's one demo customer: online, the checkout offers (and saves) their cards (ADR 0042). */
+export const DEMO_CUSTOMER = "demo-customer";
+
 export function createSession(
   amountMinor: number,
   orderKey: string,
   returnUrl: string,
+  online = false,
 ): Promise<Session> {
   return call(() =>
     api.POST("/v1/terminal-sessions", {
@@ -55,7 +59,22 @@ export function createSession(
         amount: { amountMinor, currency: "EUR" },
         reference: `order-${orderKey.slice(0, 8)}`,
         returnUrl,
+        ...(online ? { channel: "ONLINE" as const, customerRef: DEMO_CUSTOMER } : {}),
       },
+    }),
+  );
+}
+
+export type Payment = components["schemas"]["Payment"];
+
+/**
+ * Captures an online order's payment when it ships. The key is the payment's own, so pressing again
+ * (or retrying after no answer) never captures twice.
+ */
+export function capturePayment(paymentId: string): Promise<Payment> {
+  return call(() =>
+    api.POST("/v1/payments/{id}/capture", {
+      params: { path: { id: paymentId }, header: { "Idempotency-Key": `ship-${paymentId}` } },
     }),
   );
 }

@@ -28,11 +28,15 @@ public interface IssuerClient {
             String acquirerCode,
             String merchantName,
             String mcc,
-            Instant clearedAt) {}
+            Instant clearedAt,
+            String type) {}
 
     /** True only when the issuer answered 200 for this batch: every record applied (ADR 0028). */
     boolean applyClearing(IssuerConnection issuer, String batchId, List<ClearingRecord> records);
 
     /** True only when the issuer answered 200 naming this report (ADR 0029). */
     boolean deliverSettlementReport(IssuerConnection issuer, String reportId, Object report);
+
+    /** True only when the issuer answered 200 naming this update (ADR 0036). */
+    boolean deliverDisputeUpdate(IssuerConnection issuer, String updateId, Object update);
 }

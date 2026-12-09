@@ -20,9 +20,15 @@ public enum ErrorCode {
     SESSION_COMPLETED(HttpStatus.CONFLICT, "This session has been paid"),
     SESSION_CLOSED(HttpStatus.CONFLICT, "This session takes no more attempts"),
     SESSION_EXPIRED(HttpStatus.CONFLICT, "This session has expired"),
-    INVALID_TRANSITION(HttpStatus.CONFLICT, "The payment can't do that in its current status"),
+    AUTHENTICATION_REQUIRED(HttpStatus.UNPROCESSABLE_CONTENT, "The cardholder must enter a code"),
+    AUTHENTICATION_FAILED(HttpStatus.UNPROCESSABLE_CONTENT, "The cardholder's code was wrong"),
+    INVALID_TRANSITION(HttpStatus.CONFLICT, "Not allowed in the current status"),
     CAPTURE_EXCEEDS_AUTHORIZATION(HttpStatus.UNPROCESSABLE_CONTENT, "More than the authorized amount"),
+    REFUND_EXCEEDS_CAPTURE(HttpStatus.UNPROCESSABLE_CONTENT, "More than is left to refund"),
+    PAYMENT_NOT_REFUNDABLE(HttpStatus.CONFLICT, "The payment can't be refunded"),
+    TOO_MANY_WEBHOOK_ENDPOINTS(HttpStatus.CONFLICT, "Too many webhook endpoints"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
+    NETWORK_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "The card network did not answer"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
 
     private final HttpStatus status;

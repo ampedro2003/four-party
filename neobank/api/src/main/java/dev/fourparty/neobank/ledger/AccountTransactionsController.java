@@ -80,18 +80,22 @@ public class AccountTransactionsController {
             String createdAt) {
 
         /**
-         * On a CARD_PAYMENT, its CARD_PAYMENT_REVERSAL or its CARD_CLEARING: the card, the merchant's
+         * On a CARD_PAYMENT, its CARD_PAYMENT_REVERSAL, its CARD_CLEARING or a CARD_REFUND: the card, the merchant's
          * category group and the payment's state (see {@link #cardPaymentStatus}).
          */
         @JsonInclude(JsonInclude.Include.NON_NULL)
-        public record CardPayment(String cardId, String last4, String merchantCategory, String status) {}
+        public record CardPayment(
+                String cardId, String last4, String merchantCategory, String status, DisputeRef dispute) {}
+
+        /** The payment's dispute (N6), if the customer disputed it. */
+        public record DisputeRef(String id, String status) {}
 
         public record Counterparty(String userId, String name) {}
 
         /** The external operation this transaction started (a withdrawal) or completed (incoming). */
         public record OperationRef(String id, String status) {}
 
-        static TransactionResponse from(LedgerRepository.HistoryEntry entry) {
+        public static TransactionResponse from(LedgerRepository.HistoryEntry entry) {
             boolean credit = entry.amountMinor() > 0;
             Counterparty counterparty = entry.counterpartyUserId() == null
                     ? null
@@ -126,18 +130,25 @@ public class AccountTransactionsController {
                     PublicId.encode(PublicId.ISSUED_CARD, entry.cardId()),
                     entry.cardLast4(),
                     group == null ? null : group.name(),
-                    cardPaymentStatus(entry.type(), entry.cardPaymentStatus()));
+                    cardPaymentStatus(entry.type(), entry.cardPaymentStatus()),
+                    entry.disputeId() == null
+                            ? null
+                            : new DisputeRef(
+                                    PublicId.encode(PublicId.DISPUTE, entry.disputeId()), entry.disputeStatus()));
         }
 
         /**
          * What the app shows on a card payment's row (N5): the hold row is PENDING until clearing, then
          * COMPLETED, or RELEASED if the hold was given back; a release row is RELEASED; a clearing row (a
-         * late presentment's debit) is COMPLETED.
+         * late presentment's debit) is COMPLETED; a refund row is REFUNDED (ADR 0033).
          */
         static String cardPaymentStatus(String type, String authorizationStatus) {
             return switch (type) {
                 case "CARD_PAYMENT_REVERSAL" -> "RELEASED";
                 case "CARD_CLEARING" -> "COMPLETED";
+                case "CARD_REFUND" -> "REFUNDED";
+                // A dispute's money moves on a payment that was completed (N6).
+                case "CARD_CHARGEBACK", "CARD_REPRESENTMENT", "CARD_ARBITRATION" -> "COMPLETED";
                 default ->
                     switch (authorizationStatus) {
                         case "APPROVED" -> "PENDING";

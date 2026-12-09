@@ -1,6 +1,9 @@
 package dev.fourparty.network.routing;
 
 import dev.fourparty.network.registry.RegistryService.IssuerConnection;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.java11.instrument.binder.jdk.MicrometerHttpClient;
+import io.micrometer.observation.ObservationRegistry;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -32,12 +35,31 @@ public class HttpIssuerClient implements IssuerClient {
     private final JsonMapper json;
     private final Clock clock;
 
-    public HttpIssuerClient(RoutingProperties properties, JsonMapper json, Clock clock) {
+    public HttpIssuerClient(
+            RoutingProperties properties,
+            JsonMapper json,
+            Clock clock,
+            ObservationRegistry observations,
+            MeterRegistry meters) {
         this.properties = properties;
         this.json = json;
         this.clock = clock;
-        this.http = HttpClient.newBuilder()
-                .connectTimeout(properties.issuerTimeout())
+        this.http = observed(
+                HttpClient.newBuilder()
+                        .connectTimeout(properties.issuerTimeout())
+                        .build(),
+                observations,
+                meters);
+    }
+
+    /**
+     * Traced and timed (PL5, ADR 0039): each call is a span whose context goes out as {@code traceparent},
+     * so one trace follows a payment across products. Metrics name the path with ids collapsed.
+     */
+    static HttpClient observed(HttpClient http, ObservationRegistry observations, MeterRegistry meters) {
+        return MicrometerHttpClient.instrumentationBuilder(http, meters)
+                .observationRegistry(observations)
+                .uriMapper(request -> request.uri().getPath().replaceAll("/(?=[^/]{8,})[^/]*[0-9][^/]*", "/{id}"))
                 .build();
     }
 
@@ -57,6 +79,10 @@ public class HttpIssuerClient implements IssuerClient {
         }
         body.put("amount", Map.of("amountMinor", r.amountMinor(), "currency", r.currency()));
         body.put("entryMode", r.entryMode());
+        if (r.tokenized()) {
+            // The network checked the token belongs to this acquirer: the issuer can skip the CVV (ADR 0042).
+            body.put("tokenized", true);
+        }
         body.put(
                 "merchant",
                 Map.of(
@@ -108,6 +134,7 @@ public class HttpIssuerClient implements IssuerClient {
                     line.put("acquirerId", r.acquirerCode());
                     line.put("merchant", Map.of("name", r.merchantName(), "mcc", r.mcc()));
                     line.put("clearedAt", dev.fourparty.network.web.ApiTime.format(r.clearedAt()));
+                    line.put("type", r.type());
                     return line;
                 })
                 .toList();
@@ -123,6 +150,14 @@ public class HttpIssuerClient implements IssuerClient {
         return post(issuer, "/v1/settlement-reports", report, reportId, BATCH_TIMEOUT)
                 .filter(answer -> answer.has("reportId")
                         && reportId.equals(answer.get("reportId").asString()))
+                .isPresent();
+    }
+
+    @Override
+    public boolean deliverDisputeUpdate(IssuerConnection issuer, String updateId, Object update) {
+        return post(issuer, "/v1/dispute-updates", update, updateId, BATCH_TIMEOUT)
+                .filter(answer -> answer.has("updateId")
+                        && updateId.equals(answer.get("updateId").asString()))
                 .isPresent();
     }
 

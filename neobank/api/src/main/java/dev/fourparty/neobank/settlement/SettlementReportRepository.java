@@ -30,19 +30,43 @@ public class SettlementReportRepository {
     }
 
     /** What we recorded for a clearing id: its amount and outcome, if we received it. */
-    record OurClearing(long amountMinor, String currency, String outcome) {}
+    record OurClearing(long amountMinor, String currency, String outcome, boolean refund) {}
 
     Optional<OurClearing> clearing(String clearingId) {
         return jdbc
                 .query(
-                        "SELECT amount_minor, currency, outcome FROM card_clearings WHERE clearing_id = ?",
-                        (rs, n) -> new OurClearing(rs.getLong(1), rs.getString(2), rs.getString(3)),
+                        "SELECT amount_minor, currency, outcome, type FROM card_clearings WHERE clearing_id = ?",
+                        (rs, n) -> new OurClearing(
+                                rs.getLong(1), rs.getString(2), rs.getString(3), "REFUND".equals(rs.getString(4))),
                         clearingId)
                 .stream()
                 .findFirst();
     }
 
+    /** The posting we made for a dispute step (N6), by the network's dispute id. */
+    record OurDisputePosting(long amountMinor, String currency) {}
+
+    Optional<OurDisputePosting> disputePosting(String networkDisputeId, String type) {
+        return jdbc
+                .query("""
+                        SELECT p.amount_minor, p.currency FROM card_dispute_postings p
+                        JOIN card_disputes d ON d.id = p.dispute_id
+                        WHERE d.network_dispute_id = ? AND p.type = ?
+                        """, (rs, n) -> new OurDisputePosting(rs.getLong(1), rs.getString(2)), networkDisputeId, type)
+                .stream()
+                .findFirst();
+    }
+
     /** Whether another report already settled this clearing (the network settling it twice). */
+    boolean disputeStepSettledInAnotherReport(String disputeId, String type, String reportId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM settlement_report_lines WHERE dispute_id = ? AND type = ? AND report_id <> ?)",
+                Boolean.class,
+                disputeId,
+                type,
+                reportId));
+    }
+
     boolean settledInAnotherReport(String clearingId, String reportId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS (SELECT 1 FROM settlement_report_lines WHERE clearing_id = ? AND report_id <> ?)",
@@ -82,14 +106,17 @@ public class SettlementReportRepository {
         for (SettlementReportService.Line line : r.lines()) {
             jdbc.update(
                     """
-                    INSERT INTO settlement_report_lines (report_id, clearing_id, amount_minor, interchange_minor, scheme_fee_minor)
-                    VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+                    INSERT INTO settlement_report_lines (report_id, clearing_id, amount_minor, interchange_minor,
+                        scheme_fee_minor, type, dispute_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
                     """,
                     r.reportId(),
                     line.clearingId(),
                     line.amountMinor(),
                     line.interchangeMinor(),
-                    line.schemeFeeMinor());
+                    line.schemeFeeMinor(),
+                    line.type(),
+                    line.disputeId());
         }
     }
 }

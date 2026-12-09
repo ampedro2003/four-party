@@ -177,11 +177,35 @@ public class AuthorizationRepository {
             String currency,
             String outcome,
             Instant now) {
+        insertClearing(
+                clearingId,
+                batchId,
+                originalMessageId,
+                authorizationId,
+                amountMinor,
+                currency,
+                outcome,
+                "SALE",
+                null,
+                now);
+    }
+
+    void insertClearing(
+            String clearingId,
+            String batchId,
+            String originalMessageId,
+            UUID authorizationId,
+            long amountMinor,
+            String currency,
+            String outcome,
+            String type,
+            UUID transactionId,
+            Instant now) {
         jdbc.update(
                 """
                 INSERT INTO card_clearings (clearing_id, batch_id, original_message_id, authorization_id, amount_minor,
-                    currency, outcome, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    currency, outcome, type, transaction_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 clearingId,
                 batchId,
@@ -190,7 +214,23 @@ public class AuthorizationRepository {
                 amountMinor,
                 currency,
                 outcome,
+                type,
+                transactionId,
                 Timestamp.from(now));
+    }
+
+    /** What a cleared authorization's sale was for, and what was refunded on it since (ADR 0033). */
+    record Refundable(long clearedMinor, long refundedMinor) {}
+
+    Optional<Refundable> refundable(UUID authorizationId) {
+        return jdbc.query("""
+                        SELECT a.cleared_amount_minor,
+                            (SELECT coalesce(sum(c.amount_minor), 0) FROM card_clearings c
+                             WHERE c.authorization_id = a.id AND c.type = 'REFUND' AND c.outcome <> 'UNMATCHED')
+                        FROM card_authorizations a
+                        WHERE a.id = ? AND a.clearing_transaction_id IS NOT NULL
+                        """, (rs, n) -> new Refundable(rs.getLong(1), rs.getLong(2)), authorizationId).stream()
+                .findFirst();
     }
 
     private static Authorization authorization(ResultSet rs, int rowNum) throws SQLException {

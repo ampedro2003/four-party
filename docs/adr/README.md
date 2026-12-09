@@ -44,3 +44,13 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0030](0030-issuer-clearing-hold-expiry-and-settlement-accounting.md) | The issuer clears from the hold, debits late presentments, expires holds after 7 days and books settlement as reported | Accepted |
 | [0031](0031-acquirer-clearing-settlement-and-merchant-payouts.md) | The processor clears captured payments daily, credits merchants only from settlement reports, and pays out per report | Accepted |
 | [0032](0032-merchant-dashboard-signs-in-with-the-merchant-key.md) | The merchant dashboard is a static page that signs in with the merchant's secret key, kept only in the tab | Accepted |
+| [0033](0033-refunds-are-credit-clearing-records.md) | Refunds are credit clearing records, netted at settlement | Accepted |
+| [0034](0034-webhooks-through-a-transactional-outbox.md) | Webhooks are sent from a transactional outbox, signed, at least once | Accepted |
+| [0035](0035-system-simulator-uses-a-fault-proxy-and-global-invariants.md) | The system simulator breaks the links with a fault proxy and checks global invariants | Accepted |
+| [0036](0036-disputes-are-a-network-lifecycle-settled-as-signed-records.md) | Disputes are a network-tracked lifecycle whose money moves as settlement records | Accepted |
+| [0037](0037-new-event-object-types-are-additive.md) | A new kind of object in an event is an additive change | Accepted |
+| [0038](0038-kubernetes-with-kustomize-and-graceful-rolling-deploys.md) | Kubernetes with plain manifests and Kustomize, and rolling deploys that drop no request | Accepted |
+| [0039](0039-metrics-scraped-traces-over-otlp-across-products.md) | Metrics are scraped by Prometheus; traces cross products as W3C trace context over OTLP | Accepted |
+| [0040](0040-fx-through-per-currency-positions-at-a-quoted-rate.md) | Exchanges go through per-currency FX positions at a short-lived quoted rate | Accepted |
+| [0041](0041-investing-at-quoted-prices-with-a-units-ledger.md) | Investing at quoted prices, money on the ledger, units in holdings | Accepted |
+| [0042](0042-online-checkout-with-mocked-3ds-and-network-tokens.md) | Online checkout on terminal sessions, mocked 3-D Secure, saved cards as network tokens | Accepted |

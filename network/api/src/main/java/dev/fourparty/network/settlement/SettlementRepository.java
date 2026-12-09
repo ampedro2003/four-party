@@ -51,36 +51,49 @@ public class SettlementRepository {
     /**
      * Takes every accepted, unsettled record into the cycle and fixes its fees: basis points of the
      * amount, rounded half up to a minor unit (amounts are positive, so integer division of
-     * {@code amount × bps + 5000} by 10 000 is half up).
+     * {@code amount × bps + 5000} by 10 000 is half up). Dispute records carry no interchange and no
+     * fees (ADR 0036).
      */
     int assignRecords(UUID cycleId, SettlementProperties rates) {
         int count = jdbc.update("""
                 UPDATE clearing_records SET cycle_id = ?,
-                    interchange_minor = (amount_minor * ? + 5000) / 10000,
-                    acquirer_fee_minor = (amount_minor * ? + 5000) / 10000,
-                    issuer_fee_minor = (amount_minor * ? + 5000) / 10000
+                    interchange_minor = CASE WHEN dispute_id IS NULL THEN (amount_minor * ? + 5000) / 10000 ELSE 0 END,
+                    acquirer_fee_minor = CASE WHEN dispute_id IS NULL THEN (amount_minor * ? + 5000) / 10000 ELSE 0 END,
+                    issuer_fee_minor = CASE WHEN dispute_id IS NULL THEN (amount_minor * ? + 5000) / 10000 ELSE 0 END
                 WHERE cycle_id IS NULL
                 """, cycleId, rates.interchangeBps(), rates.acquirerFeeBps(), rates.issuerFeeBps());
         jdbc.update("UPDATE settlement_cycles SET record_count = ? WHERE id = ?", count, cycleId);
         return count;
     }
 
-    /** Net positions per member and currency, from the cycle's records (ADR 0029). */
+    /**
+     * A record's amount and interchange as they settle: a refund, a chargeback and an arbitration ruled
+     * for the issuer flow back to the issuer, so they are negative; scheme fees stay positive (ADRs 0033,
+     * 0036). Records keep the magnitudes.
+     */
+    private static final String BACK = "type IN ('REFUND', 'CHARGEBACK', 'ARBITRATION')";
+
+    private static final String SIGNED_AMOUNT = "CASE WHEN " + BACK + " THEN -amount_minor ELSE amount_minor END";
+
+    private static final String SIGNED_INTERCHANGE =
+            "CASE WHEN " + BACK + " THEN -interchange_minor ELSE interchange_minor END";
+
+    /** Net positions per member and currency, from the cycle's records (ADRs 0029, 0033). */
     void insertPositions(UUID cycleId) {
         jdbc.update("""
                 INSERT INTO settlement_positions (cycle_id, member_id, role, currency, record_count, gross_minor,
                     interchange_minor, scheme_fee_minor, net_minor)
-                SELECT cycle_id, issuer_id, 'ISSUER', currency, count(*), sum(amount_minor), sum(interchange_minor),
-                    sum(issuer_fee_minor), -(sum(amount_minor) - sum(interchange_minor) + sum(issuer_fee_minor))
+                SELECT cycle_id, issuer_id, 'ISSUER', currency, count(*), sum(%1$s), sum(%2$s),
+                    sum(issuer_fee_minor), -(sum(%1$s) - sum(%2$s) + sum(issuer_fee_minor))
                 FROM clearing_records WHERE cycle_id = ? GROUP BY cycle_id, issuer_id, currency
-                """, cycleId);
+                """.formatted(SIGNED_AMOUNT, SIGNED_INTERCHANGE), cycleId);
         jdbc.update("""
                 INSERT INTO settlement_positions (cycle_id, member_id, role, currency, record_count, gross_minor,
                     interchange_minor, scheme_fee_minor, net_minor)
-                SELECT cycle_id, acquirer_id, 'ACQUIRER', currency, count(*), sum(amount_minor), sum(interchange_minor),
-                    sum(acquirer_fee_minor), sum(amount_minor) - sum(interchange_minor) - sum(acquirer_fee_minor)
+                SELECT cycle_id, acquirer_id, 'ACQUIRER', currency, count(*), sum(%1$s), sum(%2$s),
+                    sum(acquirer_fee_minor), sum(%1$s) - sum(%2$s) - sum(acquirer_fee_minor)
                 FROM clearing_records WHERE cycle_id = ? GROUP BY cycle_id, acquirer_id, currency
-                """, cycleId);
+                """.formatted(SIGNED_AMOUNT, SIGNED_INTERCHANGE), cycleId);
     }
 
     void enqueueIssuerReports(UUID cycleId, Instant now) {
@@ -205,16 +218,23 @@ public class SettlementRepository {
             long amountMinor,
             String currency,
             long interchangeMinor,
-            long schemeFeeMinor) {}
+            long schemeFeeMinor,
+            String type,
+            UUID disputeId) {}
 
-    /** The records behind a position, with the fee its member pays. */
+    /** The records behind a position, with the fee its member pays; amounts signed as they settle. */
     List<Line> lines(Position position) {
         String fee = position.role().equals("ISSUER") ? "c.issuer_fee_minor" : "c.acquirer_fee_minor";
         String member = position.role().equals("ISSUER") ? "c.issuer_id" : "c.acquirer_id";
         return jdbc.query(
                 """
-                SELECT c.id, c.acquirer_record_id, a.acquirer_message_id, c.authorization_id, c.amount_minor,
-                    c.currency, c.interchange_minor, %s AS fee
+                SELECT c.id, c.acquirer_record_id, a.acquirer_message_id, c.authorization_id,
+                    CASE WHEN c.type IN ('REFUND', 'CHARGEBACK', 'ARBITRATION') THEN -c.amount_minor
+                        ELSE c.amount_minor END AS amount_minor,
+                    c.currency,
+                    CASE WHEN c.type IN ('REFUND', 'CHARGEBACK', 'ARBITRATION') THEN -c.interchange_minor
+                        ELSE c.interchange_minor END AS interchange_minor,
+                    %s AS fee, c.type, c.dispute_id
                 FROM clearing_records c JOIN authorizations a ON a.id = c.authorization_id
                 WHERE c.cycle_id = ? AND %s = ? AND c.currency = ?
                 ORDER BY c.id
@@ -227,7 +247,9 @@ public class SettlementRepository {
                         rs.getLong("amount_minor"),
                         rs.getString("currency"),
                         rs.getLong("interchange_minor"),
-                        rs.getLong("fee")),
+                        rs.getLong("fee"),
+                        rs.getString("type"),
+                        rs.getObject("dispute_id", UUID.class)),
                 position.cycleId(),
                 position.memberId(),
                 position.currency());
@@ -237,7 +259,8 @@ public class SettlementRepository {
 
     /**
      * Claims due issuer reports with a lease, skipping any issuer whose clearing for that cycle is still
-     * undelivered: an issuer never gets a report naming records it hasn't received.
+     * undelivered, or whose dispute updates behind that cycle's records are (ADR 0036): an issuer never
+     * gets a report naming records it hasn't heard of.
      */
     List<DueReport> claimDue(Instant now, Instant leaseUntil, int limit) {
         return jdbc.query(
@@ -250,6 +273,9 @@ public class SettlementRepository {
                       AND NOT EXISTS (
                         SELECT 1 FROM clearing_records c JOIN issuer_clearing_batches b ON b.id = c.issuer_batch_id
                         WHERE c.cycle_id = xp.cycle_id AND c.issuer_id = xp.member_id AND b.status <> 'DELIVERED')
+                      AND NOT EXISTS (
+                        SELECT 1 FROM clearing_records c JOIN dispute_notifications d ON d.dispute_id = c.dispute_id
+                        WHERE c.cycle_id = xp.cycle_id AND c.issuer_id = xp.member_id AND d.status <> 'DELIVERED')
                     ORDER BY x.next_attempt_at LIMIT ? FOR UPDATE OF x SKIP LOCKED)
                 RETURNING o.id, o.position_id, m.code, o.attempts
                 """,

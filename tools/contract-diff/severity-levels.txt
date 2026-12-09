@@ -1,1 +1,2 @@
 response-property-enum-value-added WARN
+response-property-one-of-added WARN
