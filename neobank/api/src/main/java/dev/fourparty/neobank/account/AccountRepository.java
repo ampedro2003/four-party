@@ -38,6 +38,12 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
                     """, nativeQuery = true)
     boolean hasOperationsInProgress(@Param("userId") UUID userId);
 
+    /** Whether the user still holds any asset (N8): those must be sold before closing. */
+    @Query(
+            value = "select exists (select 1 from holdings where user_id = :userId and quantity > 0)",
+            nativeQuery = true)
+    boolean hasHoldings(@Param("userId") UUID userId);
+
     /** The next 11-digit account number for an IBAN. A sequence never hands out a number twice. */
     @Query(value = "select nextval('account_number_seq')", nativeQuery = true)
     long nextAccountNumber();

@@ -36,5 +36,9 @@ public enum TransactionType {
     /** The network ruled for the customer after arbitration: credited again. */
     CARD_ARBITRATION,
     /** An exchange between two of the customer's accounts (N7, ADR 0040), through the bank's FX positions. */
-    FX_EXCHANGE
+    FX_EXCHANGE,
+    /** Euros paid for an asset (N8, ADR 0041), into the bank's investment custody account. */
+    INVESTMENT_BUY,
+    /** Euros received for an asset sold, out of the bank's investment custody account. */
+    INVESTMENT_SELL
 }

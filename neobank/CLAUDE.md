@@ -26,6 +26,8 @@ whether a card payment is approved. Backend in `neobank/api/`, customer app in `
   forward-only until closed (docs/design/N6-disputes.md).
 - Accounts in other currencies and exchanges between a customer's own accounts, at a quoted rate,
   through per-currency FX positions (docs/design/N7-multi-currency-and-fx.md, ADR 0040).
+- Investing at mocked prices: quotes, orders and holdings, paid from the main account
+  (docs/design/N8-investing.md, ADR 0041).
 
 ## Does not know
 

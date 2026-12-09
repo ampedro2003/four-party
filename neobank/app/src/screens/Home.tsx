@@ -56,6 +56,12 @@ export function Home({ user }: { user: User }) {
             </span>
             Currencies
           </Link>
+          <Link to="/invest" className={h.action}>
+            <span className={h.actionIcon}>
+              <Icon name="arrowOut" />
+            </span>
+            Invest
+          </Link>
           <Link to="/cards" className={h.action}>
             <span className={h.actionIcon}>
               <Icon name="card" />
