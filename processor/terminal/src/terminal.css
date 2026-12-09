@@ -347,3 +347,29 @@ body {
     stroke-dashoffset: 0;
   }
 }
+
+/* The hosted checkout (ADR 0042): two fields side by side, saved cards, the save box, the code step. */
+.t-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.t-saved {
+  display: grid;
+  gap: 8px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.t-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.t-challenge {
+  text-align: left;
+}

@@ -39,11 +39,40 @@ neobank:
     jwt-secret: dev-only-jwt-secret-do-not-use-elsewhere-0123456789
     token-ttl: PT24H
   accounts:
-    # The account opened on approval; only it has an IBAN. Other currencies arrive in N7.
+    # The account opened on approval; only it has an IBAN. Other currencies are opened by the user (N7).
     main-currency: EUR
     # Fictional codes for the mocked Portuguese IBANs: PT kk 8888 0001 nnnnnnnnnnn cc.
     iban-bank-code: "8888"
     iban-branch-code: "0001"
+  fx:
+    # N7 (ADR 0040): the mocked market. Units per euro at the centre; the rates drift up to
+    # wobble either side over an hour. The supported currencies are these keys.
+    mid-rates:
+      EUR: 1
+      USD: 1.0850
+      GBP: 0.8420
+      CHF: 0.9410
+      JPY: 162.40
+    wobble: 0.003
+    # The customer's rate is the mid less this (0.50%); the bank keeps the difference.
+    spread-bps: 50
+    quote-ttl: PT30S
+    max-sell-eur: 10000
+  investing:
+    # N8 (ADR 0041): the mocked market. Euros per unit at the centre; prices drift up to wobble either
+    # side over an hour. Units are bought in fractions down to quantity-decimals.
+    assets:
+      BTC: { name: Bitcoin, kind: CRYPTO, centre: 61250.00, wobble: 0.04, spread-bps: 150, quantity-decimals: 8 }
+      ETH: { name: Ether, kind: CRYPTO, centre: 2410.00, wobble: 0.05, spread-bps: 150, quantity-decimals: 8 }
+      XAU: { name: Gold (troy ounce), kind: METAL, centre: 2385.40, wobble: 0.01, spread-bps: 50, quantity-decimals: 6 }
+      XAG: { name: Silver (troy ounce), kind: METAL, centre: 28.65, wobble: 0.015, spread-bps: 75, quantity-decimals: 6 }
+      AAPL: { name: Apple, kind: STOCK, centre: 212.30, wobble: 0.02, spread-bps: 25, quantity-decimals: 6 }
+      MSFT: { name: Microsoft, kind: STOCK, centre: 405.10, wobble: 0.02, spread-bps: 25, quantity-decimals: 6 }
+      NVDA: { name: NVIDIA, kind: STOCK, centre: 118.75, wobble: 0.03, spread-bps: 25, quantity-decimals: 6 }
+    quote-ttl: PT30S
+    # Per order, in euros: at least min (except selling a whole holding) and at most max.
+    min-order-eur: 1
+    max-order-eur: 10000
   verification:
     # The mocked identity check decides users who have been PENDING_VERIFICATION this long.
     delay: PT5S
@@ -101,6 +130,26 @@ neobank:
     late-answer: PT4S
 
 management:
+  # PL5 (ADR 0039): Prometheus scrapes /actuator/prometheus; every request is traced, and traces go
+  # over OTLP to MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT when it is set (Compose's
+  # observability profile). Metrics and logs are not pushed.
+  metrics:
+    distribution:
+      # Latency buckets, so Grafana can show percentiles across pods (PL5).
+      percentiles-histogram:
+        http.server.requests: true
+        http.client.requests: true
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  logging:
+    export:
+      otlp:
+        enabled: false
   endpoint:
     health:
       probes:
@@ -114,8 +163,8 @@ management:
   endpoints:
     web:
       exposure:
-        # Only the health endpoint is reachable over HTTP. It reports DOWN if Postgres is unreachable.
-        include: health
+        # Only health (and the probes) and the Prometheus scrape are reachable over HTTP. It reports DOWN if Postgres is unreachable.
+        include: health,prometheus
 
 server:
   # Stop taking new requests on SIGTERM, finish those in flight, then stop (PL4).

@@ -15,7 +15,7 @@ class TerminalRepository {
 
     private static final String COLUMNS = """
             id, merchant_id, amount_minor, currency, reference, return_url, status, attempts, paying_key,
-            payment_id, created_at, expires_at, updated_at
+            payment_id, created_at, expires_at, updated_at, channel, customer_ref
             """;
 
     private final JdbcTemplate jdbc;
@@ -51,13 +51,15 @@ class TerminalRepository {
             String currency,
             String reference,
             String returnUrl,
+            String channel,
+            String customerRef,
             Instant now,
             Instant expiresAt) {
         return jdbc.queryForObject(
                 """
                 INSERT INTO terminal_sessions (merchant_id, idempotency_key, request_fingerprint, amount_minor, currency,
-                    reference, return_url, created_at, expires_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    reference, return_url, channel, customer_ref, created_at, expires_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """,
                 UUID.class,
@@ -68,6 +70,8 @@ class TerminalRepository {
                 currency,
                 reference,
                 returnUrl,
+                channel,
+                customerRef,
                 Timestamp.from(now),
                 Timestamp.from(expiresAt),
                 Timestamp.from(now));
@@ -112,6 +116,18 @@ class TerminalRepository {
                 == 1;
     }
 
+    /**
+     * A wrong 3-D Secure code (ADR 0042) uses up an attempt, like a decline: the session closes after
+     * the last. Only an open, unexpired session; false otherwise (the caller says why).
+     */
+    boolean failChallenge(UUID id, int maxAttempts, Instant now) {
+        return jdbc.update("""
+                        UPDATE terminal_sessions SET attempts = attempts + 1, updated_at = ?,
+                            status = CASE WHEN attempts + 1 >= ? THEN 'CLOSED' ELSE status END
+                        WHERE id = ? AND status = 'OPEN' AND expires_at > ?
+                        """, Timestamp.from(now), maxAttempts, id, Timestamp.from(now)) == 1;
+    }
+
     /** OPEN → CLOSED once the session's time is up. */
     void closeExpired(UUID id, Instant now) {
         jdbc.update(
@@ -145,6 +161,8 @@ class TerminalRepository {
                 rs.getObject("payment_id", UUID.class),
                 rs.getTimestamp("created_at").toInstant(),
                 rs.getTimestamp("expires_at").toInstant(),
-                rs.getTimestamp("updated_at").toInstant());
+                rs.getTimestamp("updated_at").toInstant(),
+                rs.getString("channel"),
+                rs.getString("customer_ref"));
     }
 }

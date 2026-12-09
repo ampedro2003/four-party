@@ -1,16 +1,20 @@
 import { Navigate, Route, Routes } from "react-router";
 import type { Account, User } from "./api/client";
 import { ApiError } from "./api/client";
-import { useAccounts, useMe } from "./api/queries";
+import { mainAccount, useAccounts, useMe } from "./api/queries";
 import { AccountDetails } from "./screens/AccountDetails";
 import { AddMoney } from "./screens/AddMoney";
 import { CardDetails, Cards } from "./screens/Cards";
+import { Currencies } from "./screens/Currencies";
 import { DisputeDetails, Disputes, NewDispute } from "./screens/Disputes";
+import { Exchange } from "./screens/Exchange";
 import { Home } from "./screens/Home";
+import { Invest } from "./screens/Invest";
 import { LogIn } from "./screens/LogIn";
 import { Profile } from "./screens/Profile";
 import { SendMoney } from "./screens/SendMoney";
 import { SignUp } from "./screens/SignUp";
+import { Trade } from "./screens/Trade";
 import { Rejected, Verifying } from "./screens/Verifying";
 import { Welcome } from "./screens/Welcome";
 import { Withdraw } from "./screens/Withdraw";
@@ -79,6 +83,10 @@ function SignedIn() {
           <Route path="/cards" element={<Cards />} />
           <Route path="/cards/:cardId" element={<CardDetails />} />
           <Route path="/disputes" element={<Disputes />} />
+          <Route path="/currencies" element={<Currencies />} />
+          <Route path="/exchange" element={<Exchange />} />
+          <Route path="/invest" element={<Invest />} />
+          <Route path="/invest/:code" element={<Trade />} />
           <Route path="/disputes/new/:transactionId" element={<NewDispute />} />
           <Route path="/disputes/:disputeId" element={<DisputeDetails />} />
           <Route path="/profile" element={<Profile user={user} />} />
@@ -111,7 +119,7 @@ function SignedIn() {
 /** The money screens work on the main account; they wait for it (a skeleton) instead of guessing. */
 function WithMainAccount({ children }: { children: (account: Account) => React.ReactNode }) {
   const accounts = useAccounts();
-  const main = accounts.data?.data[0];
+  const main = mainAccount(accounts.data?.data);
   if (!main) {
     return (
       <Screen label="Loading">

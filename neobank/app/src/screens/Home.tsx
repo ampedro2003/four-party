@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import type { User } from "../api/client";
-import { useAccounts, useTransactions } from "../api/queries";
+import { mainAccount, useAccounts, useTransactions } from "../api/queries";
 import { ActivityList } from "../ui/Activity";
 import { Balance } from "../ui/Amount";
 import { EmptyIllustration, Icon, Logo, Notice, Screen, Skeleton, ui } from "../ui/components";
@@ -12,7 +12,7 @@ export function initials(user: User): string {
 
 export function Home({ user }: { user: User }) {
   const accounts = useAccounts({ live: true });
-  const main = accounts.data?.data[0];
+  const main = mainAccount(accounts.data?.data);
   const activity = useTransactions(main?.id, { live: true });
 
   return (
@@ -49,6 +49,18 @@ export function Home({ user }: { user: User }) {
               <Icon name="arrowOut" />
             </span>
             Withdraw
+          </Link>
+          <Link to="/currencies" className={h.action}>
+            <span className={h.actionIcon}>
+              <Icon name="arrowIn" />
+            </span>
+            Currencies
+          </Link>
+          <Link to="/invest" className={h.action}>
+            <span className={h.actionIcon}>
+              <Icon name="arrowOut" />
+            </span>
+            Invest
           </Link>
           <Link to="/cards" className={h.action}>
             <span className={h.actionIcon}>
