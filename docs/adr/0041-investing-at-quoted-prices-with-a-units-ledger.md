@@ -43,8 +43,11 @@ always equals its executed buys less its executed sells (tested after every test
 
 ## Consequences
 
-- Two orders racing on one holding: the guarded UPDATE lets exactly one take it; the other rolls back
+- Two orders racing on one holding take turns on the user's row (every order locks it while active,
+  as closing does), and the guarded UPDATE is the backstop: exactly one takes it; the other rolls back
   whole (`422 INSUFFICIENT_HOLDINGS`), its money untouched.
+- Assets are never removed from the configuration: a holding of an unknown asset could be neither
+  seen, sold nor closed. Delisting would need an operator's liquidation first.
 - Quantities are `numeric(30,10)` and travel as decimal strings, never floats; the app only uses
   floats to display prices.
 - Nothing models market hours, corporate actions, custody fees or tax; the mock market never closes.

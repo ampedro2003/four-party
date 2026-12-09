@@ -165,6 +165,77 @@ class InvestingTest {
     }
 
     @Test
+    void twoSellsOfOneHoldingAtOnceTakeItOnce() throws Exception {
+        BigDecimal quantity = buy("ETH", 3_000L);
+        List<String> quotes = List.of(
+                quote("ETH", "SELL", null, quantity.toPlainString()).get("id").asString(),
+                quote("ETH", "SELL", null, quantity.toPlainString()).get("id").asString());
+        long before = TestUsers.balance(api, user, eur);
+
+        List<CompletableFuture<HttpResponse<String>>> runs = new ArrayList<>();
+        for (String id : quotes) {
+            runs.add(CompletableFuture.supplyAsync(
+                    () -> order(id, UUID.randomUUID().toString())));
+        }
+        List<Integer> statuses = new ArrayList<>();
+        long received = 0;
+        for (CompletableFuture<HttpResponse<String>> run : runs) {
+            HttpResponse<String> response = run.get();
+            statuses.add(response.statusCode());
+            if (response.statusCode() == 201) {
+                received = ApiClient.json(response)
+                        .get("amount")
+                        .get("amountMinor")
+                        .asLong();
+            }
+        }
+
+        assertThat(statuses).containsExactlyInAnyOrder(201, 422);
+        assertThat(TestUsers.balance(api, user, eur)).isEqualTo(before + received);
+    }
+
+    @Test
+    void aSaleUnderTheMinimumIsOnlyEverTheWholeHolding() {
+        BigDecimal quantity = buy("BTC", 2_000L);
+        BigDecimal dust = new BigDecimal("0.00000001");
+        order(
+                quote("BTC", "SELL", null, quantity.subtract(dust).toPlainString())
+                        .get("id")
+                        .asString(),
+                UUID.randomUUID().toString());
+        String sweep =
+                quote("BTC", "SELL", null, dust.toPlainString()).get("id").asString();
+        BigDecimal more = buy("BTC", 2_000L);
+        long balance = TestUsers.balance(api, user, eur);
+
+        // The holding grew after the quote: the sale would now leave some behind, under the minimum.
+        assertProblem(order(sweep, UUID.randomUUID().toString()), 409, "QUOTE_EXPIRED");
+        JsonNode held = ApiClient.json(
+                        api.get("/v1/holdings").bearer(user.token()).send())
+                .get("data");
+        assertThat(new BigDecimal(held.get(0).get("quantity").asString())).isEqualByComparingTo(more.add(dust));
+        assertThat(TestUsers.balance(api, user, eur)).isEqualTo(balance);
+    }
+
+    @Test
+    void nothingSellsIntoAFrozenAccount() {
+        BigDecimal quantity = buy("XAU", 2_000L);
+        String sell =
+                quote("XAU", "SELL", null, quantity.toPlainString()).get("id").asString();
+        UUID account = PublicId.decode(PublicId.ACCOUNT, eur).orElseThrow();
+        jdbc.update("UPDATE accounts SET status = 'FROZEN' WHERE id = ?", account);
+        try {
+            assertProblem(order(sell, UUID.randomUUID().toString()), 409, "ACCOUNT_NOT_ACTIVE");
+        } finally {
+            jdbc.update("UPDATE accounts SET status = 'ACTIVE' WHERE id = ?", account);
+        }
+        JsonNode held = ApiClient.json(
+                        api.get("/v1/holdings").bearer(user.token()).send())
+                .get("data");
+        assertThat(new BigDecimal(held.get(0).get("quantity").asString())).isEqualByComparingTo(quantity);
+    }
+
+    @Test
     void aQuoteIsExecutedOnceAndARetryGetsTheSameAnswer() throws Exception {
         String id = quote("AAPL", "BUY", 1_500L, null).get("id").asString();
         String key = UUID.randomUUID().toString();
@@ -274,6 +345,7 @@ class InvestingTest {
         assertProblem(quoteResponse("AAPL", "BUY", null, "0.0000001"), 422, "AMOUNT_OUT_OF_RANGE");
         assertProblem(quoteResponse("BTC", "BUY", 9_000_000_000_000_000_000L, null), 422, "AMOUNT_OUT_OF_RANGE");
         assertProblem(quoteResponse("XAU", "BUY", null, "9999999999"), 422, "AMOUNT_OUT_OF_RANGE");
+        assertProblem(order("abc", UUID.randomUUID().toString()), 400, "VALIDATION_FAILED");
         assertThat(api.post("/v1/investment-quotes")
                         .bearer(user.token())
                         .body(quoteBody("BTC", "BUY", 1_000L, null))

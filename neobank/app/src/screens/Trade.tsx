@@ -30,7 +30,7 @@ export function Trade() {
   const asset = useAssets().data?.data.find((a) => a.code === code);
   const holding = useHoldings().data?.data.find((h) => h.asset === code);
   const account = mainAccount(useAccounts().data?.data);
-  const [side, setSide] = useState<Side>("BUY");
+  const [chosen, setSide] = useState<Side>("BUY");
   const [text, setText] = useState("");
   const [error, setError] = useState<string>();
   const quote = useInvestmentQuote();
@@ -39,6 +39,8 @@ export function Trade() {
   const locked = attempt.ambiguous;
   const shown: InvestmentQuote | undefined = locked ? attempt.attempt?.body : quote.data;
   const secondsLeft = useSecondsLeft(shown?.expiresAt);
+  // Locked on an attempt, the screen shows that attempt's side, whatever was picked before.
+  const side: Side = locked && shown ? shown.side : chosen;
   const [done, setDone] = useState<InvestmentOrder>();
 
   const ask = (body: { amountMinor?: number; quantity?: string }) => {
@@ -129,7 +131,7 @@ export function Trade() {
       </div>
       <form className={[ui.stack, ui.grow].join(" ")} onSubmit={price} noValidate>
         <MoneyInput
-          label={side === "BUY" ? "You pay" : "You get about"}
+          label={side === "BUY" ? "You pay" : "You get"}
           value={text}
           readOnly={locked}
           onChange={(value) => {
@@ -137,7 +139,9 @@ export function Trade() {
             setError(undefined);
             quote.reset();
           }}
-          available={side === "BUY" ? account?.balance : holding?.value}
+          // Selling, the market value isn't what a sale gets (the spread): "Sell all" is the way to
+          // sell everything, so no "available" figure invites typing it in.
+          available={side === "BUY" ? account?.balance : undefined}
           error={error}
         />
         {side === "SELL" && holding && !locked && (
