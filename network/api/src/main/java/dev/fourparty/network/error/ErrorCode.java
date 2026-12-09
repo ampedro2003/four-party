@@ -25,6 +25,8 @@ public enum ErrorCode {
     DISPUTE_EXCEEDS_CLEARED(HttpStatus.UNPROCESSABLE_ENTITY, "More than is left to dispute"),
     DISPUTES_NOT_SUPPORTED(HttpStatus.UNPROCESSABLE_ENTITY, "The acquirer doesn't take disputes yet"),
     INVALID_TRANSITION(HttpStatus.CONFLICT, "Not possible in the dispute's state"),
+    TOKEN_REQUEST_REUSED(HttpStatus.UNPROCESSABLE_ENTITY, "Token request id reused with another card"),
+    CARD_EXPIRED(HttpStatus.UNPROCESSABLE_ENTITY, "Card expired"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
 

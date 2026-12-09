@@ -1,0 +1,94 @@
+# PL4 (ADR 0038): every product on a kind cluster from platform/k8s, as the prod-like overlay runs
+# it (two of every serving pod), with the M1 checklist and then the rolling-restart check: payments
+# keep going while each API and page restarts, and not one request may fail.
+name: k8s
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'neobank/**'
+      - 'network/**'
+      - 'processor/**'
+      - 'merchant-demo/**'
+      - 'platform/k8s/**'
+      - 'tools/demo/m1_check.py'
+      - 'tools/k8s/**'
+      - '.github/workflows/k8s.yml'
+
+jobs:
+  rolling-deploys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Every overlay renders
+        run: for o in dev prod-like kind-ci; do kubectl kustomize "platform/k8s/overlays/$o" > /dev/null; done
+
+      - name: Build the images
+        run: |
+          set -e
+          build() { docker build -q -t "four-party/$1:dev" "$2" > /dev/null && echo "built $1"; }
+          build neobank-api neobank/api &
+          build network-api network/api &
+          build processor-api processor/api &
+          build cais-app neobank/app &
+          build terminal processor/terminal &
+          build dashboard processor/dashboard &
+          build till merchant-demo/till &
+          for job in $(jobs -p); do wait "$job"; done
+
+      - name: Start a kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: four-party
+          config: platform/k8s/kind.yaml
+
+      - name: Load the images into it
+        run: |
+          kind load docker-image --name four-party \
+            four-party/neobank-api:dev four-party/network-api:dev four-party/processor-api:dev \
+            four-party/cais-app:dev four-party/terminal:dev four-party/dashboard:dev four-party/till:dev
+
+      - name: Deploy the kind-ci overlay
+        run: |
+          kubectl apply -k platform/k8s/overlays/kind-ci
+          kubectl -n four-party rollout status statefulset --timeout=300s
+          kubectl -n four-party rollout status deployment --timeout=600s
+
+      - name: Wait for the host ports to serve
+        # A finished rollout says the pods are ready, not that the NodePort path from the runner
+        # (docker-proxy, kube-proxy, a pod on another node) is wired yet. Wait for it on both the
+        # IPv4 and the name the checks use, and show why if it never comes.
+        run: |
+          for port in 8080 8081 8082; do
+            for host in 127.0.0.1 localhost; do
+              ok=
+              for i in $(seq 90); do
+                if curl -fsS -o /dev/null "http://$host:$port/actuator/health/readiness"; then ok=1; break; fi
+                sleep 2
+              done
+              if [ -z "$ok" ]; then
+                echo "::error::$host:$port never answered"
+                curl -v "http://$host:$port/actuator/health/readiness" || true
+                exit 1
+              fi
+              echo "$host:$port serves"
+            done
+          done
+
+      - name: The M1 checklist, on Kubernetes
+        run: python3 tools/demo/m1_check.py
+
+      - name: Rolling restarts under load
+        run: python3 tools/k8s/rolling_check.py
+
+      - name: State and logs, if anything failed
+        if: failure()
+        run: |
+          kubectl -n four-party get pods -o wide
+          kubectl -n four-party get svc,endpointslices -o wide
+          kubectl -n four-party get events --sort-by=.lastTimestamp | tail -50
+          kubectl -n four-party logs -l app.kubernetes.io/part-of --all-containers --prefix --tail 150

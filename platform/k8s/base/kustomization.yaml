@@ -1,0 +1,8 @@
+# Every product, as plain manifests (ADR 0038). Overlays pick the namespace, image tags and sizes.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - neobank
+  - network
+  - processor
+  - merchant-demo

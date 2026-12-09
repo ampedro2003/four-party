@@ -58,8 +58,21 @@ public interface NetworkClient {
             String currency,
             long interchangeMinor,
             long schemeFeeMinor,
-            /** A refund line: its amount and interchange are negative (ADR 0033). */
-            boolean refund) {}
+            /** SALE, REFUND, CHARGEBACK, REPRESENTMENT, ARBITRATION, or a type added later. */
+            String type,
+            /** The network's dispute id ({@code dsp_…}) on a dispute line; null otherwise. */
+            String disputeId) {
+
+        /** A refund line: its amount and interchange are negative (ADR 0033). */
+        public boolean refund() {
+            return "REFUND".equals(type);
+        }
+
+        /** A dispute step: no interchange, no fees; CHARGEBACK and ARBITRATION negative (ADR 0036). */
+        public boolean dispute() {
+            return disputeId != null;
+        }
+    }
 
     record SettlementReport(
             String reportId,
@@ -81,4 +94,64 @@ public interface NetworkClient {
 
     /** One report with its lines; empty if the network didn't answer (or doesn't know it). */
     Optional<SettlementReport> settlementReport(String reportId);
+
+    // --- Disputes (ADR 0036): the network owns them; we poll their changes and answer.
+
+    /**
+     * A dispute as the network shows it to this acquirer (issuer-api.yaml {@code Dispute}).
+     * {@code originalMessageId} is our own message id for the sale's authorization.
+     */
+    record NetworkDispute(
+            String id,
+            String originalMessageId,
+            long amountMinor,
+            String currency,
+            String reasonCode,
+            String note,
+            String status,
+            String evidence,
+            String outcome,
+            String closedReason,
+            java.time.Instant respondBy,
+            long sequence,
+            java.time.Instant createdAt) {}
+
+    record DisputeChanges(List<NetworkDispute> disputes, long nextAfter) {}
+
+    /** This acquirer's disputes changed after {@code after}, oldest change first; empty if no answer. */
+    Optional<DisputeChanges> disputeChanges(long after, int limit);
+
+    /** What the network said to an answer (accept, represent). */
+    sealed interface DisputeAnswer permits DisputeDone, DisputeRefused, DisputeUnavailable {}
+
+    record DisputeDone(NetworkDispute dispute) implements DisputeAnswer {}
+
+    /** A 4xx: the network won't (409 INVALID_TRANSITION: the dispute moved on, or the deadline passed). */
+    record DisputeRefused(int status, String code) implements DisputeAnswer {}
+
+    /** No answer, a 5xx, or one we couldn't read: safe to try again. */
+    record DisputeUnavailable() implements DisputeAnswer {}
+
+    DisputeAnswer acceptDispute(String disputeId);
+
+    DisputeAnswer representDispute(String disputeId, String evidence);
+
+    // --- Network tokens (ADR 0042): how a customer's card is saved without keeping its number.
+
+    /** A token the network issued to this processor (acquirer.yaml {@code NetworkToken}). */
+    record NetworkToken(String id, String token, String last4, int expMonth, int expYear) {
+        @Override
+        public String toString() {
+            return "NetworkToken[" + id + ", ••" + last4 + "]";
+        }
+    }
+
+    /**
+     * A token for this card, once per {@code requestId} (the same id again returns the same token).
+     * Empty if the network didn't give one, for whatever reason: the card just isn't saved.
+     */
+    Optional<NetworkToken> provisionToken(String requestId, String pan, int expMonth, int expYear);
+
+    /** True once the network has deleted the token (or already had). */
+    boolean deleteToken(String tokenId);
 }

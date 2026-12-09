@@ -139,11 +139,18 @@ public class RegistryService {
 
     public record PutBinResult(BinRange bin, boolean created) {}
 
+    /** Reserved for network tokens (ADR 0042); kept in step with TokenVault.TOKEN_BIN. */
+    static final String TOKEN_BIN = "499999";
+
     @Transactional
     public PutBinResult putBin(String code, String prefix) {
         Member member = registry.lock(code).orElseThrow(RegistryService::notFound);
         if (!member.isIssuer()) {
             throw new ApiException(ErrorCode.NOT_AN_ISSUER, "Only issuers own BINs.");
+        }
+        // The network's own token range (ADR 0042): a card number in it would be taken for a token.
+        if (prefix.startsWith(TOKEN_BIN) || TOKEN_BIN.startsWith(prefix)) {
+            throw new ApiException(ErrorCode.BIN_OVERLAPS, prefix + " overlaps the network's token range.");
         }
         if (registry.insertBin(member.id(), prefix, clock.instant())) {
             return new PutBinResult(registry.findBin(prefix).orElseThrow(), true);
