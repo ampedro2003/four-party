@@ -55,7 +55,7 @@ Status values: `todo`, `in progress`, `done`.
 | PR5 | Clearing, settlement and payouts; reconcile with the network | done |
 | PR6 | Webhooks and refunds | done |
 | PR7 | Disputes | done |
-| PR8 | Online payments: hosted checkout, mocked 3-D Secure, network tokens | todo |
+| PR8 | Online payments: hosted checkout, mocked 3-D Secure, network tokens | done |
 
 ## Demo merchant
 
