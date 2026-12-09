@@ -30,6 +30,17 @@ const MESSAGES: Record<string, string> = {
   TOO_MANY_BANK_ACCOUNTS: "You can add up to 5 bank accounts. Remove one first.",
   OPERATIONS_IN_PROGRESS: "Some money is still on its way. Try again when it has arrived.",
   CURRENCY_MISMATCH: "This account holds a different currency.",
+  NOT_DISPUTABLE: "This payment can't be disputed. Only completed card payments can.",
+  DISPUTE_EXCEEDS_PAYMENT: "That's more than is left of this payment.",
+  INVALID_TRANSITION: "This dispute has moved on. Refresh to see where it stands.",
+  NETWORK_UNAVAILABLE: "Couldn't reach the card network. Try again in a moment.",
+  ACCOUNT_ALREADY_OPEN: "You already have an account in that currency.",
+  CURRENCY_NOT_SUPPORTED: "Cais doesn't hold that currency.",
+  QUOTE_EXPIRED: "That price has expired. Get a new one.",
+  QUOTE_ALREADY_USED: "That already went through.",
+  ASSET_NOT_SUPPORTED: "Cais doesn't trade that.",
+  INSUFFICIENT_HOLDINGS: "You don't hold that much.",
+  HOLDINGS_NOT_EMPTY: "Sell your investments before closing.",
   IDEMPOTENCY_KEY_REUSED:
     "An earlier request with these details may already have gone through. Check before trying again.",
 };

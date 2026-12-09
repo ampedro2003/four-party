@@ -28,6 +28,15 @@ public class PayoutController {
     public record PayoutPaymentResponse(
             String paymentId, Map<String, Object> amount, Map<String, Object> fee, Map<String, Object> net) {}
 
+    /** A refund deducted from the payout (ADR 0033): {@code amount} is what was given back, positive. */
+    public record PayoutRefundResponse(String refundId, String paymentId, Map<String, Object> amount) {}
+
+    /**
+     * A dispute step in the payout (PR7): {@code amount} is signed as it moved the merchant's money,
+     * negative for a chargeback or an arbitration, positive for a representment.
+     */
+    public record PayoutDisputeResponse(String disputeId, String paymentId, String type, Map<String, Object> amount) {}
+
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PayoutResponse(
             String id,
@@ -38,9 +47,20 @@ public class PayoutController {
             String businessDate,
             String createdAt,
             String paidAt,
-            List<PayoutPaymentResponse> payments) {
+            Map<String, Object> carriedOver,
+            List<PayoutPaymentResponse> payments,
+            List<PayoutRefundResponse> refunds,
+            List<PayoutDisputeResponse> disputes) {
 
         static PayoutResponse from(SettlementService.Payout p, List<PayoutPaymentResponse> payments) {
+            return from(p, payments, null, null);
+        }
+
+        static PayoutResponse from(
+                SettlementService.Payout p,
+                List<PayoutPaymentResponse> payments,
+                List<PayoutRefundResponse> refunds,
+                List<PayoutDisputeResponse> disputes) {
             return new PayoutResponse(
                     PublicId.encode(PublicId.PAYOUT, p.id()),
                     p.status(),
@@ -50,7 +70,10 @@ public class PayoutController {
                     p.businessDate().toString(),
                     ApiTime.format(p.createdAt()),
                     p.paidAt() == null ? null : ApiTime.format(p.paidAt()),
-                    payments);
+                    p.carriedMinor() == 0 ? null : money(p.carriedMinor(), p.currency()),
+                    payments,
+                    refunds,
+                    disputes);
         }
     }
 
@@ -68,14 +91,31 @@ public class PayoutController {
         UUID payoutId = PublicId.decode(PublicId.PAYOUT, id).orElseThrow(PayoutController::notFound);
         SettlementService.Payout payout =
                 settlement.payout(merchant(http).id(), payoutId).orElseThrow(PayoutController::notFound);
-        List<PayoutPaymentResponse> payments = settlement.payoutPayments(payoutId).stream()
+        List<SettlementService.PayoutPayment> lines = settlement.payoutPayments(payoutId);
+        List<PayoutPaymentResponse> payments = lines.stream()
+                .filter(l -> l.refundId() == null && l.disputeId() == null)
                 .map(l -> new PayoutPaymentResponse(
                         PublicId.encode(PublicId.PAYMENT, l.paymentId()),
                         money(l.amountMinor(), payout.currency()),
                         money(l.feeMinor(), payout.currency()),
                         money(l.amountMinor() - l.feeMinor(), payout.currency())))
                 .toList();
-        return PayoutResponse.from(payout, payments);
+        List<PayoutRefundResponse> refunds = lines.stream()
+                .filter(l -> l.refundId() != null)
+                .map(l -> new PayoutRefundResponse(
+                        PublicId.encode(PublicId.REFUND, l.refundId()),
+                        PublicId.encode(PublicId.PAYMENT, l.paymentId()),
+                        money(-l.amountMinor(), payout.currency())))
+                .toList();
+        List<PayoutDisputeResponse> disputes = lines.stream()
+                .filter(l -> l.disputeId() != null)
+                .map(l -> new PayoutDisputeResponse(
+                        PublicId.encode(PublicId.DISPUTE, l.disputeId()),
+                        PublicId.encode(PublicId.PAYMENT, l.paymentId()),
+                        l.type(),
+                        money(l.amountMinor(), payout.currency())))
+                .toList();
+        return PayoutResponse.from(payout, payments, refunds, disputes);
     }
 
     private static Map<String, Object> money(long amountMinor, String currency) {

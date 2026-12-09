@@ -1,0 +1,85 @@
+# neobank's API. Rolling updates add a pod before removing one (maxUnavailable 0), and a pod gets
+# traffic only once ready (its database reachable). On the way out: preStop waits while the endpoint
+# is removed everywhere, then SIGTERM starts Spring's graceful shutdown (ADR 0038).
+apiVersion: v1
+kind: Service
+metadata:
+  name: neobank
+  labels:
+    app.kubernetes.io/name: neobank
+    app.kubernetes.io/part-of: neobank
+spec:
+  selector:
+    app.kubernetes.io/name: neobank
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: neobank
+  labels:
+    app.kubernetes.io/name: neobank
+    app.kubernetes.io/part-of: neobank
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: neobank
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: neobank
+        app.kubernetes.io/part-of: neobank
+    spec:
+      # preStop (10 s) + Spring's shutdown phase (20 s) + margin.
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: api
+          image: four-party/neobank-api
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: SPRING_DATASOURCE_URL
+              value: jdbc:postgresql://neobank-db:5432/neobank
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef: {name: neobank-db, key: username}
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: neobank-db, key: password}
+            # Pooled connections to a pod that is going away are dropped sooner than the JDK's 30 s.
+            - name: JAVA_TOOL_OPTIONS
+              value: -Djdk.httpclient.keepalive.timeout=5
+            - name: NEOBANK_DISPUTES_NETWORK_URL
+              value: http://network:8081
+          startupProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 2
+            failureThreshold: 90
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: http}
+            periodSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 768Mi}

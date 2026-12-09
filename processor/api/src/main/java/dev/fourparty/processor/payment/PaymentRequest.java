@@ -9,7 +9,11 @@ public record PaymentRequest(
         int expYear,
         String cvv,
         String entryMode,
-        String reference) {
+        String reference,
+        /** How the hosted checkout authenticated the cardholder (ADR 0042); null otherwise. */
+        String authentication,
+        /** Whether the checkout's attempt asked to save the card: part of the attempt (ADR 0042). */
+        boolean saveCard) {
 
     @Override
     public String toString() {

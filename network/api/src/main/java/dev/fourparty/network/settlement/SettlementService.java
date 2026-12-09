@@ -157,7 +157,8 @@ public class SettlementService {
             Money amount,
             Money interchange,
             Money schemeFee,
-            String type) {}
+            String type,
+            String disputeId) {}
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     public record Report(
@@ -189,7 +190,8 @@ public class SettlementService {
                                 new Money(l.amountMinor(), l.currency()),
                                 new Money(l.interchangeMinor(), l.currency()),
                                 new Money(l.schemeFeeMinor(), l.currency()),
-                                l.type()))
+                                l.type(),
+                                l.disputeId() == null ? null : PublicId.encode(PublicId.DISPUTE, l.disputeId())))
                         .toList();
         return new Report(
                 PublicId.encode(PublicId.REPORT, p.id()),

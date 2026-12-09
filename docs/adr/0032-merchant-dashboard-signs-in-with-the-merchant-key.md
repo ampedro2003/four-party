@@ -30,7 +30,9 @@ Option 2.
 - Signing in checks the key with `GET /v1/merchant`. A `401` on any later call signs out and
   forgets the key.
 - It reads only: no capture, refund or cancel buttons. Everything it shows comes from the public
-  merchant API, so it adds no endpoint and no contract change.
+  merchant API, so it adds no endpoint and no contract change. *Amended 2026-12-08 (PR6, M3):* it
+  can refund a captured payment (`POST /v1/payments/{id}/refunds`, one idempotency key per refund
+  form, so a retry never refunds twice) and lists refunds. Capture and cancel stay with the till.
 - What a merchant sees, per payment: Authorized, Captured, Settling (accepted for clearing), Not
   settled (rejected for clearing, with the reason), Settled. "Settling" is the sum of captured
   payments not yet settled or rejected; payouts are listed newest first, and each opens to its
