@@ -50,3 +50,11 @@ cpu"), so a rollout never finished; the `kind-ci` overlay requests 125m instead,
 The rolling check also funds its customer with €1,000 and paces its two workers, so five rollouts
 don't spend the balance before they end.
 
+
+A graceful shutdown finishes the requests in flight, but it can't stop a client sending its next request
+over a pooled keep-alive connection to the pod at the moment that pod closes it. The processor saw
+that as "no answer" (`NETWORK_UNAVAILABLE`), about once per run once PL5's tracing slowed each call
+a little. The processor's network client now sends a call again, once, when the connection fails
+without a timeout. That is safe because every acquirer call is a resend-safe message (same id, same
+answer, never a second hold). A timeout still goes to the payment's own timeout handling.
+`HttpNetworkClientTest` resets the first connection and expects the answer.
