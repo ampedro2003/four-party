@@ -2,12 +2,16 @@ package dev.fourparty.processor.payment;
 
 import dev.fourparty.processor.merchant.Merchant;
 import dev.fourparty.processor.web.ApiTime;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.java11.instrument.binder.jdk.MicrometerHttpClient;
+import io.micrometer.observation.ObservationRegistry;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -33,11 +37,28 @@ public class HttpNetworkClient implements NetworkClient {
     private final Clock clock;
     private final HttpClient http;
 
-    HttpNetworkClient(NetworkProperties properties, JsonMapper json, Clock clock) {
+    HttpNetworkClient(
+            NetworkProperties properties,
+            JsonMapper json,
+            Clock clock,
+            ObservationRegistry observations,
+            MeterRegistry meters) {
         this.properties = properties;
         this.json = json;
         this.clock = clock;
-        this.http = HttpClient.newBuilder().connectTimeout(properties.timeout()).build();
+        this.http = observed(
+                HttpClient.newBuilder().connectTimeout(properties.timeout()).build(), observations, meters);
+    }
+
+    /**
+     * Traced and timed (PL5, ADR 0039): each call is a span whose context goes out as {@code traceparent},
+     * so one trace follows a payment across products. Metrics name the path with ids collapsed.
+     */
+    static HttpClient observed(HttpClient http, ObservationRegistry observations, MeterRegistry meters) {
+        return MicrometerHttpClient.instrumentationBuilder(http, meters)
+                .observationRegistry(observations)
+                .uriMapper(request -> request.uri().getPath().replaceAll("/(?=[^/]{8,})[^/]*[0-9][^/]*", "/{id}"))
+                .build();
     }
 
     @Override
@@ -247,6 +268,63 @@ public class HttpNetworkClient implements NetworkClient {
                 disputeId);
     }
 
+    @Override
+    public Optional<NetworkToken> provisionToken(String requestId, String pan, int expMonth, int expYear) {
+        HttpRequest request = post(
+                        "/v1/network-tokens",
+                        Map.of("requestId", requestId, "pan", pan, "expMonth", expMonth, "expYear", expYear))
+                .build();
+        try {
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200 && response.statusCode() != 201) {
+                log.warn("Network answered {} to a token request {}", response.statusCode(), requestId);
+                return Optional.empty();
+            }
+            JsonNode t = json.readTree(response.body());
+            return Optional.of(new NetworkToken(
+                    t.get("id").asString(),
+                    t.get("token").asString(),
+                    t.get("last4").asString(),
+                    t.get("expMonth").asInt(),
+                    t.get("expYear").asInt()));
+        } catch (IOException | RuntimeException e) {
+            log.warn("No usable answer from the network to token request {}: {}", requestId, e.toString());
+            return Optional.empty();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public boolean deleteToken(String tokenId) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(
+                        properties.url() + "/v1/network-tokens/" + URLEncoder.encode(tokenId, StandardCharsets.UTF_8)))
+                .timeout(properties.timeout())
+                .header("Authorization", "Bearer " + properties.key())
+                .DELETE()
+                .build();
+        try {
+            int status =
+                    http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+            if (status == 404) {
+                // The network has no such token of ours: it pays for nothing, which is what deleting wants.
+                log.warn("Network doesn't know token {}; counting it as deleted", tokenId);
+                return true;
+            }
+            if (status != 200) {
+                log.warn("Network answered {} to deleting token {}", status, tokenId);
+            }
+            return status == 200;
+        } catch (IOException | RuntimeException e) {
+            log.warn("No answer from the network to deleting token {}: {}", tokenId, e.toString());
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     /** Like {@link #send}, but keeps a 4xx's problem code: the merchant is told why the network refused. */
     private DisputeAnswer answer(HttpRequest.Builder builder, String disputeId) {
         HttpRequest request = builder.build();
@@ -342,7 +420,7 @@ public class HttpNetworkClient implements NetworkClient {
         HttpRequest request = builder.build();
         String path = request.uri().getPath();
         try {
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = sendOnce(request, path, messageId);
             if (response.statusCode() != 200) {
                 log.warn("Network answered {} to {} {}", response.statusCode(), path, messageId);
                 return new Reply(response.statusCode(), Optional.empty());
@@ -354,6 +432,25 @@ public class HttpNetworkClient implements NetworkClient {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new Reply(0, Optional.empty());
+        }
+    }
+
+    /**
+     * One call, sent again once if the connection failed without a timeout: a pooled keep-alive
+     * connection to a network pod that is shutting down (a rolling deploy, ADR 0038) is reset under
+     * the next request. Every call here is safe to resend (acquirer.yaml: same message id, same
+     * answer, never a second hold), so the resend can only make the answer arrive. A timeout is not
+     * resent here: the payment's own timeout handling decides.
+     */
+    private HttpResponse<String> sendOnce(HttpRequest request, String path, String messageId)
+            throws IOException, InterruptedException {
+        try {
+            return http.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (HttpTimeoutException e) {
+            throw e;
+        } catch (IOException e) {
+            log.info("Connection to the network failed on {} {} ({}); sending it again", path, messageId, e.toString());
+            return http.send(request, HttpResponse.BodyHandlers.ofString());
         }
     }
 

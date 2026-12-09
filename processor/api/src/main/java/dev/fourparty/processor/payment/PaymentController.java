@@ -87,7 +87,9 @@ public class PaymentController {
             String settledAt,
             Map<String, Object> refundedAmount,
             /** What disputes the merchant hasn't won hold of it (since 1.5.0); absent when none. */
-            Map<String, Object> disputedAmount) {
+            Map<String, Object> disputedAmount,
+            /** How an online payment's cardholder was authenticated (since 1.6.0); absent otherwise. */
+            String authentication) {
 
         public static PaymentResponse from(Payment p) {
             return new PaymentResponse(
@@ -114,7 +116,8 @@ public class PaymentController {
                             : Map.of("amountMinor", p.refundedAmountMinor(), "currency", p.currency()),
                     p.disputedAmountMinor() == 0
                             ? null
-                            : Map.of("amountMinor", p.disputedAmountMinor(), "currency", p.currency()));
+                            : Map.of("amountMinor", p.disputedAmountMinor(), "currency", p.currency()),
+                    p.authentication());
         }
     }
 
@@ -125,7 +128,7 @@ public class PaymentController {
             @Valid @RequestBody CreatePaymentRequest body) {
         String key = requireKey(idempotencyKey);
         CardBody card = body.card();
-        if (!luhn(card.number())) {
+        if (!luhn(card.number()) || isNetworkToken(card.number())) {
             throw new ApiException(
                     ErrorCode.VALIDATION_FAILED,
                     "The card number is not valid.",
@@ -145,7 +148,9 @@ public class PaymentController {
                 card.expYear(),
                 card.cvv(),
                 body.entryMode(),
-                body.reference());
+                body.reference(),
+                null,
+                false);
         PaymentService.Result created = payments.authorize(merchant(http), key, request);
         ResponseEntity.BodyBuilder response = ResponseEntity.status(HttpStatus.CREATED);
         if (created.replayed()) {
@@ -223,6 +228,19 @@ public class PaymentController {
                     "Idempotency-Key can't start with \"" + PaymentService.RESERVED_KEY_PREFIX + "\" (reserved).");
         }
         return key;
+    }
+
+    /** The network's token range (ADR 0042): what we pay saved cards with, never a number to accept. */
+    public static final String NETWORK_TOKEN_BIN = "499999";
+
+    /**
+     * A network token is bound to this processor, not to a merchant: one typed in would pay with
+     * whichever merchant's saved card it is. Tokens are only ever used from the merchant's own saved
+     * cards (ADR 0042), so a number in their range is refused like an invalid one.
+     */
+    public static boolean isNetworkToken(String number) {
+        // The network's own test (acquirer.yaml): 16 digits in its range.
+        return number.length() == 16 && number.startsWith(NETWORK_TOKEN_BIN);
     }
 
     /** The Luhn check digit every card number carries. */

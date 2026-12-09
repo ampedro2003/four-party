@@ -33,4 +33,20 @@ class HealthSmokeTest {
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.body()).contains("\"status\":\"UP\"");
     }
+
+    /** The probes Kubernetes uses (PL4, ADR 0038); readiness includes the database. */
+    @Test
+    void servesTheKubernetesProbes() throws Exception {
+        for (String probe : new String[] {"liveness", "readiness"}) {
+            HttpRequest request = HttpRequest.newBuilder(
+                            URI.create("http://localhost:" + port + "/actuator/health/" + probe))
+                    .GET()
+                    .build();
+
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+
+            assertThat(response.statusCode()).as(probe).isEqualTo(200);
+            assertThat(response.body()).as(probe).contains("\"status\":\"UP\"");
+        }
+    }
 }
