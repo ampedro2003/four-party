@@ -58,9 +58,14 @@
   }
 }
 
+/* Six actions don't fit one row on a phone, and .hero centres and clips what overflows (both ends
+   disappear): three to a row, always inside the card. */
 .actions {
-  display: flex;
-  gap: var(--space-5);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-5);
+  width: 100%;
+  max-width: 22rem;
   margin-top: var(--space-4);
 }
 
