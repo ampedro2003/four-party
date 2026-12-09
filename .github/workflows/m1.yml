@@ -1,7 +1,8 @@
-# The M1 "tap to pay", M2 "money moves", M3 "merchant-ready" and M6 "disputes" demos end to end,
+# The M1 "tap to pay", M2 "money moves", M3 "merchant-ready", M6 "disputes", M7 "full neobank" and
+# M8 "online payments" demos end to end,
 # with the PL5 observability overlay (one payment, one trace across products)
 # (docs/milestones/): every product built from this commit and started in Compose, then
-# tools/demo/m1_check.py, m2_check.py, m3_check.py and m6_check.py walk the
+# tools/demo/m1_check.py, m2_check.py, m3_check.py, m6_check.py, m7_check.py and m8_check.py walk the
 # checklists through their public faces (the till's proxy, the terminal API, the Cais API, the
 # processor's and network's APIs). Each product's own workflow tests
 # it alone with the others faked; this one tests them together.
@@ -46,6 +47,12 @@ jobs:
 
       - name: The M6 checklist
         run: python3 tools/demo/m6_check.py
+      - name: The M7 checklist
+        run: python3 tools/demo/m7_check.py
+        env:
+          COMPOSE_PROJECT: m1
+      - name: The M8 checklist
+        run: python3 tools/demo/m8_check.py
         env:
           COMPOSE_PROJECT: m1
 

@@ -145,8 +145,10 @@ public class AuthorizationService {
         if (YearMonth.now(clock.withZone(BANK_DAY)).isAfter(YearMonth.of(card.expYear(), card.expMonth()))) {
             return EXPIRED_CARD;
         }
+        // Card-not-present needs the CVV, unless the network vouches for the acquirer's network token
+        // (ADR 0042): the acquirer kept a token, never the card or its code.
         if (message.cvv() == null
-                ? message.cardNotPresent()
+                ? message.cardNotPresent() && !message.tokenized()
                 : !cards.cvvMatches(message.pan(), card.expMonth(), card.expYear(), message.cvv())) {
             return WRONG_CVV;
         }
@@ -311,22 +313,24 @@ public class AuthorizationService {
      */
     private String requestHash(AuthorizationMessage m) {
         String canonical = String.join(
-                "|",
-                m.messageId(),
-                m.stan(),
-                m.rrn(),
-                m.acquirerId(),
-                cards.hash(m.pan()),
-                String.valueOf(m.expMonth()),
-                String.valueOf(m.expYear()),
-                m.cvv() == null ? "no-cvv" : "cvv", // only whether one came: nothing derived from a CVV is kept
-                String.valueOf(m.amountMinor()),
-                m.currency(),
-                m.entryMode(),
-                m.merchantName(),
-                m.mcc(),
-                m.merchantCity(),
-                m.merchantCountry());
+                        "|",
+                        m.messageId(),
+                        m.stan(),
+                        m.rrn(),
+                        m.acquirerId(),
+                        cards.hash(m.pan()),
+                        String.valueOf(m.expMonth()),
+                        String.valueOf(m.expYear()),
+                        m.cvv() == null ? "no-cvv" : "cvv", // only whether one came: nothing derived from a CVV is kept
+                        String.valueOf(m.amountMinor()),
+                        m.currency(),
+                        m.entryMode(),
+                        m.merchantName(),
+                        m.mcc(),
+                        m.merchantCity(),
+                        m.merchantCountry())
+                // Only a tokenized message adds a part, so hashes stored before ADR 0042 still match.
+                + (m.tokenized() ? "|tokenized" : "");
         try {
             return HexFormat.of()
                     .formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8)));

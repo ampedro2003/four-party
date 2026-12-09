@@ -64,6 +64,11 @@ processor:
     # so a dispute line never names a dispute we haven't heard of.
     poll-enabled: true
     poll-interval: ${PROCESSOR_DISPUTES_POLL_INTERVAL:PT5S}
+  checkout:
+    # The hosted checkout's mocked 3-D Secure (ADR 0042): online payments from €30 are challenged, and
+    # the "code sent to the cardholder" is this one. Development value, as everything here.
+    challenge-from-minor: 3000
+    challenge-code: "123456"
   webhooks:
     # Deliveries to merchants' endpoints (ADR 0034): checked every second, 10 s per attempt, retried
     # after 5 s doubling up to an hour, 12 attempts (about 4 hours) before giving up.

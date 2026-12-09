@@ -71,14 +71,18 @@ class LedgerInvariantsTest {
         // exactly what the bank's internal accounts together are short (funding, in transit, card
         // holds, ...). One statement, so one snapshot: background jobs (withdrawals, verification)
         // post transactions while tests run, and two separate queries could see different moments.
-        Long total = jdbc.queryForObject("""
-                SELECT (SELECT coalesce(sum(balance_minor), 0) FROM accounts WHERE kind = 'CUSTOMER')
-                     + (SELECT coalesce(sum(e.amount_minor), 0)
-                        FROM ledger_entries e JOIN accounts a ON a.id = e.account_id
-                        WHERE a.kind = 'INTERNAL' AND e.currency = 'EUR')
-                """, Long.class);
+        // Per currency (N7): an exchange moves money between currencies only through the bank's FX
+        // positions, which are internal accounts, so each currency balances on its own.
+        java.util.List<String> unbalanced = jdbc.queryForList("""
+                SELECT currency FROM (
+                    SELECT currency, balance_minor AS amount FROM accounts WHERE kind = 'CUSTOMER'
+                    UNION ALL
+                    SELECT e.currency, e.amount_minor FROM ledger_entries e
+                    JOIN accounts a ON a.id = e.account_id WHERE a.kind = 'INTERNAL') money
+                GROUP BY currency HAVING sum(amount) <> 0
+                """, String.class);
 
-        assertThat(total).isZero();
+        assertThat(unbalanced).isEmpty();
     }
 
     @Test

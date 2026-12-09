@@ -135,4 +135,23 @@ public interface NetworkClient {
     DisputeAnswer acceptDispute(String disputeId);
 
     DisputeAnswer representDispute(String disputeId, String evidence);
+
+    // --- Network tokens (ADR 0042): how a customer's card is saved without keeping its number.
+
+    /** A token the network issued to this processor (acquirer.yaml {@code NetworkToken}). */
+    record NetworkToken(String id, String token, String last4, int expMonth, int expYear) {
+        @Override
+        public String toString() {
+            return "NetworkToken[" + id + ", ••" + last4 + "]";
+        }
+    }
+
+    /**
+     * A token for this card, once per {@code requestId} (the same id again returns the same token).
+     * Empty if the network didn't give one, for whatever reason: the card just isn't saved.
+     */
+    Optional<NetworkToken> provisionToken(String requestId, String pan, int expMonth, int expYear);
+
+    /** True once the network has deleted the token (or already had). */
+    boolean deleteToken(String tokenId);
 }

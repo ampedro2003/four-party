@@ -41,6 +41,8 @@ From `processor/terminal/` (the hosted virtual terminal page, ADR 0026):
 
 - `pnpm dev`: serves the page on 5174 and forwards `/terminal` to the processor on 8082
   (`PROCESSOR_URL` overrides it). Open the `url` that `POST /v1/terminal-sessions` returns.
+  With `channel: ONLINE` it is the hosted checkout (ADR 0042): card with CVV, the mocked 3-D Secure
+  code from €30 (`123456` in development), and saved cards for a `customerRef`.
 - `pnpm gen:api`: regenerates `src/api/schema.ts` from `contracts/processor/v1/terminal.yaml`.
 - `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm build`: what CI runs.
 
