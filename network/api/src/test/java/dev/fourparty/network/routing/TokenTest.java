@@ -131,6 +131,17 @@ class TokenTest {
         assertThat(issuer.received).isEmpty();
     }
 
+    @Test
+    void noIssuerCanRegisterABinInTheTokenRange() {
+        int n = ThreadLocalRandom.current().nextInt(1_000_000);
+        operator("/v1/members/iss-r" + n, """
+                {"name": "Issuer", "role": "ISSUER", "endpoint": "%s", "outboundKey": "issuer-outbound-key-0123"}
+                """.formatted(issuer.endpoint()));
+        for (String prefix : new String[] {"499999", "49999912"}) {
+            assertProblem(operator("/v1/members/iss-r" + n + "/bins/" + prefix, null), 409, "BIN_OVERLAPS");
+        }
+    }
+
     // --- Helpers
 
     private HttpResponse<String> provision(String key, String requestId, String number) {

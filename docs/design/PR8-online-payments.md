@@ -71,3 +71,44 @@ It builds on terminal sessions ([PR3](PR3-virtual-terminal.md), ADR 0026), payme
   - the network down while saving, then the replay saves.
 - **Terminal page:** the code step resends the same key; saved cards pay by id.
 - **Till:** online order; ship and capture once; the proxy allows capture only.
+
+## Reviews
+
+**Money review.** No double charge, duplicate capture or lost capture, and no way to pay with another
+merchant's, customer's or acquirer's token. Fixed:
+
+- **Must fix:**
+  - **Problem:** a retry rechecked the saved card before replaying. A lost reply plus a deleted card
+    told a charged customer the payment had failed.
+  - **Fix:** the attempt's earlier payment, if any, is found first. A replay is rebuilt from it: the
+    saved card regardless of its status, and the `authentication` it was made with, so a changed
+    threshold doesn't break it either.
+- **Should fix:**
+  - **Problem:** the network re-resolved a token on every resend. A token deleted while its
+    authorization was in flight would have been forwarded to the issuer as a number.
+  - **Fix:** a resend of a message already received resolves the token as it was (still only for its
+    own acquirer).
+- **`saveCard`** is now part of the attempt (in the payment fingerprint): a retry can't save a card
+  the first try didn't ask to.
+- **A failure while saving** is logged, never an error on an approved payment.
+- **Saving** works for any approved payment (`CAPTURED` too), so a retry after the shop shipped still
+  saves.
+- **BIN registration** refuses prefixes overlapping `499999`.
+- **The attempt limit** is one constant.
+
+**Contract review.** Compatible (additive). Fixed:
+
+- Deleting a token the network no longer has (`404`) counts as deleted, so a saved card can't get
+  stuck undeletable.
+- The issuer rollout of `tokenized` is documented, like a new `entryMode`. The CVV descriptions name
+  the token exception.
+- `challengeCode` and the Idempotency-Key are documented: same key after either error, the code isn't
+  part of the request, neither error stores the key.
+- Token numbers are refused as card numbers, documented, and the check matches the network's
+  (16 digits).
+- The token range is reserved in the registry (operator.yaml 1.3.0).
+- Exact `ntk_`/`sc_` id patterns. `requestId` uses `AcquirerMessageId`.
+- Expiry mismatch (`14`), replay as `200`, and retry guidance documented for tokens.
+- The threshold is described as minor units of the session's currency.
+- `channel` is an enum in terminal.yaml. The till's ship step names the payment's status.
+- Saved cards: at most 50 per customer listed, documented (no paging).

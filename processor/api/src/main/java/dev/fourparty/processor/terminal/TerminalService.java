@@ -149,9 +149,11 @@ public class TerminalService {
         String attempt = sha256(pageKey);
         String paymentKey = paymentKey(id, attempt);
         TerminalSession session = sessions.find(id).orElseThrow(TerminalService::notFound);
-        PaymentRequest request = request(merchant, session, method, saveCard);
-        boolean happened = payments.findByKey(merchant, paymentKey).isPresent();
-        if (request.authentication() != null && request.authentication().equals("CHALLENGED") && !happened) {
+        // An attempt that already reached the network is replayed as it was made: the saved card even
+        // if deleted since, the authentication it had, and no code asked again.
+        Optional<Payment> happened = payments.findByKey(merchant, paymentKey);
+        PaymentRequest request = request(merchant, session, method, saveCard, happened);
+        if ("CHALLENGED".equals(request.authentication()) && happened.isEmpty()) {
             authenticateCardholder(merchant, id, attempt, challengeCode);
         }
         boolean proceed = Boolean.TRUE.equals(transactions.execute(status -> claim(merchant, id, attempt, paymentKey)));
@@ -188,10 +190,13 @@ public class TerminalService {
      * take: in person, a card read by CHIP or CONTACTLESS; online, a card typed in with its security
      * code (ECOMMERCE), or one of the customer's saved cards; saving only a typed card, for a customer.
      */
-    private PaymentRequest request(Merchant merchant, TerminalSession session, Method method, boolean saveCard) {
-        String authentication = !session.online()
-                ? null
-                : session.amountMinor() >= checkout.challengeFromMinor() ? "CHALLENGED" : "FRICTIONLESS";
+    private PaymentRequest request(
+            Merchant merchant, TerminalSession session, Method method, boolean saveCard, Optional<Payment> earlier) {
+        String authentication = earlier.isPresent()
+                ? earlier.get().authentication()
+                : !session.online()
+                        ? null
+                        : session.amountMinor() >= checkout.challengeFromMinor() ? "CHALLENGED" : "FRICTIONLESS";
         if (saveCard && (!session.online() || session.customerRef() == null || !(method instanceof Card))) {
             throw invalid("saveCard", "needs an online session for a customer, and a card typed in");
         }
@@ -214,12 +219,13 @@ public class TerminalService {
                         card.cvv(),
                         card.entryMode(),
                         session.reference(),
-                        authentication);
+                        authentication,
+                        saveCard);
             }
             case Saved saved -> {
                 SavedCard card = session.online() && session.customerRef() != null
                         ? savedCards
-                                .usable(merchant.id(), session.customerRef(), saved.savedCardId())
+                                .usable(merchant.id(), session.customerRef(), saved.savedCardId(), earlier.isPresent())
                                 .orElseThrow(() -> invalid("savedCardId", "is not one of this customer's cards"))
                         : null;
                 if (card == null) {
@@ -234,7 +240,8 @@ public class TerminalService {
                         null,
                         "ECOMMERCE",
                         session.reference(),
-                        authentication);
+                        authentication,
+                        false);
             }
         };
     }
@@ -255,7 +262,7 @@ public class TerminalService {
             return;
         }
         boolean counted = Boolean.TRUE.equals(transactions.execute(status -> {
-            if (sessions.failChallenge(id, clock.instant())) {
+            if (sessions.failChallenge(id, MAX_ATTEMPTS, clock.instant())) {
                 return true;
             }
             refuseUnlessOpen(resolveLocked(merchant, id), attempt); // why it couldn't count: say that
@@ -265,9 +272,19 @@ public class TerminalService {
         throw new ApiException(ErrorCode.AUTHENTICATION_FAILED, "That code is not right.");
     }
 
+    /**
+     * Saves the card of an approved payment (captured since, too) if the attempt asked. Never fails
+     * the payment: a card that couldn't be saved is logged, and the attempt's replay tries again.
+     */
     private void saveIfAsked(Merchant merchant, TerminalSession session, Method method, boolean save, Payment p) {
-        if (save && method instanceof Card card && p.status().equals("AUTHORIZED")) {
+        boolean approved = p.authorizationCode() != null && !p.status().equals("CANCELLED");
+        if (!save || !(method instanceof Card card) || !approved) {
+            return;
+        }
+        try {
             savedCards.save(merchant, session.customerRef(), p.id(), card.number(), card.expMonth(), card.expYear());
+        } catch (RuntimeException e) {
+            log.warn("Payment {} was approved, but its card couldn't be saved: {}", p.id(), e.toString());
         }
     }
 

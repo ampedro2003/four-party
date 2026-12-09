@@ -120,11 +120,14 @@ public class TokenService {
 
     /**
      * The card behind {@code token} when this acquirer may pay with it now: active, its own, its expiry
-     * as issued, and card-not-present (a token has no business in a terminal). Empty otherwise.
+     * as issued, and card-not-present (a token has no business in a terminal). Empty otherwise. A
+     * {@code resend} of a message already received resolves it even if deleted since, so the
+     * in-flight authorization goes on for the card it was first sent for (never as a token number).
      */
-    public Optional<Card> resolve(Member acquirer, String token, int expMonth, int expYear, String entryMode) {
+    public Optional<Card> resolve(
+            Member acquirer, String token, int expMonth, int expYear, String entryMode, boolean resend) {
         return tokens.findByToken(token)
-                .filter(t -> t.status().equals("ACTIVE"))
+                .filter(t -> resend || t.status().equals("ACTIVE"))
                 .filter(t -> t.acquirerId().equals(acquirer.id()))
                 .filter(t -> entryMode.equals("ECOMMERCE"))
                 .filter(t -> t.expMonth() == expMonth && t.expYear() == expYear)

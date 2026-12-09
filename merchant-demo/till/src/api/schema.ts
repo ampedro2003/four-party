@@ -39,7 +39,7 @@ export interface paths {
         put?: never;
         /**
          * Authorize a card payment.
-         * @description Sends the payment to the card network and returns it with its final status (see the top). A decline is a successful request (`201`, status `DECLINED`). Errors: `400 VALIDATION_FAILED` (including an invalid card number, or a missing `cvv` on `ECOMMERCE`), `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS`, `422 IDEMPOTENCY_KEY_REUSED`.
+         * @description Network token numbers (16 digits starting `499999`) are refused as an invalid card (`400 VALIDATION_FAILED`, since 1.6.0): saved cards pay only through the hosted checkout. Sends the payment to the card network and returns it with its final status (see the top). A decline is a successful request (`201`, status `DECLINED`). Errors: `400 VALIDATION_FAILED` (including an invalid card number, or a missing `cvv` on `ECOMMERCE`), `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS`, `422 IDEMPOTENCY_KEY_REUSED`.
          */
         post: operations["createPayment"];
         delete?: never;
@@ -317,7 +317,7 @@ export interface paths {
          * Start a payment on the hosted terminal (in person) or the hosted checkout (online).
          * @description Returns the session and its `url`: open it on the device where the customer pays. The URL carries the session's token in its fragment; treat it as a secret for 15 minutes. A replay returns the same session and URL.
          *
-         *     **Online** (`channel: ONLINE`, since 1.6.0, ADR 0042): the page takes a card with its security code, asks the cardholder for a one-time code (mocked 3-D Secure) from €30, and for a `customerRef` offers the customer's saved cards and to save the one they type. An online payment is authorized only: capture it when you ship, as any payment.
+         *     **Online** (`channel: ONLINE`, since 1.6.0, ADR 0042): the page takes a card with its security code, asks the cardholder for a one-time code (mocked 3-D Secure) from an amount the processor sets (3000 minor units of the session's currency in development, €30 in the demo), and for a `customerRef` offers the customer's saved cards and to save the one they type. An online payment is authorized only: capture it when you ship, as any payment.
          *
          *     Errors: `400 VALIDATION_FAILED` (also a `customerRef` without `channel: ONLINE`), `400 IDEMPOTENCY_KEY_REQUIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
          */
@@ -360,7 +360,7 @@ export interface paths {
         };
         /**
          * A customer's saved cards.
-         * @description The cards the online checkout saved for this `customerRef`, newest first; deleted ones are left out. A saved card is the card network's token, never the card number (ADR 0042). Since 1.6.0. Errors: `400 VALIDATION_FAILED`.
+         * @description The cards the online checkout saved for this `customerRef`, newest first, at most 50 (a customer has a handful; there is no paging); deleted ones are left out. A saved card is the card network's token, never the card number (ADR 0042). Since 1.6.0. Errors: `400 VALIDATION_FAILED`.
          */
         get: operations["listSavedCards"];
         put?: never;

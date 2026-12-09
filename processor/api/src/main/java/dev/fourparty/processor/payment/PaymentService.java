@@ -314,7 +314,8 @@ public class PaymentService {
                         r.entryMode(),
                         r.reference() == null ? "" : r.reference())
                 // Only an authenticated checkout payment adds a part, so keys stored before it still match.
-                + (r.authentication() == null ? "" : "|" + r.authentication());
+                + (r.authentication() == null ? "" : "|" + r.authentication())
+                + (r.saveCard() ? "|save" : "");
     }
 
     private static ApiException reused() {

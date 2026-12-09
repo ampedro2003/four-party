@@ -306,6 +306,11 @@ public class HttpNetworkClient implements NetworkClient {
         try {
             int status =
                     http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+            if (status == 404) {
+                // The network has no such token of ours: it pays for nothing, which is what deleting wants.
+                log.warn("Network doesn't know token {}; counting it as deleted", tokenId);
+                return true;
+            }
             if (status != 200) {
                 log.warn("Network answered {} to deleting token {}", status, tokenId);
             }

@@ -39,7 +39,7 @@ export interface paths {
         put?: never;
         /**
          * Pay the session with a card.
-         * @description Authorizes the session's amount through the card network and returns the session with the attempt's outcome in `payment` (a decline is a successful request: `201`, payment `DECLINED`). Send exactly one of `card` and `savedCardId`. Errors: `400 VALIDATION_FAILED` (also: an entry mode or a field the session's channel doesn't take), `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS` (this attempt is still running; only this one carries `Retry-After`), `409 SESSION_BUSY` (another attempt is), `409 SESSION_COMPLETED`, `409 SESSION_CLOSED`, `409 SESSION_EXPIRED`, `422 IDEMPOTENCY_KEY_REUSED`, `422 AUTHENTICATION_REQUIRED`, `422 AUTHENTICATION_FAILED` (online, since 1.1.0).
+         * @description Authorizes the session's amount through the card network and returns the session with the attempt's outcome in `payment` (a decline is a successful request: `201`, payment `DECLINED`). Send exactly one of `card` and `savedCardId`. Network token numbers (16 digits starting `499999`) typed as a card are refused (`400 VALIDATION_FAILED`). Errors: `400 VALIDATION_FAILED` (also: an entry mode or a field the session's channel doesn't take), `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS` (this attempt is still running; only this one carries `Retry-After`), `409 SESSION_BUSY` (another attempt is), `409 SESSION_COMPLETED`, `409 SESSION_CLOSED`, `409 SESSION_EXPIRED`, `422 IDEMPOTENCY_KEY_REUSED`, `422 AUTHENTICATION_REQUIRED`, `422 AUTHENTICATION_FAILED` (online, since 1.1.0).
          */
         post: operations["paySession"];
         delete?: never;
@@ -71,8 +71,11 @@ export interface components {
             payment?: components["schemas"]["PaymentSummary"];
             /** Format: date-time */
             expiresAt: string;
-            /** @description IN_PERSON or ONLINE (since 1.1.0). Clients must tolerate new values. */
-            channel?: string;
+            /**
+             * @description IN_PERSON or ONLINE (since 1.1.0). Clients must tolerate new values.
+             * @enum {string}
+             */
+            channel?: "IN_PERSON" | "ONLINE";
             /** @description Online, for a session with a customer, their saved cards (since 1.1.0). */
             savedCards?: components["schemas"]["SavedCard"][];
         };

@@ -212,6 +212,34 @@ class CheckoutTest {
     }
 
     @Test
+    void aRetryReplaysEvenAfterTheSavedCardWasDeletedAndKeepsItsSaveChoice() {
+        Session first = online(1999, "cust-1");
+        String typed = """
+                {"card": {"number": "%s", "expMonth": 12, "expYear": 2029, "cvv": "123"}, "entryMode": "ECOMMERCE"%s}
+                """;
+        ApiClient.json(payRaw(first, "a-1", typed.formatted(CARD, ", \"saveCard\": true")));
+        // The same attempt can't change its mind about saving the card.
+        assertProblem(payRaw(first, "a-1", typed.formatted(CARD, "")), 422, "IDEMPOTENCY_KEY_REUSED");
+
+        Session next = online(4500, "cust-1");
+        String cardId = view(next).get("savedCards").get(0).get("id").asString();
+        String saved = """
+                {"savedCardId": "%s", "entryMode": "ECOMMERCE", "challengeCode": "%s"}
+                """.formatted(cardId, CODE);
+        assertThat(ApiClient.json(payRaw(next, "b-1", saved)).get("status").asString())
+                .isEqualTo("COMPLETED");
+        api.delete("/v1/saved-cards/" + cardId).bearer(key).send();
+
+        // The reply was lost; the page retries after the card was deleted: the same answer, not a 400.
+        HttpResponse<String> again = payRaw(next, "b-1", """
+                {"savedCardId": "%s", "entryMode": "ECOMMERCE"}
+                """.formatted(cardId));
+        assertThat(again.statusCode()).as(again.body()).isEqualTo(201);
+        assertThat(again.headers().firstValue("Idempotent-Replayed")).hasValue("true");
+        assertThat(NETWORK.authorizations()).hasSize(2);
+    }
+
+    @Test
     void ifTheNetworkCantTokenizeThePaymentStandsAndARetrySavesIt() {
         Session session = online(1999, "cust-1");
         NETWORK.tokensDown = true;

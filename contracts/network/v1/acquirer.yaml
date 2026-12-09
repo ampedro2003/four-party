@@ -23,9 +23,12 @@ info:
 
     **Network tokens** (since 1.5.0, ADR 0042): an acquirer can exchange a card number for a token
     (`POST /v1/network-tokens`) and keep the token instead of the card. It pays like a card number in
-    `pan`, with its `expMonth`/`expYear`, `entryMode` `ECOMMERCE` and no `cvv` needed; the network
-    gives the issuer the real card number. A token that is unknown, deleted, another acquirer's, or used
-    in person routes nowhere: `14`.
+    `pan`, with the `expMonth`/`expYear` it was issued with, `entryMode` `ECOMMERCE` and no `cvv`
+    needed; the network gives the issuer the real card number. A token that is unknown, deleted,
+    another acquirer's, used in person, or sent with another expiry routes nowhere: `14`. A resend of
+    an authorization already received is answered for the card it was first sent for, even if the
+    token was deleted since. Token numbers are 16 digits starting `499999`, a range the network
+    reserves: no issuer can register a BIN in it. Token ids start `ntk_`.
 
 
     **`messageId` is the acquirer's idempotency key**, unique per acquirer. "Same content" means every
@@ -168,7 +171,10 @@ paths:
       summary: Exchange a card number for a network token.
       description: >-
         One token per `requestId` (the acquirer's idempotency key for this call): the same request again
-        returns the same token with `200`; another card under the same `requestId` is refused. The token
+        returns the same token with `200` instead of `201` (that is how a replay shows; there is no
+        `Idempotent-Replayed` header); another card under the same `requestId` is refused. Answers
+        come within the network's usual time (well under 5 seconds); after a timeout or a `5xx`, send
+        the same request again. The token
         is a 16-digit number of the network's own range (499999…) that passes the Luhn check and ends in
         the card's own last four digits. Since 1.5.0.
 
@@ -186,7 +192,7 @@ paths:
               additionalProperties: false
               properties:
                 requestId:
-                  $ref: 'issuer.yaml#/components/schemas/MessageId'
+                  $ref: '#/components/schemas/AcquirerMessageId'
                 pan:
                   type: string
                   pattern: '^[0-9]{12,19}$'
@@ -229,7 +235,7 @@ paths:
         required: true
         schema:
           type: string
-          pattern: '^ntk_'
+          pattern: '^ntk_[0-9A-HJKMNP-TV-Z]{26}$'
     get:
       operationId: getNetworkToken
       tags: [Tokens]
@@ -480,7 +486,7 @@ components:
       properties:
         id:
           type: string
-          pattern: '^ntk_'
+          pattern: '^ntk_[0-9A-HJKMNP-TV-Z]{26}$'
         token:
           type: string
           description: What to send as `pan` when paying with it.
@@ -547,7 +553,9 @@ components:
           maximum: 2099
         cvv:
           type: string
-          description: Required on card-not-present payments (ECOMMERCE). Forwarded, never stored.
+          description: >-
+            Required on card-not-present payments (ECOMMERCE), except when paying with a network token
+            (since 1.5.0). Forwarded, never stored.
           pattern: '^[0-9]{3,4}$'
         amount:
           type: object

@@ -13,10 +13,14 @@ info:
 
     **Online sessions** (`channel: ONLINE`, since 1.1.0, ADR 0042) are the hosted checkout: the card
     is typed in with its security code (`entryMode: ECOMMERCE`). From the amount the processor sets
-    (€30 in development), the first try is `422 AUTHENTICATION_REQUIRED` and changes nothing: ask the
-    cardholder for the code their bank sent (mocked 3-D Secure; `123456` in development) and send the
-    same payment, same `Idempotency-Key`, with `challengeCode`. A wrong code is
-    `422 AUTHENTICATION_FAILED` and uses up an attempt. For a session with a customer, `savedCards`
+    (3000 minor units of the session's currency in development), the first try is
+    `422 AUTHENTICATION_REQUIRED` and changes nothing: ask the cardholder for the code their bank sent
+    (mocked 3-D Secure; `123456` in development) and send the same payment, same `Idempotency-Key`,
+    with `challengeCode`. A wrong code is `422 AUTHENTICATION_FAILED` and uses up an attempt; send the
+    same payment and key again with another code. `challengeCode` is not part of what makes two
+    requests "the same", and neither error stores the key: the attempt starts only once the code is
+    right. Once an attempt reached the network, a retry replays it and needs no code. `saveCard` is
+    part of the request: a retry must send the same value. For a session with a customer, `savedCards`
     lists the cards they saved; pay with one by `savedCardId` (no security code), or save the card
     being typed with `saveCard: true` (only its network token is kept). An online payment is
     authorized, not captured: the merchant captures it.
@@ -86,7 +90,8 @@ paths:
       description: >-
         Authorizes the session's amount through the card network and returns the session with the
         attempt's outcome in `payment` (a decline is a successful request: `201`, payment `DECLINED`).
-        Send exactly one of `card` and `savedCardId`.
+        Send exactly one of `card` and `savedCardId`. Network token numbers (16 digits starting
+        `499999`) typed as a card are refused (`400 VALIDATION_FAILED`).
         Errors: `400 VALIDATION_FAILED` (also: an entry mode or a field the session's channel doesn't
         take), `400 IDEMPOTENCY_KEY_REQUIRED`,
         `409 IDEMPOTENCY_KEY_IN_PROGRESS` (this attempt is still running; only this one carries
@@ -127,7 +132,7 @@ paths:
                 savedCardId:
                   type: string
                   description: "Online, instead of `card`: one of the session's `savedCards` (since 1.1.0)."
-                  pattern: '^sc_'
+                  pattern: '^sc_[0-9A-HJKMNP-TV-Z]{26}$'
                 entryMode:
                   type: string
                   description: >-
@@ -224,6 +229,7 @@ components:
         channel:
           type: string
           description: IN_PERSON or ONLINE (since 1.1.0). Clients must tolerate new values.
+          enum: [IN_PERSON, ONLINE]
         savedCards:
           type: array
           description: Online, for a session with a customer, their saved cards (since 1.1.0).

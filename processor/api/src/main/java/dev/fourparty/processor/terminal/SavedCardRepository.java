@@ -36,6 +36,7 @@ class SavedCardRepository {
         return jdbc.query("""
                 SELECT * FROM saved_cards WHERE merchant_id = ? AND customer_ref = ? AND status = 'ACTIVE'
                 ORDER BY created_at DESC, id DESC
+                LIMIT 50
                 """, SavedCardRepository::card, merchantId, customerRef);
     }
 

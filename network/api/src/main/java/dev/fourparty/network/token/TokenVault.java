@@ -20,7 +20,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class TokenVault {
 
-    /** Token numbers start with the network's own BIN, which no issuer can register. */
+    /** Token numbers start with the network's own BIN, which no issuer can register (RegistryService). */
     public static final String TOKEN_BIN = "499999";
 
     private static final int NONCE_BYTES = 12;

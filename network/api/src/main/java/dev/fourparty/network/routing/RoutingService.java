@@ -77,7 +77,13 @@ public class RoutingService {
         // after works on the card the issuer sees: the real number, marked tokenized (ADR 0042).
         String hash = requestHash(sent);
         Optional<AuthorizationRequest> resolved = TokenService.isToken(sent.pan())
-                ? tokens.resolve(acquirer, sent.pan(), sent.expMonth(), sent.expYear(), sent.entryMode())
+                ? tokens.resolve(
+                                acquirer,
+                                sent.pan(),
+                                sent.expMonth(),
+                                sent.expYear(),
+                                sent.entryMode(),
+                                routing.find(acquirer.id(), sent.messageId()).isPresent())
                         .map(card -> sent.detokenized(card.pan(), card.expMonth(), card.expYear()))
                 : Optional.of(sent);
         AuthorizationRequest request = resolved.orElse(sent);

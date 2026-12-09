@@ -149,7 +149,8 @@ public class PaymentController {
                 card.cvv(),
                 body.entryMode(),
                 body.reference(),
-                null);
+                null,
+                false);
         PaymentService.Result created = payments.authorize(merchant(http), key, request);
         ResponseEntity.BodyBuilder response = ResponseEntity.status(HttpStatus.CREATED);
         if (created.replayed()) {
@@ -238,7 +239,8 @@ public class PaymentController {
      * cards (ADR 0042), so a number in their range is refused like an invalid one.
      */
     public static boolean isNetworkToken(String number) {
-        return number.startsWith(NETWORK_TOKEN_BIN);
+        // The network's own test (acquirer.yaml): 16 digits in its range.
+        return number.length() == 16 && number.startsWith(NETWORK_TOKEN_BIN);
     }
 
     /** The Luhn check digit every card number carries. */

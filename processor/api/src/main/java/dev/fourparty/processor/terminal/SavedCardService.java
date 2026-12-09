@@ -63,12 +63,15 @@ public class SavedCardService {
         return cards.active(merchant.id(), customerRef);
     }
 
-    /** A customer's active card, for paying in their checkout session. */
-    Optional<SavedCard> usable(UUID merchantId, String customerRef, UUID id) {
+    /**
+     * A customer's active card, for paying in their checkout session; for {@code replay} of an attempt
+     * that already paid with it, the card even if deleted since (the answer must be the one given).
+     */
+    Optional<SavedCard> usable(UUID merchantId, String customerRef, UUID id, boolean replay) {
         return cards.find(id)
                 .filter(c -> c.merchantId().equals(merchantId))
                 .filter(c -> c.customerRef().equals(customerRef))
-                .filter(c -> c.status().equals("ACTIVE"));
+                .filter(c -> replay || c.status().equals("ACTIVE"));
     }
 
     /**

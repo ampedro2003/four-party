@@ -120,12 +120,12 @@ class TerminalRepository {
      * A wrong 3-D Secure code (ADR 0042) uses up an attempt, like a decline: the session closes after
      * the last. Only an open, unexpired session; false otherwise (the caller says why).
      */
-    boolean failChallenge(UUID id, Instant now) {
+    boolean failChallenge(UUID id, int maxAttempts, Instant now) {
         return jdbc.update("""
                         UPDATE terminal_sessions SET attempts = attempts + 1, updated_at = ?,
-                            status = CASE WHEN attempts + 1 >= 5 THEN 'CLOSED' ELSE status END
+                            status = CASE WHEN attempts + 1 >= ? THEN 'CLOSED' ELSE status END
                         WHERE id = ? AND status = 'OPEN' AND expires_at > ?
-                        """, Timestamp.from(now), id, Timestamp.from(now)) == 1;
+                        """, Timestamp.from(now), maxAttempts, id, Timestamp.from(now)) == 1;
     }
 
     /** OPEN → CLOSED once the session's time is up. */

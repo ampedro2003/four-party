@@ -102,8 +102,11 @@ function Ship({ paymentId, initial }: { paymentId: string; initial: string }) {
   const [status, setStatus] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  if (status !== "AUTHORIZED") {
+  if (status === "CAPTURED" || status === "SETTLED") {
     return <p className="till-muted">Shipped · payment {status.toLowerCase()}</p>;
+  }
+  if (status !== "AUTHORIZED") {
+    return <p className="till-muted">Not shipped · payment {status.toLowerCase()}</p>;
   }
   return (
     <>
