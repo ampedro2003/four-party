@@ -29,3 +29,7 @@ Thumbs.db
 
 # Claude Code: personal settings stay local
 .claude/settings.local.json
+
+# Python bytecode caches
+__pycache__/
+*.pyc
