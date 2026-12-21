@@ -159,9 +159,11 @@ def authorization_reply_lost_once(run):
     start = c.balance()
     faults({"route": "network", "method": "POST", "path": "/acquirer/v1/authorizations",
             "action": "drop_reply", "times": 1})
-    authorize(c, 1_300, "AUTHORIZED")
+    payment = authorize(c, 1_300, "AUTHORIZED")
     faults()
     expect(back_to(c, start - 1_300), "the resend holds the money once")
+    cancel(payment)
+    expect(back_to(c, start), "cancelling releases the hold")
 
 
 def issuer_down(run):
