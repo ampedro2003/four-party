@@ -47,6 +47,8 @@ jobs:
 
       - name: The M6 checklist
         run: python3 tools/demo/m6_check.py
+        env:
+          COMPOSE_PROJECT: m1
       - name: The M7 checklist
         run: python3 tools/demo/m7_check.py
         env:
