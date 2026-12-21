@@ -24,12 +24,13 @@ Then it settles everything and shows that every euro is accounted for in all thr
 
 | Scenario | Fault | Promise |
 |---|---|---|
-| `lost_authorization_reply` | network → processor reply dropped | the payment is `FAILED`; the processor's reversal releases Cais's hold |
+| `lost_authorization_reply` | network → processor reply dropped, and again on the resend | the payment is `FAILED`; the processor's reversal releases Cais's hold |
+| `authorization_reply_lost_once` | network → processor reply dropped once | the processor's resend gets the same approval; the money is held once |
 | `issuer_down` | Cais answers 503 | `DECLINED`, `ISSUER_UNAVAILABLE`; nothing held |
 | `lost_issuer_reply` | Cais's reply dropped | not approved; the network's reversal releases the hold |
 | `slow_issuer` | Cais answers after 4 s (timeout 3 s) | not approved; the late hold is reversed |
 | `duplicated_messages` | authorizations and reversals doubled on both links | one hold; a doubled reversal releases it once |
-| `lost_clearing_answer` | the clearing answer dropped | the same batch is resent and answered; cleared once |
+| `lost_clearing_answer` | the clearing answer dropped, and again on the resend | the same batch is resent and answered; cleared once |
 | `issuer_clearing_outage` | Cais refuses clearing twice, then gets each delivery twice | the outbox retries; applied once |
 | `dead_issuer` | Cais stopped | payments declined; clearing sent meanwhile arrives once it is back |
 | `storm` | 4 customers × 5 concurrent payments; 10% of messages dropped and 10% doubled on every link | every payment answered; only captured ones stay held |

@@ -141,15 +141,27 @@ def back_to(customer, balance, seconds=45):
 # --- Scenarios. Each one leaves the links healed.
 
 def lost_authorization_reply(run):
-    """The network approves, but its answer never reaches the processor."""
+    """The network approves, but its answer never reaches the processor, not even on the resend."""
     _, c = run.customer()
     start = c.balance()
+    # Two: the processor sends again once when a connection fails (rolling deploys, ADR 0038).
     faults({"route": "network", "method": "POST", "path": "/acquirer/v1/authorizations",
-            "action": "drop_reply", "times": 1})
+            "action": "drop_reply", "times": 2})
     payment = authorize(c, 1_200)
     faults()
     expect(payment["status"] == "FAILED", "the processor reports the payment failed", payment)
     expect(back_to(c, start), "the processor's reversal releases the hold at Cais")
+
+
+def authorization_reply_lost_once(run):
+    """One answer is lost: the processor's resend gets the same approval, and the card is held once."""
+    _, c = run.customer()
+    start = c.balance()
+    faults({"route": "network", "method": "POST", "path": "/acquirer/v1/authorizations",
+            "action": "drop_reply", "times": 1})
+    authorize(c, 1_300, "AUTHORIZED")
+    faults()
+    expect(back_to(c, start - 1_300), "the resend holds the money once")
 
 
 def issuer_down(run):
@@ -212,7 +224,7 @@ def lost_clearing_answer(run):
     payment = authorize(c, 1_100, "AUTHORIZED")
     capture(run, index, payment)
     faults({"route": "network", "method": "POST", "path": "/acquirer/v1/clearing-batches",
-            "action": "drop_reply", "times": 1})
+            "action": "drop_reply", "times": 2})
     first = clearing_run()
     faults()
     expect(first and first[-1]["status"] == "SUBMITTED", "the run stays open without an answer", first)
@@ -304,7 +316,7 @@ def storm(run):
                f"customer {i}: only captured payments stay held once the reversals are through")
 
 
-SCENARIOS = [lost_authorization_reply, issuer_down, lost_issuer_reply, slow_issuer, duplicated_messages,
+SCENARIOS = [lost_authorization_reply, authorization_reply_lost_once, issuer_down, lost_issuer_reply, slow_issuer, duplicated_messages,
              lost_clearing_answer, issuer_clearing_outage, dead_issuer, storm]
 
 
