@@ -20,6 +20,7 @@ Status values: `todo`, `in progress`, `done`.
 | PL3 | System simulator: cross-product failures (duplicates, dropped replies, dead services) and global invariants | done |
 | PL4 | Kubernetes: kind, manifests + Kustomize, probes, graceful shutdown during rolling deploys | done |
 | PL5 | Observability: Prometheus, Grafana, OpenTelemetry tracing across products | done |
+| PL6 | Load tests: throughput and latency of card authorization on one machine, correctness checked after every run, bottlenecks fixed one at a time | in progress |
 
 ## Neobank (issuer)
 
