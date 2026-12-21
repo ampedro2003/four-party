@@ -1,0 +1,13 @@
+# PL6 load tests: an overlay on compose.yaml (and observability.yaml) for load runs.
+# Traces 1% of requests instead of all of them, so tracing doesn't dominate what is measured;
+# run once without this overlay to see what full tracing costs.
+x-load-env: &load-env
+  MANAGEMENT_TRACING_SAMPLING_PROBABILITY: ${LOAD_TRACING_SAMPLING:-0.01}
+
+services:
+  neobank:
+    environment: *load-env
+  network:
+    environment: *load-env
+  processor:
+    environment: *load-env
