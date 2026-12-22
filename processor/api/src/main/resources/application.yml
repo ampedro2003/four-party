@@ -10,6 +10,11 @@ spring:
     url: jdbc:postgresql://localhost:5443/processor
     username: processor
     password: processor
+    hikari:
+      # PL6b: with the default 10, every request thread queued for a connection from about 80 payments/s
+      # (ADR 0043). Sized to the database's cores, not to the request threads: more would only queue
+      # inside PostgreSQL instead. Each replica opens this many: replicas x 20 stays under max_connections.
+      maximum-pool-size: ${PROCESSOR_DB_POOL_SIZE:20}
   jackson:
     # Absent optional fields are omitted, not sent as null (conventions §4).
     default-property-inclusion: non_null

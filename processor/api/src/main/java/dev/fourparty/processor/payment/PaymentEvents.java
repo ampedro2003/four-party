@@ -23,8 +23,12 @@ public class PaymentEvents {
     }
 
     public void emit(UUID merchantId, UUID paymentId, String type, Instant now) {
-        Payment payment = payments.find(merchantId, paymentId).orElseThrow();
-        events.record(merchantId, type, PaymentController.PaymentResponse.from(payment), now);
+        emit(payments.find(merchantId, paymentId).orElseThrow(), type, now);
+    }
+
+    /** The event for a payment the caller has just read in its transaction: no second read. */
+    public void emit(Payment payment, String type, Instant now) {
+        events.record(payment.merchantId(), type, PaymentController.PaymentResponse.from(payment), now);
     }
 
     public void emitRefund(UUID refundId, String type, Instant now) {

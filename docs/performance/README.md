@@ -29,7 +29,7 @@ for the same six cores, and nothing here is tuned yet.
 |---|---|
 | Load generator | Gatling 3.17 (Java DSL) on Windows, outside Docker, calling the processor through Docker Desktop's port forwarding on `localhost` |
 | Products | One container each (no replicas), no CPU or memory limits, Docker Compose bridge network between them |
-| Code | `master` at `a451b75` plus the PL6 harness; images built from it |
+| Code | The product images were built on 9 and 10 December, before the PL6 harness; no product code changed on `master` after that. PL6b found that later image builds had been failing (below), so its comparisons rebuild both versions side by side |
 
 **Software and settings** (all defaults unless named)
 
@@ -37,7 +37,7 @@ for the same six cores, and nothing here is tuned yet.
 |---|---|
 | Runtime | Java 25 (Eclipse Temurin JRE, Alpine), G1 GC, heap up to 60% of the VM's memory (`-XX:MaxRAMPercentage=60`) |
 | Framework | Spring Boot 4, embedded Tomcat (default 200 request threads), platform threads (no virtual threads) |
-| Connection pools | HikariCP, 10 connections per product (the default) |
+| Connection pools | HikariCP, 10 connections per product (the default); the processor's is 20 from PL6b |
 | Database | PostgreSQL 19, one per product; `shared_buffers` 160 MB, `max_connections` 100, `synchronous_commit` on, `fsync` on: every commit waits for the disk |
 | Calls between products | JDK `HttpClient` (HTTP/2 by default, falling back to HTTP/1.1 over plain HTTP), the network's 3 s issuer timeout, the processor's 5 s network timeout |
 | Tracing | 1% of requests sampled during load runs (`tools/load/compose.load.yaml`); metrics scraped by Prometheus every 5 s |
@@ -102,11 +102,57 @@ worked through.
 - **One clearing run of a busy day takes minutes.** Clearing 24,321 captured payments in one
   operator call took longer than 30 s.
 
-## Next (PL6b)
+## PL6b (22 December 2026)
 
-Find what the processor's database does per payment, then fix one bottleneck at a time with numbers
-before and after: the connection pools at their default of 10, request threads blocked on the
-synchronous network call, and the work each payment does in the processor's database.
+What changed ([ADR 0043](../adr/0043-processor-throughput-fewer-round-trips.md)): the processor sends
+20 statements to its database per payment instead of 34 (measured with `pg_stat_statements` over 200
+payments, authorize then capture), its pool is 20 instead of 10, and both reversal outboxes send on
+four threads and keep going while they have a backlog.
+
+### Steady: 75 payments per second for 5 minutes, both versions, three runs each
+
+The two versions were built from source and run alternately (`master`, then this change, three times),
+each on freshly restored databases. Runs that stayed healthy:
+
+| | Authorize p99 | Capture p99 | Processor CPU | Its database | Last hold released |
+|---|---|---|---|---|---|
+| Before, run 1 | 614 ms | 265 ms | 72% | 61% | 150 s after the load |
+| Before, run 3 | 608 ms | 281 ms | 72% | 62% | 157 s |
+| After, run 1 | 789 ms | 218 ms | 53% | 48% | **3 s** |
+| After, run 2 | 477 ms | 142 ms | 54% | 49% | **3 s** |
+
+- **Less CPU per payment**: the processor uses about a quarter less, its database about a fifth less.
+  The network and the neobank are unchanged (about 50% and 35%).
+- **Reversals keep up**: the drain that took two and a half minutes now takes seconds.
+- **Latency at 75 per second is the same** within the noise: p99 moves by 300 ms between runs of the
+  same code. Below the knee the pool was not yet the queue.
+- **One run of each version collapsed** (before: run 2, 4,045 authorizations failed; after: run 3,
+  19,702 failed). Throughput dropped, connection pools queued at the processor, then the network and the
+  neobank, and nothing recovered until the load stopped. Every invariant still held once the leftover
+  authorizations were voided. Overload is the next thing to fix (PL6c).
+
+### What PL6b got wrong first
+
+- **The images were not rebuilt.** `docker compose up --build` had been failing since 10 December: the
+  desktop's antivirus intercepts HTTPS, so Maven inside `docker build` could not verify Maven Central,
+  and compose kept the old images. The first "before and after" runs compared the same code, and their
+  differences (a knee "moved" from 80 to 100 per second, a drain "down" to 39 s) were noise. Caught by
+  the pool size the processor reported (still 10). The comparisons above build the jars on the host and
+  package them into runtime-only images. `run.py` now records, in every result, which image each product
+  ran, when it was built and its connection pool, and warns when an image is older than its code.
+- **One run near the knee is not a result.** On identical code, p99 at 75 per second came out at 466,
+  608 and 972 ms, and a run at 85 per second collapsed once and not the next time. Comparisons now
+  alternate the versions and use several runs each.
+
+### Still open
+
+- One capture in most runs takes about 19 s, whatever the version. Unexplained.
+- Past the knee, requests wait up to 30 s for a connection, so a short stall turns into a collapse.
+
+## Next (PL6c)
+
+Overload that fails fast instead of collapsing, then the scenarios PL6a left: a hot card, a hot
+merchant, faults at the issuer, a soak, and clearing a busy day under load.
 
 ## Running it
 

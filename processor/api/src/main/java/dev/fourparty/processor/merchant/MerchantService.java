@@ -96,11 +96,16 @@ public class MerchantService {
         repository.revokeKey(merchant.id(), name, clock.instant());
     }
 
-    /** The active merchant this key belongs to, if the key is active (ADR 0024). */
-    @Transactional
+    /**
+     * The active merchant this key belongs to, if the key is active (ADR 0024). "Last used" is kept to the
+     * minute, so it is written only when the key's is older than that: one read per request, not a
+     * transaction with a write (PL6b). The guarded update keeps two requests from moving it back.
+     */
     public Optional<Merchant> authenticate(String key) {
         Optional<MerchantRepository.KeyOwner> owner = repository.findByKey(ApiKeys.sha256(key));
-        owner.ifPresent(o -> repository.touch(o.keyId(), clock.instant()));
+        Instant now = clock.instant();
+        owner.filter(o -> o.lastUsedAt() == null || o.lastUsedAt().isBefore(now.minus(MerchantRepository.TOUCH_EVERY)))
+                .ifPresent(o -> repository.touch(o.keyId(), now));
         return owner.map(MerchantRepository.KeyOwner::merchant);
     }
 

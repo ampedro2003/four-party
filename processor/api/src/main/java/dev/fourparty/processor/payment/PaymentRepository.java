@@ -59,13 +59,20 @@ class PaymentRepository {
     }
 
     UUID insertReceived(UUID merchantId, String idempotencyKey, String fingerprint, PaymentRequest r, Instant now) {
-        UUID id = jdbc.queryForObject(
+        // The payment and its first event in one statement: one round trip instead of two (PL6b).
+        return jdbc.queryForObject(
                 """
-                INSERT INTO payments (merchant_id, idempotency_key, request_fingerprint, reference, amount_minor,
-                    currency, entry_mode, card_bin, card_last4, exp_month, exp_year, status, created_at, updated_at,
-                    authentication)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RECEIVED', ?, ?, ?)
-                RETURNING id
+                WITH received AS (
+                    INSERT INTO payments (merchant_id, idempotency_key, request_fingerprint, reference, amount_minor,
+                        currency, entry_mode, card_bin, card_last4, exp_month, exp_year, status, created_at,
+                        updated_at, authentication)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RECEIVED', ?, ?, ?)
+                    RETURNING id
+                ), logged AS (
+                    INSERT INTO payment_events (payment_id, from_status, to_status, detail, created_at)
+                    SELECT id, NULL, 'RECEIVED', NULL, ? FROM received
+                )
+                SELECT id FROM received
                 """,
                 UUID.class,
                 merchantId,
@@ -81,9 +88,8 @@ class PaymentRepository {
                 r.expYear(),
                 Timestamp.from(now),
                 Timestamp.from(now),
-                r.authentication());
-        event(id, null, "RECEIVED", null, now);
-        return id;
+                r.authentication(),
+                Timestamp.from(now));
     }
 
     /**
@@ -99,40 +105,59 @@ class PaymentRepository {
             String declineReason,
             String detail,
             Instant now) {
-        int updated =
-                jdbc.update("""
-                UPDATE payments SET status = ?, updated_at = ?,
-                    response_code = coalesce(?, response_code),
-                    authorization_code = coalesce(?, authorization_code),
-                    decline_reason = coalesce(?, decline_reason)
-                WHERE id = ? AND status = ?
-                """, to, Timestamp.from(now), responseCode, authorizationCode, declineReason, id, from);
-        if (updated == 1) {
-            event(id, from, to, detail, now);
-        }
-        return updated == 1;
-    }
-
-    /** {@code AUTHORIZED → CAPTURED} for an amount up to the authorized one (ADR 0031). */
-    boolean capture(UUID id, long amountMinor, Instant now) {
-        int updated = jdbc.update("""
-                UPDATE payments SET status = 'CAPTURED', captured_amount_minor = ?, updated_at = ?
-                WHERE id = ? AND status = 'AUTHORIZED' AND ? BETWEEN 1 AND amount_minor
-                """, amountMinor, Timestamp.from(now), id, amountMinor);
-        if (updated == 1) {
-            event(id, "AUTHORIZED", "CAPTURED", "capture " + amountMinor, now);
-        }
-        return updated == 1;
-    }
-
-    private void event(UUID paymentId, String from, String to, String detail, Instant now) {
-        jdbc.update(
-                "INSERT INTO payment_events (payment_id, from_status, to_status, detail, created_at) VALUES (?, ?, ?, ?, ?)",
-                paymentId,
+        // The change and its event in one statement (PL6b); the event is written only if the row moved.
+        Integer moved = jdbc.queryForObject(
+                """
+                WITH moved AS (
+                    UPDATE payments SET status = ?, updated_at = ?,
+                        response_code = coalesce(?, response_code),
+                        authorization_code = coalesce(?, authorization_code),
+                        decline_reason = coalesce(?, decline_reason)
+                    WHERE id = ? AND status = ?
+                    RETURNING id
+                ), logged AS (
+                    INSERT INTO payment_events (payment_id, from_status, to_status, detail, created_at)
+                    SELECT id, ?, ?, ?, ? FROM moved
+                )
+                SELECT count(*) FROM moved
+                """,
+                Integer.class,
+                to,
+                Timestamp.from(now),
+                responseCode,
+                authorizationCode,
+                declineReason,
+                id,
+                from,
                 from,
                 to,
                 detail,
                 Timestamp.from(now));
+        return moved != null && moved == 1;
+    }
+
+    /** {@code AUTHORIZED → CAPTURED} for an amount up to the authorized one (ADR 0031), with its event. */
+    boolean capture(UUID id, long amountMinor, Instant now) {
+        Integer moved = jdbc.queryForObject(
+                """
+                WITH moved AS (
+                    UPDATE payments SET status = 'CAPTURED', captured_amount_minor = ?, updated_at = ?
+                    WHERE id = ? AND status = 'AUTHORIZED' AND ? BETWEEN 1 AND amount_minor
+                    RETURNING id
+                ), logged AS (
+                    INSERT INTO payment_events (payment_id, from_status, to_status, detail, created_at)
+                    SELECT id, 'AUTHORIZED', 'CAPTURED', ?, ? FROM moved
+                )
+                SELECT count(*) FROM moved
+                """,
+                Integer.class,
+                amountMinor,
+                Timestamp.from(now),
+                id,
+                amountMinor,
+                "capture " + amountMinor,
+                Timestamp.from(now));
+        return moved != null && moved == 1;
     }
 
     Optional<Payment> find(UUID merchantId, UUID id) {
@@ -300,12 +325,24 @@ class PaymentRepository {
                 rs.getString("authentication"));
     }
 
-    /** Whether a refund was made with this key: refunds share the payment operations' key space. */
-    boolean refundKeyUsed(UUID merchantId, String idempotencyKey) {
-        return Boolean.TRUE.equals(jdbc.queryForObject(
-                "SELECT EXISTS (SELECT 1 FROM refunds WHERE merchant_id = ? AND idempotency_key = ?)",
-                Boolean.class,
-                merchantId,
-                idempotencyKey));
+    /**
+     * Whether a capture, cancel or refund already used this key: refunds share the payment operations' key
+     * space. One round trip for both checks.
+     */
+    boolean keyUsedByActionOrRefund(UUID merchantId, String idempotencyKey) {
+        return Boolean.TRUE.equals(
+                jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM payment_actions WHERE merchant_id = ? AND idempotency_key = ?)
+                    OR EXISTS (SELECT 1 FROM refunds WHERE merchant_id = ? AND idempotency_key = ?)
+                """, Boolean.class, merchantId, idempotencyKey, merchantId, idempotencyKey));
+    }
+
+    /** Whether a payment or a refund already used this key: one round trip for both checks. */
+    boolean keyUsedByPaymentOrRefund(UUID merchantId, String idempotencyKey) {
+        return Boolean.TRUE.equals(
+                jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM payments WHERE merchant_id = ? AND idempotency_key = ?)
+                    OR EXISTS (SELECT 1 FROM refunds WHERE merchant_id = ? AND idempotency_key = ?)
+                """, Boolean.class, merchantId, idempotencyKey, merchantId, idempotencyKey));
     }
 }
