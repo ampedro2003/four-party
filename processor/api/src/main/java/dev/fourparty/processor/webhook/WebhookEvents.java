@@ -42,8 +42,6 @@ public class WebhookEvents {
 
     /** {@code object} is the resource as the merchant API shows it, at this moment. */
     public UUID record(UUID merchantId, String type, Object object, Instant now) {
-        UUID event = webhooks.insertEvent(merchantId, type, json.writeValueAsString(object), now);
-        webhooks.enqueueDeliveries(event, merchantId, now);
-        return event;
+        return webhooks.insertEventWithDeliveries(merchantId, type, json.writeValueAsString(object), now);
     }
 }

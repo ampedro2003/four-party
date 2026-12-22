@@ -3,6 +3,7 @@ package dev.fourparty.processor.merchant;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -137,12 +138,15 @@ class MerchantRepository {
                 .findFirst();
     }
 
+    /** How stale a key's "last used" may get before it is written again. */
+    static final Duration TOUCH_EVERY = Duration.ofSeconds(60);
+
     /** At most once a minute per key, so authenticating doesn't write on every request. */
     void touch(UUID keyId, Instant now) {
         jdbc.update("""
                 UPDATE api_keys SET last_used_at = ?
                 WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)
-                """, Timestamp.from(now), keyId, Timestamp.from(now.minusSeconds(60)));
+                """, Timestamp.from(now), keyId, Timestamp.from(now.minus(TOUCH_EVERY)));
     }
 
     record KeyOwner(UUID keyId, Instant lastUsedAt, Merchant merchant) {}

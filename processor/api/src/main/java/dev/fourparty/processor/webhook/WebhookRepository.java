@@ -103,18 +103,29 @@ class WebhookRepository {
 
     // --- Events.
 
-    UUID insertEvent(UUID merchantId, String type, String object, Instant now) {
-        return jdbc.queryForObject("""
-                INSERT INTO webhook_events (merchant_id, type, payload, created_at)
-                VALUES (?, ?, ?::jsonb, ?) RETURNING id
-                """, UUID.class, merchantId, type, object, Timestamp.from(now));
-    }
-
-    void enqueueDeliveries(UUID eventId, UUID merchantId, Instant now) {
-        jdbc.update("""
-                INSERT INTO webhook_deliveries (event_id, endpoint_id, next_attempt_at, created_at)
-                SELECT ?, id, ?, ? FROM webhook_endpoints WHERE merchant_id = ? AND status = 'ENABLED'
-                """, eventId, Timestamp.from(now), Timestamp.from(now), merchantId);
+    /** An event and its deliveries to the merchant's enabled endpoints, in one statement (PL6b). */
+    UUID insertEventWithDeliveries(UUID merchantId, String type, String object, Instant now) {
+        return jdbc.queryForObject(
+                """
+                WITH event AS (
+                    INSERT INTO webhook_events (merchant_id, type, payload, created_at)
+                    VALUES (?, ?, ?::jsonb, ?) RETURNING id
+                ), queued AS (
+                    INSERT INTO webhook_deliveries (event_id, endpoint_id, next_attempt_at, created_at)
+                    SELECT event.id, endpoint.id, ?, ?
+                    FROM event, webhook_endpoints endpoint
+                    WHERE endpoint.merchant_id = ? AND endpoint.status = 'ENABLED'
+                )
+                SELECT id FROM event
+                """,
+                UUID.class,
+                merchantId,
+                type,
+                object,
+                Timestamp.from(now),
+                Timestamp.from(now),
+                Timestamp.from(now),
+                merchantId);
     }
 
     record Event(UUID id, String type, String object, Instant createdAt) {}

@@ -54,3 +54,4 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0040](0040-fx-through-per-currency-positions-at-a-quoted-rate.md) | Exchanges go through per-currency FX positions at a short-lived quoted rate | Accepted |
 | [0041](0041-investing-at-quoted-prices-with-a-units-ledger.md) | Investing at quoted prices, money on the ledger, units in holdings | Accepted |
 | [0042](0042-online-checkout-with-mocked-3ds-and-network-tokens.md) | Online checkout on terminal sessions, mocked 3-D Secure, saved cards as network tokens | Accepted |
+| [0043](0043-processor-throughput-fewer-round-trips.md) | Processor throughput: fewer round trips, a pool sized to the database, outboxes that catch up | Accepted |

@@ -76,10 +76,9 @@ public class PaymentService {
 
     public Result authorize(Merchant merchant, String idempotencyKey, PaymentRequest request) {
         String fingerprint = fingerprints.of(canonical(request));
-        Optional<Payment> earlier = transactions.execute(status -> {
+        Inserted inserted = transactions.execute(status -> {
             payments.lockKey(merchant.id(), idempotencyKey);
-            if (payments.findAction(merchant.id(), idempotencyKey).isPresent()
-                    || payments.refundKeyUsed(merchant.id(), idempotencyKey)) {
+            if (payments.keyUsedByActionOrRefund(merchant.id(), idempotencyKey)) {
                 throw reused();
             }
             Optional<PaymentRepository.Keyed> keyed = payments.findByKey(merchant.id(), idempotencyKey);
@@ -91,20 +90,22 @@ public class PaymentService {
                     throw new ApiException(
                             ErrorCode.IDEMPOTENCY_KEY_IN_PROGRESS, "This payment is still being authorized.");
                 }
-                return keyed.map(PaymentRepository.Keyed::payment);
+                return new Inserted(null, keyed.get().payment());
             }
-            payments.insertReceived(merchant.id(), idempotencyKey, fingerprint, request, clock.instant());
-            return Optional.empty();
+            return new Inserted(
+                    payments.insertReceived(merchant.id(), idempotencyKey, fingerprint, request, clock.instant()),
+                    null);
         });
-        if (earlier.isPresent()) {
-            return new Result(earlier.get(), true);
+        if (inserted.earlier() != null) {
+            return new Result(inserted.earlier(), true);
         }
-        Payment received =
-                payments.findByKey(merchant.id(), idempotencyKey).orElseThrow().payment();
-        NetworkClient.Outcome outcome = call(merchant, received.id(), request);
-        Payment concluded = transactions.execute(status -> conclude(merchant, received.id(), outcome));
+        NetworkClient.Outcome outcome = call(merchant, inserted.id(), request);
+        Payment concluded = transactions.execute(status -> conclude(merchant, inserted.id(), outcome));
         return new Result(concluded, false);
     }
+
+    /** The first transaction of an authorization: the new payment's id, or the earlier payment. */
+    private record Inserted(UUID id, Payment earlier) {}
 
     private NetworkClient.Outcome call(Merchant merchant, UUID paymentId, PaymentRequest request) {
         try {
@@ -117,15 +118,17 @@ public class PaymentService {
 
     private Payment conclude(Merchant merchant, UUID id, NetworkClient.Outcome outcome) {
         Instant now = clock.instant();
+        String event;
         if (outcome instanceof NetworkClient.Unknown) {
-            if (payments.transition(id, "RECEIVED", "FAILED", null, null, NETWORK_UNAVAILABLE, "no answer", now)) {
-                payments.enqueueReversal(id, "TIMEOUT", now);
-                events.emit(merchant.id(), id, WebhookEvents.PAYMENT_FAILED, now);
-                log.warn("Payment {} got no answer from the network; reversal queued", id);
+            if (!payments.transition(id, "RECEIVED", "FAILED", null, null, NETWORK_UNAVAILABLE, "no answer", now)) {
+                return payments.find(merchant.id(), id).orElseThrow();
             }
+            payments.enqueueReversal(id, "TIMEOUT", now);
+            log.warn("Payment {} got no answer from the network; reversal queued", id);
+            event = WebhookEvents.PAYMENT_FAILED;
         } else if (outcome instanceof NetworkClient.Rejected rejected) {
             // The network refused the message: nothing was authorized, so nothing to reverse.
-            if (payments.transition(
+            if (!payments.transition(
                     id,
                     "RECEIVED",
                     "FAILED",
@@ -134,17 +137,19 @@ public class PaymentService {
                     NETWORK_REJECTED,
                     "network refused " + rejected.status(),
                     now)) {
-                events.emit(merchant.id(), id, WebhookEvents.PAYMENT_FAILED, now);
+                return payments.find(merchant.id(), id).orElseThrow();
             }
+            event = WebhookEvents.PAYMENT_FAILED;
         } else if (outcome instanceof NetworkClient.Answered answer
                 && answer.responseCode().equals("00")) {
-            if (payments.transition(
+            if (!payments.transition(
                     id, "RECEIVED", "AUTHORIZED", "00", answer.authorizationCode(), null, "approved", now)) {
-                events.emit(merchant.id(), id, WebhookEvents.PAYMENT_AUTHORIZED, now);
+                return payments.find(merchant.id(), id).orElseThrow();
             }
+            event = WebhookEvents.PAYMENT_AUTHORIZED;
         } else {
             String code = ((NetworkClient.Answered) outcome).responseCode();
-            if (payments.transition(
+            if (!payments.transition(
                     id,
                     "RECEIVED",
                     "DECLINED",
@@ -153,10 +158,14 @@ public class PaymentService {
                     DECLINE_REASONS.getOrDefault(code, "DO_NOT_HONOUR"),
                     "declined " + code,
                     now)) {
-                events.emit(merchant.id(), id, WebhookEvents.PAYMENT_DECLINED, now);
+                return payments.find(merchant.id(), id).orElseThrow();
             }
+            event = WebhookEvents.PAYMENT_DECLINED;
         }
-        return payments.find(merchant.id(), id).orElseThrow();
+        // One read serves both the webhook event and the answer.
+        Payment concluded = payments.find(merchant.id(), id).orElseThrow();
+        events.emit(concluded, event, now);
+        return concluded;
     }
 
     /** The payment made with this Idempotency-Key, if any. */
@@ -247,8 +256,7 @@ public class PaymentService {
         return transactions.execute(status -> {
             payments.lockKey(merchant.id(), idempotencyKey);
             // Payment operations and refunds share one key space per merchant (payments.yaml).
-            if (payments.findByKey(merchant.id(), idempotencyKey).isPresent()
-                    || payments.refundKeyUsed(merchant.id(), idempotencyKey)) {
+            if (payments.keyUsedByPaymentOrRefund(merchant.id(), idempotencyKey)) {
                 throw reused();
             }
             Optional<PaymentRepository.Action> done = payments.findAction(merchant.id(), idempotencyKey);
@@ -270,12 +278,13 @@ public class PaymentService {
                                 + (action.equals("CAPTURE") ? "captured" : "cancelled") + ".");
             }
             payments.insertAction(merchant.id(), idempotencyKey, id, action, amountMinor, currency, now);
+            // One read serves both the webhook event and the answer.
+            Payment moved = payments.find(merchant.id(), id).orElseThrow();
             events.emit(
-                    merchant.id(),
-                    id,
+                    moved,
                     action.equals("CAPTURE") ? WebhookEvents.PAYMENT_CAPTURED : WebhookEvents.PAYMENT_CANCELLED,
                     now);
-            return new Result(payments.find(merchant.id(), id).orElseThrow(), false);
+            return new Result(moved, false);
         });
     }
 
