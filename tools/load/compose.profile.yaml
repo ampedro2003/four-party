@@ -1,0 +1,25 @@
+# PL6 profiling: an overlay on compose.load.yaml for finding where the time goes.
+#   LOAD_COMPOSE_EXTRA=tools/load/compose.profile.yaml python tools/load/run.py steady rate=75 seconds=180
+# - pg_stat_statements on every database: time and calls per statement.
+# - Java Flight Recorder in every product, profiling settings. The recording starts PROFILE_DELAY after
+#   the JVM starts (past the warm-up of a steady run) and lasts PROFILE_DURATION; copy it out with
+#   docker cp four-party-demo-processor-1:/tmp/profile-1.jfr . and read it with `jfr print` or JDK Mission Control.
+# Read it outside the container: any JVM started inside it (even `jfr`) also picks up JAVA_TOOL_OPTIONS.
+# Both cost a little throughput: never take headline numbers with this overlay.
+x-profiled-db: &profiled-db
+  command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=all"]
+
+x-profiled-app: &profiled-app
+  JAVA_TOOL_OPTIONS: >-
+    -XX:StartFlightRecording=delay=${PROFILE_DELAY:-90s},duration=${PROFILE_DURATION:-120s},settings=profile,filename=/tmp/profile-%p.jfr
+
+services:
+  neobank-db: *profiled-db
+  network-db: *profiled-db
+  processor-db: *profiled-db
+  neobank:
+    environment: *profiled-app
+  network:
+    environment: *profiled-app
+  processor:
+    environment: *profiled-app
