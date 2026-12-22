@@ -234,7 +234,7 @@ class DisputeTest {
 
         assertThat(get(id).get("status").asString()).isEqualTo("SUBMITTING");
         NETWORK.mode = FakeNetwork.Mode.OK;
-        jdbc.update("UPDATE card_disputes SET next_attempt_at = now() WHERE id = ?", uuid(id));
+        jdbc.update("UPDATE card_disputes SET next_attempt_at = now() - interval '1 second' WHERE id = ?", uuid(id));
         assertThat(disputes.fileOnce()).isEqualTo(1);
         assertThat(get(id).get("status").asString()).isEqualTo("OPEN");
     }
@@ -271,7 +271,7 @@ class DisputeTest {
         assertThat(disputes.fileOnce()).isZero(); // backing off: not due yet
 
         NETWORK.mode = FakeNetwork.Mode.OK;
-        jdbc.update("UPDATE card_disputes SET next_attempt_at = now() WHERE id = ?", uuid(id));
+        jdbc.update("UPDATE card_disputes SET next_attempt_at = now() - interval '1 second' WHERE id = ?", uuid(id));
         assertThat(disputes.fileOnce()).isEqualTo(1);
         assertThat(get(id).get("status").asString()).isEqualTo("OPEN");
         assertThat(balance()).isEqualTo(10_000);

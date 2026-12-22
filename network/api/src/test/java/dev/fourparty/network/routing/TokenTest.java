@@ -72,9 +72,10 @@ class TokenTest {
         assertThat(luhn(number)).isTrue();
         // The vault keeps the card encrypted, never in clear.
         assertThat(jdbc.queryForObject(
-                        "SELECT count(*) FROM network_tokens WHERE convert_from(pan_ciphertext, 'LATIN1') LIKE ?",
+                        // Searched as bytes: random ciphertext can hold a 0x00, which no text encoding takes.
+                        "SELECT count(*) FROM network_tokens WHERE position(convert_to(?, 'UTF8') IN pan_ciphertext) > 0",
                         Long.class,
-                        "%" + pan + "%"))
+                        pan))
                 .isZero();
     }
 
