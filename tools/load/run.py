@@ -2,6 +2,7 @@
 
     python tools/load/run.py ramp   [start=10 step=10 steps=10 stepSeconds=30]
     python tools/load/run.py steady [rate=50 seconds=300]
+    python tools/load/run.py spike  [rate=50 spike=120 spikeSeconds=60 seconds=240]   # does it recover?
     python tools/load/run.py check tools/load/target/results/<run>.json   # settle and check a run again
 
 1. Restores the databases seeded by seed.py, so every run starts from the same state.
@@ -332,7 +333,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     if len(sys.argv) == 3 and sys.argv[1] == "check":
         return check(sys.argv[2])
-    if len(sys.argv) < 2 or sys.argv[1] not in ("ramp", "steady"):
+    if len(sys.argv) < 2 or sys.argv[1] not in ("ramp", "steady", "spike"):
         sys.exit(__doc__)
     profile = sys.argv[1]
     options = dict(arg.split("=", 1) for arg in sys.argv[2:])

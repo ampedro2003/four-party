@@ -38,10 +38,11 @@ import java.util.concurrent.ThreadLocalRandom;
  * latency rather than as a quietly lower request rate. Each arrival is one contactless payment on a
  * random seeded card for €0.50 to €5.00; an approved one is then captured (70%) or cancelled (30%).
  *
- * <p>System properties: {@code profile} ({@code ramp} or {@code steady}), {@code cards} (the seeded
+ * <p>System properties: {@code profile} ({@code ramp}, {@code steady} or {@code spike}), {@code cards} (the seeded
  * cards.csv), {@code baseUrl}, {@code merchantKey}; for ramp {@code start}, {@code step}, {@code steps}
  * and {@code stepSeconds} (payments per second, and how long each level lasts); for steady
- * {@code rate} and {@code seconds}, after a one-minute warm-up.
+ * {@code rate} and {@code seconds}, after a one-minute warm-up; for spike {@code rate} for a minute, then
+ * {@code spike} for {@code spikeSeconds}, then {@code rate} again for {@code seconds}.
  */
 public class PaymentsSimulation extends Simulation {
 
@@ -127,7 +128,13 @@ public class PaymentsSimulation extends Simulation {
             case "steady" -> List.of(
                     rampUsersPerSec(1).to(number("rate", 50)).during(Duration.ofSeconds(60)),
                     constantUsersPerSec(number("rate", 50)).during(Duration.ofSeconds(number("seconds", 300))));
-            default -> throw new IllegalArgumentException("profile is ramp or steady");
+            // Normal traffic, a minute above the knee, then normal again: does the system come back?
+            case "spike" -> List.of(
+                    rampUsersPerSec(1).to(number("rate", 50)).during(Duration.ofSeconds(60)),
+                    constantUsersPerSec(number("rate", 50)).during(Duration.ofSeconds(60)),
+                    constantUsersPerSec(number("spike", 120)).during(Duration.ofSeconds(number("spikeSeconds", 60))),
+                    constantUsersPerSec(number("rate", 50)).during(Duration.ofSeconds(number("seconds", 240))));
+            default -> throw new IllegalArgumentException("profile is ramp, steady or spike");
         };
     }
 
