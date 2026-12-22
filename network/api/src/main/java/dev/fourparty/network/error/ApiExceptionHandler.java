@@ -6,6 +6,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -22,6 +24,9 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 public class ApiExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
+    /** What an overloaded answer tells the client. */
+    public static final String OVERLOADED_DETAIL = "The network is too busy. Try again shortly.";
 
     private final ProblemWriter problems;
 
@@ -88,6 +93,20 @@ public class ApiExceptionHandler {
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     ResponseEntity<Problem> wrongMediaType(HttpMediaTypeNotSupportedException e, HttpServletRequest request) {
         return problems.entity(ErrorCode.UNSUPPORTED_MEDIA_TYPE, "Send application/json.", request, List.of());
+    }
+
+    /**
+     * No database connection within the pool's timeout (1 s): the network is overloaded (ADR 0044). The
+     * acquirer treats it as no answer, as any 5xx (ADR 0025). Not logged per request: the 503s show in
+     * the request metrics.
+     */
+    @ExceptionHandler({CannotGetJdbcConnectionException.class, CannotCreateTransactionException.class})
+    ResponseEntity<Problem> overloaded(RuntimeException e, HttpServletRequest request) {
+        ResponseEntity<Problem> entity = problems.entity(ErrorCode.OVERLOADED, OVERLOADED_DETAIL, request, List.of());
+        return ResponseEntity.status(entity.getStatusCode())
+                .headers(entity.getHeaders())
+                .header("Retry-After", "1")
+                .body(entity.getBody());
     }
 
     /** Anything unexpected is our fault: log it with the request id, tell the client nothing internal. */

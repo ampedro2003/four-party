@@ -1,5 +1,6 @@
 package dev.fourparty.network.routing;
 
+import dev.fourparty.network.error.ApiExceptionHandler;
 import dev.fourparty.network.error.ErrorCode;
 import dev.fourparty.network.error.ProblemWriter;
 import dev.fourparty.network.registry.Member;
@@ -10,6 +11,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Optional;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
@@ -36,9 +39,17 @@ public class AcquirerKeyFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String header = request.getHeader("Authorization");
-        Optional<Member> acquirer = header != null && header.startsWith("Bearer ")
-                ? registry.findActiveAcquirer(header.substring("Bearer ".length()))
-                : Optional.empty();
+        Optional<Member> acquirer;
+        try {
+            acquirer = header != null && header.startsWith("Bearer ")
+                    ? registry.findActiveAcquirer(header.substring("Bearer ".length()))
+                    : Optional.empty();
+        } catch (CannotGetJdbcConnectionException | CannotCreateTransactionException e) {
+            // Overloaded before the request reached a controller: the same answer as inside (ADR 0044).
+            response.setHeader("Retry-After", "1");
+            problems.write(request, response, ErrorCode.OVERLOADED, ApiExceptionHandler.OVERLOADED_DETAIL);
+            return;
+        }
         if (acquirer.isEmpty()) {
             response.setHeader("WWW-Authenticate", "Bearer");
             problems.write(request, response, ErrorCode.UNAUTHORIZED, "A valid acquirer key is required.");

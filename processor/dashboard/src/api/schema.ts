@@ -39,7 +39,7 @@ export interface paths {
         put?: never;
         /**
          * Authorize a card payment.
-         * @description Network token numbers (16 digits starting `499999`) are refused as an invalid card (`400 VALIDATION_FAILED`, since 1.6.0): saved cards pay only through the hosted checkout. Sends the payment to the card network and returns it with its final status (see the top). A decline is a successful request (`201`, status `DECLINED`). Errors: `400 VALIDATION_FAILED` (including an invalid card number, or a missing `cvv` on `ECOMMERCE`), `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS`, `422 IDEMPOTENCY_KEY_REUSED`.
+         * @description Network token numbers (16 digits starting `499999`) are refused as an invalid card (`400 VALIDATION_FAILED`, since 1.6.0): saved cards pay only through the hosted checkout. Sends the payment to the card network and returns it with its final status (see the top). A decline is a successful request (`201`, status `DECLINED`). Errors: `400 VALIDATION_FAILED` (including an invalid card number, or a missing `cvv` on `ECOMMERCE`), `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS`, `422 IDEMPOTENCY_KEY_REUSED`, `503 OVERLOADED` (since 1.7.0).
          */
         post: operations["createPayment"];
         delete?: never;
@@ -83,7 +83,7 @@ export interface paths {
         put?: never;
         /**
          * Capture an authorized payment, in full or in part.
-         * @description Marks the payment to be charged: the whole authorized amount, or `amount` (at most the authorized amount, in the payment's currency; the rest of the hold is released when it clears). One capture per payment. Money moves with clearing and settlement. Errors: `400 VALIDATION_FAILED` (an amount in another currency), `422 CAPTURE_EXCEEDS_AUTHORIZATION` (more than the authorized amount), `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (not `AUTHORIZED`), `422 IDEMPOTENCY_KEY_REUSED` (also the same key with another amount).
+         * @description Marks the payment to be charged: the whole authorized amount, or `amount` (at most the authorized amount, in the payment's currency; the rest of the hold is released when it clears). One capture per payment. Money moves with clearing and settlement. Errors: `400 VALIDATION_FAILED` (an amount in another currency), `422 CAPTURE_EXCEEDS_AUTHORIZATION` (more than the authorized amount), `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (not `AUTHORIZED`), `422 IDEMPOTENCY_KEY_REUSED` (also the same key with another amount), `503 OVERLOADED` (since 1.7.0).
          */
         post: operations["capturePayment"];
         delete?: never;
@@ -105,7 +105,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel an authorized payment and release the hold.
-         * @description The processor sends a reversal to the card network in the background, retrying until it is accepted. Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (not `AUTHORIZED`), `422 IDEMPOTENCY_KEY_REUSED`.
+         * @description The processor sends a reversal to the card network in the background, retrying until it is accepted. Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (not `AUTHORIZED`), `422 IDEMPOTENCY_KEY_REUSED`, `503 OVERLOADED` (since 1.7.0).
          */
         post: operations["cancelPayment"];
         delete?: never;
@@ -859,6 +859,16 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description Too busy to take the request now (`503 OVERLOADED`). It may or may not have taken effect: retry after `Retry-After` seconds the way the operation is safe to repeat (the same Idempotency-Key, or the same message id). */
+        Overloaded: {
+            headers: {
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         DisputeId: string;
@@ -957,6 +967,7 @@ export interface operations {
             401: components["responses"]["Problem"];
             409: components["responses"]["IdempotencyInProgress"];
             422: components["responses"]["Problem"];
+            503: components["responses"]["Overloaded"];
         };
     };
     getPayment: {
@@ -1016,6 +1027,7 @@ export interface operations {
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            503: components["responses"]["Overloaded"];
         };
     };
     cancelPayment: {
@@ -1047,6 +1059,7 @@ export interface operations {
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            503: components["responses"]["Overloaded"];
         };
     };
     listPaymentRefunds: {

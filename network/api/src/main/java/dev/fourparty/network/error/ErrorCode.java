@@ -28,6 +28,7 @@ public enum ErrorCode {
     TOKEN_REQUEST_REUSED(HttpStatus.UNPROCESSABLE_ENTITY, "Token request id reused with another card"),
     CARD_EXPIRED(HttpStatus.UNPROCESSABLE_ENTITY, "Card expired"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
+    OVERLOADED(HttpStatus.SERVICE_UNAVAILABLE, "Too busy to take this request now"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
 
     private final HttpStatus status;

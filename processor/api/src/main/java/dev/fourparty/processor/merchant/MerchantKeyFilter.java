@@ -1,5 +1,6 @@
 package dev.fourparty.processor.merchant;
 
+import dev.fourparty.processor.error.ApiExceptionHandler;
 import dev.fourparty.processor.error.ErrorCode;
 import dev.fourparty.processor.error.ProblemWriter;
 import jakarta.servlet.FilterChain;
@@ -8,6 +9,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Optional;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
@@ -35,9 +38,17 @@ public class MerchantKeyFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String header = request.getHeader("Authorization");
-        Optional<Merchant> merchant = header != null && header.startsWith("Bearer ")
-                ? merchants.authenticate(header.substring("Bearer ".length()))
-                : Optional.empty();
+        Optional<Merchant> merchant;
+        try {
+            merchant = header != null && header.startsWith("Bearer ")
+                    ? merchants.authenticate(header.substring("Bearer ".length()))
+                    : Optional.empty();
+        } catch (CannotGetJdbcConnectionException | CannotCreateTransactionException e) {
+            // Overloaded before the request reached a controller: the same answer as inside (ADR 0044).
+            response.setHeader("Retry-After", "1");
+            problems.write(request, response, ErrorCode.OVERLOADED, ApiExceptionHandler.OVERLOADED_DETAIL);
+            return;
+        }
         if (merchant.isEmpty()) {
             response.setHeader("WWW-Authenticate", "Bearer");
             problems.write(request, response, ErrorCode.UNAUTHORIZED, "A valid API key is required.");

@@ -153,6 +153,18 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
 
+    Overloaded:
+      description: >-
+        Too busy to take the request now (`503 OVERLOADED`). It may or may not have taken effect:
+        retry after `Retry-After` seconds the way the operation is safe to repeat (the same
+        Idempotency-Key, or the same message id).
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     IdempotencyInProgress:
       description: A request with the same Idempotency-Key is still running. Retry later.
       headers:

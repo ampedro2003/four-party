@@ -15,6 +15,10 @@ spring:
       # (ADR 0043). Sized to the database's cores, not to the request threads: more would only queue
       # inside PostgreSQL instead. Each replica opens this many: replicas x 20 stays under max_connections.
       maximum-pool-size: ${PROCESSOR_DB_POOL_SIZE:20}
+      # PL6c: wait at most 1 s for a connection, then answer 503 OVERLOADED (ADR 0044). HikariCP's default
+      # of 30 s turned a short stall into a collapse: requests piled up behind the pool long after their
+      # clients had given up, so the queue never drained while load continued.
+      connection-timeout: ${PROCESSOR_DB_CONNECTION_TIMEOUT_MS:1000}
   jackson:
     # Absent optional fields are omitted, not sent as null (conventions §4).
     default-property-inclusion: non_null
@@ -34,6 +38,11 @@ logging:
     level: "%5p [%X{requestId:-}]"
 
 processor:
+  admission:
+    # PL6c (ADR 0044): at most this many authorizations at once; one more is 503 OVERLOADED at once. At
+    # the knee (about 80/s at about 0.1 s each) about 10 run at once, so 64 is room for slow answers,
+    # not a queue: past it, threads waiting on the network would starve captures and cancels.
+    max-concurrent-authorizations: ${PROCESSOR_MAX_CONCURRENT_AUTHORIZATIONS:64}
   operator:
     # The admin API's bearer key (PR1 design). Development value only.
     key: ${PROCESSOR_OPERATOR_KEY:dev-operator-key-change-me}

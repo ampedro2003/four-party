@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Card network — acquirer interface
-  version: 1.5.0
+  version: 1.6.0
   description: >-
     How an acquiring member asks for card payments to be authorized, with ISO 8583 meaning over JSON
     (ADR 0020). The network routes each request by the card number's BIN to the issuer that owns it,
@@ -97,7 +97,9 @@ info:
     (ADR 0022). A missing, unknown or suspended key is `401 UNAUTHORIZED`.
 
 
-    Errors that any operation can return, besides those listed on it: `500 INTERNAL_ERROR`. A body
+    Errors that any operation can return, besides those listed on it: `500 INTERNAL_ERROR`, and
+    (since 1.6.0) `503 OVERLOADED` with `Retry-After` when the network is too busy to take the message:
+    for an authorization, treat it as no answer (reverse it), as any 5xx. A body
     that is not valid JSON is `400 MALFORMED_REQUEST`; one that breaks this schema is
     `400 VALIDATION_FAILED`. All errors are `application/problem+json`.
 
@@ -139,6 +141,8 @@ paths:
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '503':
+          $ref: '../../common/v1/common.yaml#/components/responses/Overloaded'
 
   /v1/reversals:
     post:
@@ -163,6 +167,8 @@ paths:
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '503':
+          $ref: '../../common/v1/common.yaml#/components/responses/Overloaded'
 
   /v1/network-tokens:
     post:
