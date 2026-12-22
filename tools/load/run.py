@@ -11,11 +11,13 @@
    invariants, to tools/load/target/results/<profile>-<time>.json.
 
 Exits non-zero if an invariant breaks: such a run has no result, whatever its throughput.
-Env: COMPOSE_PROJECT and the URLs of the demo checks. Standard library only.
+Env: COMPOSE_PROJECT and the URLs of the demo checks; LOAD_COMPOSE_EXTRA, comma-separated compose
+files to add (tools/load/compose.profile.yaml to profile a run). Standard library only.
 """
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -29,11 +31,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "demo"))
 from m1_check import call, eventually  # noqa: E402
-from m2_check import NETWORK, OPERATOR_KEY, PROCESSOR, PROJECT  # noqa: E402
+from m2_check import MERCHANT_KEY, NETWORK, OPERATOR_KEY, PROCESSOR, PROJECT  # noqa: E402
 
 SNAPSHOT = os.path.join(HERE, ".snapshot")
 COMPOSE = ["docker", "compose", "-p", PROJECT, "-f", "platform/compose/compose.yaml",
-           "-f", "platform/compose/observability.yaml", "-f", "tools/load/compose.load.yaml", "--profile", "demo"]
+           "-f", "platform/compose/observability.yaml", "-f", "tools/load/compose.load.yaml",
+           *[arg for extra in os.environ.get("LOAD_COMPOSE_EXTRA", "").split(",") if extra for arg in ("-f", extra)],
+           "--profile", "demo"]
 APIS = ("neobank", "network", "processor")
 MVNW = "mvnw.cmd" if os.name == "nt" else "./mvnw"
 PROMETHEUS = os.environ.get("PROMETHEUS_URL", "http://localhost:9091")
@@ -94,6 +98,37 @@ class CpuSampler(threading.Thread):
         return {n: round(sum(s.get(n, 0) for s in steady) / len(steady)) for n in sorted(names)}
 
 
+def what_runs():
+    """The image each product runs, when it was built, and its connection pool: a result is only about
+    the code that ran. Warns when an image is older than the last commit to its API, which is how
+    PL6b found that image builds had been failing for days without anyone noticing."""
+    running = {}
+    for product in APIS:
+        container = f"{PROJECT}-{product}-1"
+        image = subprocess.run(["docker", "inspect", "-f", "{{.Image}}", container],
+                               capture_output=True, text=True).stdout.strip()
+        built = subprocess.run(["docker", "image", "inspect", "-f", "{{.Created}}", image],
+                               capture_output=True, text=True).stdout.strip()
+        committed = subprocess.run(["git", "log", "-1", "--format=%cI", "--", f"{product}/api"],
+                                   capture_output=True, text=True, cwd=ROOT).stdout.strip()
+        running[product] = {"image": image[:19], "built": built[:19], "lastCommit": committed[:19]}
+        if built and committed and _utc(built) < _utc(committed):
+            print(f"  !!    {product}: image built {built[:19]}, older than its last commit {committed[:19]}: rebuild it")
+    url = f"{PROMETHEUS}/api/v1/query?" + urllib.parse.urlencode({"query": "max by (job) (hikaricp_connections_max)"})
+    with urllib.request.urlopen(url, timeout=30) as response:
+        for series in json.loads(response.read())["data"]["result"]:
+            if series["metric"].get("job") in running:
+                running[series["metric"]["job"]]["pool"] = int(float(series["value"][1]))
+    print(f"  ..    running: {running}")
+    return running
+
+
+def _utc(stamp):
+    """Seconds since the epoch of an ISO 8601 time from Docker (nanoseconds, Z) or git (an offset)."""
+    from datetime import datetime
+    return datetime.fromisoformat(re.sub(r"\.\d+", "", stamp).replace("Z", "+00:00")).timestamp()
+
+
 def gatling(profile, options):
     props = [f"-D{k}={v}" for k, v in options.items()]
     cards = os.path.join(SNAPSHOT, "cards.csv")
@@ -127,11 +162,35 @@ def timeline(start, end):
     return [{"second": t, **rows[t]} for t in sorted(rows)]
 
 
-def drain(since, stuck=120):
+def public_id(prefix, uuid_text):
+    """The API's id for a database uuid (processor PublicId): prefix_ + the 128 bits in Crockford base32."""
+    value, alphabet = int(uuid_text.replace("-", ""), 16), "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+    return prefix + "_" + "".join(alphabet[(value >> (5 * i)) & 31] for i in range(25, -1, -1))
+
+
+def void_leftovers(since):
+    """Cancels the run's payments still AUTHORIZED, as a merchant voids sales it never finished. Under
+    overload the load generator gives up on some authorizations that the products still complete; their
+    holds are rightly open, and nobody else would release them."""
+    leftovers = sql("processor", f"""
+        SELECT id FROM payments WHERE created_at >= '{since}' AND status = 'AUTHORIZED'""").split()
+    for payment in leftovers:
+        status = call("POST", f"{PROCESSOR}/v1/payments/{public_id('pay', payment)}/cancel", None, MERCHANT_KEY,
+                      f"load-void-{payment}")[0]
+        if status != 200:
+            print(f"  FAIL  voiding {payment}: {status}")
+            return False
+    if leftovers:
+        print(f"  ..    voided {len(leftovers)} payments the load generator gave up on", flush=True)
+    return True
+
+
+def drain(since, holds=True, stuck=120):
     """Waits until the run is fully worked through: no payment still in flight at the processor, and every
     hold of a cancelled or failed payment released at the issuer. Under load the reversal outboxes fall
     behind (a cancel answers at once; its reversal reaches the issuer later), so this can take minutes.
-    Gives up only if nothing moves for `stuck` seconds: then the invariants show what is left."""
+    With holds=False, waits only for the payments in flight. Gives up only if nothing moves for `stuck`
+    seconds: then the invariants show what is left."""
     last, quiet = None, time.time()
     while time.time() - quiet < stuck:
         try:
@@ -141,7 +200,7 @@ def drain(since, stuck=120):
             # Authorized and captured payments keep their hold until clearing; only the others must be released.
             authorized = number("processor", f"""
                 SELECT count(*) FROM payments WHERE created_at >= '{since}' AND status IN ('AUTHORIZED', 'CAPTURED')""")
-            if healthy and busy == 0 and held == authorized:
+            if healthy and busy == 0 and (held == authorized or not holds):
                 return True
             if (busy, held) != last:
                 last, quiet = (busy, held), time.time()
@@ -237,11 +296,19 @@ def invariants(since, balances_before):
     return results
 
 
+DRAIN = {}
+
+
 def finish(since, balances_before):
     """Drains, settles and checks one run; a run counts only if every invariant holds."""
     print("Settling everything")
     try:
-        settled = drain(since) and settle_all()
+        started = time.time()
+        settled = drain(since, holds=False) and void_leftovers(since) and drain(since)
+        # How long after the load stopped the last hold of a cancelled payment was released.
+        DRAIN["seconds"] = round(time.time() - started)
+        print(f"  ..    drained in {DRAIN['seconds']} s", flush=True)
+        settled = settled and settle_all()
     except OSError as error:
         print(f"  FAIL  settling: {error}")
         settled = False
@@ -271,6 +338,7 @@ def main():
     options = dict(arg.split("=", 1) for arg in sys.argv[2:])
     os.chdir(ROOT)
     restore()
+    running = what_runs()
     since = sql("processor", "SELECT now()")
     balances_before = number("neobank", "SELECT coalesce(sum(balance_minor), 0) FROM accounts WHERE kind = 'CUSTOMER'")
     sampler = CpuSampler()
@@ -297,9 +365,10 @@ def main():
     name = f"{profile}-{time.strftime('%Y%m%d-%H%M%S')}.json"
     with open(os.path.join(HERE, "target", "results", name), "w", encoding="utf-8") as out:
         json.dump({"profile": profile, "options": options, "seconds": seconds, "report": os.path.relpath(report, ROOT),
-                   "since": since, "balancesBefore": balances_before,
+                   "since": since, "balancesBefore": balances_before, "running": running,
                    "payments": outcomes, "requests": numbers, "timeline": shape, "cpu": sampler.averages(),
-                   "cpuSamples": sampler.samples, "invariants": results}, out, indent=2)
+                   "cpuSamples": sampler.samples, "drainSeconds": DRAIN.get("seconds"),
+                   "invariants": results}, out, indent=2)
     print(f"  ..    results: tools/load/target/results/{name}")
     if not all(results.values()):
         sys.exit(1)
