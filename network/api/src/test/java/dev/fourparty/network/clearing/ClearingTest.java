@@ -185,7 +185,8 @@ class ClearingTest {
 
         assertThat(outbox.runOnce()).isZero();
         issuer.mode = FakeIssuer.Mode.APPROVE;
-        jdbc.update("UPDATE issuer_clearing_batches SET next_attempt_at = now() WHERE status = 'PENDING'");
+        jdbc.update(
+                "UPDATE issuer_clearing_batches SET next_attempt_at = now() - interval '1 second' WHERE status = 'PENDING'");
         assertThat(outbox.runOnce()).isEqualTo(1);
 
         assertThat(issuer.clearingBatches()).hasSize(2);

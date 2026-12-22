@@ -400,7 +400,8 @@ class DisputeTest {
         settlementOutbox.runOnce();
         assertThat(issuer.settlementReports()).isEmpty();
 
-        jdbc.update("UPDATE dispute_notifications SET next_attempt_at = now() WHERE status = 'PENDING'");
+        jdbc.update(
+                "UPDATE dispute_notifications SET next_attempt_at = now() - interval '1 second' WHERE status = 'PENDING'");
         workers.deliverOnce();
         settlementOutbox.runOnce();
         assertThat(issuer.settlementReports()).hasSize(1);
