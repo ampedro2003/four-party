@@ -37,7 +37,7 @@ for the same six cores, and nothing here is tuned yet.
 |---|---|
 | Runtime | Java 25 (Eclipse Temurin JRE, Alpine), G1 GC, heap up to 60% of the VM's memory (`-XX:MaxRAMPercentage=60`) |
 | Framework | Spring Boot 4, embedded Tomcat (default 200 request threads), platform threads (no virtual threads) |
-| Connection pools | HikariCP, 10 connections per product (the default); the processor's is 20 from PL6b |
+| Connection pools | HikariCP, 10 connections per product (the default); the processor's is 20 from PL6b, the network's from PL6c, both waiting at most 1 s for a connection |
 | Database | PostgreSQL 19, one per product; `shared_buffers` 160 MB, `max_connections` 100, `synchronous_commit` on, `fsync` on: every commit waits for the disk |
 | Calls between products | JDK `HttpClient` (HTTP/2 by default, falling back to HTTP/1.1 over plain HTTP), the network's 3 s issuer timeout, the processor's 5 s network timeout |
 | Tracing | 1% of requests sampled during load runs (`tools/load/compose.load.yaml`); metrics scraped by Prometheus every 5 s |
@@ -144,15 +144,53 @@ each on freshly restored databases. Runs that stayed healthy:
   608 and 972 ms, and a run at 85 per second collapsed once and not the next time. Comparisons now
   alternate the versions and use several runs each.
 
-### Still open
+### Still open after PL6b
 
 - One capture in most runs takes about 19 s, whatever the version. Unexplained.
-- Past the knee, requests wait up to 30 s for a connection, so a short stall turns into a collapse.
+- Past the knee, requests wait up to 30 s for a connection, so a short stall turns into a collapse
+  (PL6c, below).
+
+## PL6c: overload
+
+What changed ([ADR 0044](../adr/0044-shed-load-at-the-edge-under-overload.md)): at most 64
+authorizations run at once in the processor, and one more is answered `503 OVERLOADED` at once; no
+request in the processor or the network waits more than 1 s for a database connection; the network's
+pool is 20.
+
+### Spike: 50 payments per second, one minute at 120, then 50 again
+
+`python tools/load/run.py spike rate=50 spike=120 spikeSeconds=60 seconds=240`, versions alternated:
+
+| | Authorize p99 | Authorize max | Capture p99 | Authorizations refused | Payments failed |
+|---|---|---|---|---|---|
+| Before, run 1 | 51,681 ms | 54,575 ms | 25,579 ms | 4,221 (timed out) | 1,439 |
+| Before, run 2 | 22,435 ms | 27,266 ms | 15,666 ms | 2,009 (timed out) | 229 |
+| Before, run 3 | 39,989 ms | 45,031 ms | 36,587 ms | 2,896 (timed out) | 906 |
+| Pool timeout only, run 1 | 25,161 ms | 27,302 ms | 10,249 ms | 3,656 | 908 |
+| Pool timeout only, run 2 | 14,722 ms | 17,036 ms | 12,635 ms | 2,580 | 742 |
+| **Admission limit, run 1** | **1,465 ms** | 18,980 ms | **630 ms** | 2,316 (503 at once) | **3** |
+| **Admission limit, run 2** | **1,522 ms** | **2,740 ms** | **767 ms** | 2,732 (503 at once) | **6** |
+
+- **Before**, the spike stalled the system: no payment completed in some 30-second windows, pools
+  queued at the network and then the processor, and up to 1,439 payments failed on a network timeout
+  and were reversed. Every invariant still held.
+- **The 1 s pool timeout alone did not help.** Captures, which never call the network, still waited
+  10 s: the queue had moved to the request threads, all held by authorizations waiting on the network.
+- **The admission limit did.** The spike's excess is refused in milliseconds, throughput stays at 66 to
+  83 per second during it, captures stay under a second, and latency is back to normal as soon as the
+  spike ends. Almost no payment fails any more, because almost none waits long enough to time out.
+- Every run kept all 10 invariants. After an overload the harness voids the authorizations the load
+  generator gave up on (1 to 828 of them), as a merchant would.
+
+### Still open
+
+- One request in some runs still takes about 19 s (one authorization above, a capture before),
+  whatever the version. Unexplained.
 
 ## Next (PL6c)
 
-Overload that fails fast instead of collapsing, then the scenarios PL6a left: a hot card, a hot
-merchant, faults at the issuer, a soak, and clearing a busy day under load.
+The scenarios PL6a left: a hot card, a hot merchant, faults at the issuer, a soak, clearing a busy day
+under load, and a short load smoke test in CI.
 
 ## Running it
 

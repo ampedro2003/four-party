@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Processor — merchant API
-  version: 1.6.0
+  version: 1.7.0
   description: >-
     How merchants take card payments through the processor (PR2 design; ADR 0025).
 
@@ -87,7 +87,9 @@ info:
 
 
     Errors that any operation can return, besides those listed on it: `401 UNAUTHORIZED`,
-    `500 INTERNAL_ERROR`. All errors are `application/problem+json`.
+    `500 INTERNAL_ERROR`, and (since 1.7.0) `503 OVERLOADED` with `Retry-After` when the processor is
+    too busy to take the request: back off and retry with the same Idempotency-Key, which tells you
+    whether the first attempt took effect. All errors are `application/problem+json`.
 
 security:
   - apiKey: []
@@ -131,7 +133,7 @@ paths:
         decline is a successful request (`201`, status `DECLINED`). Errors: `400 VALIDATION_FAILED`
         (including an invalid card number, or a missing `cvv` on `ECOMMERCE`),
         `400 IDEMPOTENCY_KEY_REQUIRED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS`,
-        `422 IDEMPOTENCY_KEY_REUSED`.
+        `422 IDEMPOTENCY_KEY_REUSED`, `503 OVERLOADED` (since 1.7.0).
       parameters:
         - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
       requestBody:
@@ -158,6 +160,8 @@ paths:
           $ref: '../../common/v1/common.yaml#/components/responses/IdempotencyInProgress'
         '422':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '503':
+          $ref: '../../common/v1/common.yaml#/components/responses/Overloaded'
     get:
       operationId: listPayments
       tags: [Payments]
@@ -213,7 +217,7 @@ paths:
         One capture per payment. Money moves with clearing and settlement. Errors:
         `400 VALIDATION_FAILED` (an amount in another currency), `422 CAPTURE_EXCEEDS_AUTHORIZATION`
         (more than the authorized amount), `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION` (not `AUTHORIZED`),
-        `422 IDEMPOTENCY_KEY_REUSED` (also the same key with another amount).
+        `422 IDEMPOTENCY_KEY_REUSED` (also the same key with another amount), `503 OVERLOADED` (since 1.7.0).
       parameters:
         - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
       requestBody:
@@ -242,6 +246,8 @@ paths:
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '422':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '503':
+          $ref: '../../common/v1/common.yaml#/components/responses/Overloaded'
 
   /v1/payments/{id}/cancel:
     parameters:
@@ -253,7 +259,7 @@ paths:
       description: >-
         The processor sends a reversal to the card network in the background, retrying until it is
         accepted. Errors: `400 IDEMPOTENCY_KEY_REQUIRED`, `404 NOT_FOUND`, `409 INVALID_TRANSITION`
-        (not `AUTHORIZED`), `422 IDEMPOTENCY_KEY_REUSED`.
+        (not `AUTHORIZED`), `422 IDEMPOTENCY_KEY_REUSED`, `503 OVERLOADED` (since 1.7.0).
       parameters:
         - $ref: '../../common/v1/common.yaml#/components/parameters/IdempotencyKey'
       responses:
@@ -276,6 +282,8 @@ paths:
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '422':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '503':
+          $ref: '../../common/v1/common.yaml#/components/responses/Overloaded'
 
   /v1/payments/{id}/refunds:
     parameters:

@@ -10,6 +10,13 @@ spring:
     url: jdbc:postgresql://localhost:5442/network
     username: network
     password: network
+    hikari:
+      # PL6c (ADR 0044): in a spike above the knee, the network's pool of 10 queued first. 20 is sized to
+      # the database, as the processor's (ADR 0043); replicas x 20 stays under max_connections (100).
+      maximum-pool-size: ${NETWORK_DB_POOL_SIZE:20}
+      # Wait at most 1 s for a connection, then answer 503 OVERLOADED: well inside the acquirer's own
+      # timeout, so a stalled request fails fast instead of being worked on after it was given up.
+      connection-timeout: ${NETWORK_DB_CONNECTION_TIMEOUT_MS:1000}
   jackson:
     # Absent optional fields are omitted, not sent as null (conventions §4).
     default-property-inclusion: non_null

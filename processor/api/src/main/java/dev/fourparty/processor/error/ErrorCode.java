@@ -29,6 +29,7 @@ public enum ErrorCode {
     TOO_MANY_WEBHOOK_ENDPOINTS(HttpStatus.CONFLICT, "Too many webhook endpoints"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
     NETWORK_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "The card network did not answer"),
+    OVERLOADED(HttpStatus.SERVICE_UNAVAILABLE, "Too busy to take this request now"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal error");
 
     private final HttpStatus status;
