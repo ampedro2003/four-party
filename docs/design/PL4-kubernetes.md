@@ -32,7 +32,9 @@ readiness group. Nothing else; Compose is unaffected.
 ## Tests
 
 CI's `k8s` workflow: every overlay renders; the images build; kind starts with two workers; `kind-ci`
-deploys and rolls out; the M1 checklist passes on Kubernetes; the rolling-restart check passes.
+deploys and rolls out; the M1 checklist passes on Kubernetes; the rolling-restart check passes; the
+chaos check (`tools/k8s/chaos_check.py`: pods and databases crashed under load) leaves every payment in
+a known state and the simulator's global invariants holding.
 Each API's own suite still runs its health smoke test.
 
 ## Known limits

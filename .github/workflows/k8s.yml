@@ -1,6 +1,7 @@
 # PL4 (ADR 0038): every product on a kind cluster from platform/k8s, as the prod-like overlay runs
 # it (two of every serving pod), with the M1 checklist and then the rolling-restart check: payments
-# keep going while each API and page restarts, and not one request may fail.
+# keep going while each API and page restarts, and not one request may fail. Then the chaos check:
+# pods and databases killed under load, and the simulator's invariants must hold.
 name: k8s
 
 on:
@@ -14,13 +15,15 @@ on:
       - 'merchant-demo/**'
       - 'platform/k8s/**'
       - 'tools/demo/m1_check.py'
+      - 'tools/demo/m2_check.py'
+      - 'tools/simulator/simulate.py'
       - 'tools/k8s/**'
       - '.github/workflows/k8s.yml'
 
 jobs:
   rolling-deploys:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -85,6 +88,10 @@ jobs:
       - name: Rolling restarts under load
         run: python3 tools/k8s/rolling_check.py
 
+      - name: Failures under load
+        # Pods and databases killed without warning while payments go on; the money must add up.
+        run: python3 tools/k8s/chaos_check.py
+
       - name: State and logs, if anything failed
         if: failure()
         run: |
@@ -92,3 +99,4 @@ jobs:
           kubectl -n four-party get svc,endpointslices -o wide
           kubectl -n four-party get events --sort-by=.lastTimestamp | tail -50
           kubectl -n four-party logs -l app.kubernetes.io/part-of --all-containers --prefix --tail 150
+          kubectl -n four-party logs -l app.kubernetes.io/part-of --all-containers --prefix --tail 5000 | grep -iE 'clearing|ERROR' | tail -150

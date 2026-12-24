@@ -40,3 +40,13 @@ databases included.
 product while it restarts each API and page in turn, and fails if a single request does. What makes
 that hold is in ADR 0038: readiness that includes the database, `maxUnavailable: 0`, a `preStop`
 sleep while the endpoint is removed, then Spring's graceful shutdown.
+
+## Failures under load
+
+`python tools/k8s/chaos_check.py` (against `kind-ci`, after the rolling check) is the harder case:
+payments on 16 customers' cards keep coming while it crashes one pod of each API (SIGKILL from the
+kind node: no `preStop`, no graceful shutdown, the endpoint still listed), rolls each API, crashes each
+database, and crashes every network pod at once. Requests fail while a process is gone; the client
+sends the same request again, with the same idempotency key, until something answers (a `409` "still
+in progress" included). What must hold is the money: every payment ends in one known state, and once everything is
+cleared and settled, the simulator's global invariants hold across the three products.
