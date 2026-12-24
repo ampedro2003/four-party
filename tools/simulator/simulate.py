@@ -357,7 +357,8 @@ SCENARIOS = [lost_authorization_reply, authorization_reply_lost_once, issuer_dow
 # --- Settle everything, then check the whole system.
 
 def settle_all():
-    for _ in range(5):
+    # One clearing call sends one batch of at most 500 (PR5): call until nothing is left to clear.
+    for _ in range(100):
         runs = clearing_run()
         if not runs:
             break
