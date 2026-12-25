@@ -47,6 +47,7 @@ class ClearingTest {
     ApiClient api;
     TestUsers.CreatedUser user;
     String accountId;
+    String cardId;
     String pan;
     int expMonth;
     int expYear;
@@ -57,7 +58,7 @@ class ClearingTest {
         user = users.active(api);
         accountId = TestUsers.mainAccountId(api, user);
         TestUsers.topUp(api, user, accountId, 10_000, UUID.randomUUID().toString());
-        String cardId = ApiClient.json(api.post("/v1/cards")
+        cardId = ApiClient.json(api.post("/v1/cards")
                         .bearer(user.token())
                         .idempotencyKey(UUID.randomUUID().toString())
                         .body("{\"name\": \"Main\"}")
@@ -81,6 +82,21 @@ class ClearingTest {
         assertThat(invariants.clearingsNotMatchingLedger()).isEmpty();
         assertThat(invariants.networkSettlementDifference("EUR")).isZero();
         assertThat(invariants.refundsNotMatchingLedger()).isEmpty();
+    }
+
+    @Test
+    void aClearedPaymentStillCountsTowardsTheDailyLimit() {
+        assertThat(api.patch("/v1/cards/" + cardId)
+                        .bearer(user.token())
+                        .body("{\"limits\": {\"perPaymentMinor\": 3000, \"dailyMinor\": 5000}}")
+                        .send()
+                        .statusCode())
+                .isEqualTo(200);
+        String auth = authorize(3_000);
+        clear(record(clearingId(), auth, 2_500)); // captured for less than it held
+
+        assertThat(responseCode(2_501)).isEqualTo("61");
+        assertThat(responseCode(2_500)).isEqualTo("00");
     }
 
     @Test
@@ -454,6 +470,18 @@ class ClearingTest {
                 """.formatted(id, pan, expMonth, expYear, amountMinor));
         assertThat(ApiClient.json(response).get("responseCode").asString()).isEqualTo("00");
         return id;
+    }
+
+    private String responseCode(long amountMinor) {
+        HttpResponse<String> response = post(
+                "/network/v1/authorizations", """
+                {"messageId": "nw-%s", "stan": "000001", "rrn": "000000000001", "acquirerId": "acq-test",
+                 "pan": "%s", "expMonth": %d, "expYear": %d,
+                 "amount": {"amountMinor": %d, "currency": "EUR"}, "entryMode": "CONTACTLESS",
+                 "merchant": {"name": "Coffee Corner", "mcc": "5814", "city": "Lisboa", "country": "PT"},
+                 "transmittedAt": "2026-12-07T10:00:00.000Z"}
+                """.formatted(UUID.randomUUID(), pan, expMonth, expYear, amountMinor));
+        return ApiClient.json(response).get("responseCode").asString();
     }
 
     private void reverse(String originalMessageId) {

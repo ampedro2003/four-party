@@ -42,8 +42,9 @@ The first failing check decides the code. Every message is stored, approved or n
 8. Currency not the account's: `57`.
 9. The merchant's category group is blocked, or `ONLINE` is blocked and the entry mode is `ECOMMERCE`:
    `57`.
-10. Amount above the per-payment limit, or today's approved total (Europe/Lisbon day) plus this
-    amount above the daily limit: `61`.
+10. Amount above the per-payment limit, or today's spend (Europe/Lisbon day: what is still held plus
+    what cleared, at the cleared amount; released payments don't count) plus this amount above the
+    daily limit: `61`.
 11. Guarded debit fails: `51`.
 12. Approve: post `CARD_PAYMENT`, return `00` with a 6-character authorization code.
 
