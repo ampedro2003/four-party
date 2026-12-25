@@ -18,6 +18,7 @@ import io.gatling.javaapi.core.ChainBuilder;
 import io.gatling.javaapi.core.FeederBuilder;
 import io.gatling.javaapi.core.OpenInjectionStep;
 import io.gatling.javaapi.core.ScenarioBuilder;
+import io.gatling.javaapi.core.Session;
 import io.gatling.javaapi.core.Simulation;
 import io.gatling.javaapi.http.HttpProtocolBuilder;
 import java.io.IOException;
@@ -39,7 +40,10 @@ import java.util.concurrent.ThreadLocalRandom;
  * random seeded card for €0.50 to €5.00; an approved one is then captured (70%) or cancelled (30%).
  *
  * <p>System properties: {@code profile} ({@code ramp}, {@code steady} or {@code spike}), {@code cards} (the seeded
- * cards.csv), {@code baseUrl}, {@code merchantKey}; for ramp {@code start}, {@code step}, {@code steps}
+ * cards.csv), {@code baseUrl}, {@code merchantKey}; {@code hotShare}, the percentage of payments made on one
+ * card ({@code hotCard}, a one-row cards file), measured apart as {@code authorize hot}; {@code merchants}, how
+ * many of the seeded merchants ({@code merchantsFile}: code, key) to spread payments over, instead of all
+ * on one; for ramp {@code start}, {@code step}, {@code steps}
  * and {@code stepSeconds} (payments per second, and how long each level lasts); for steady
  * {@code rate} and {@code seconds}, after a one-minute warm-up; for spike {@code rate} for a minute, then
  * {@code spike} for {@code spikeSeconds}, then {@code rate} again for {@code seconds}.
@@ -55,7 +59,6 @@ public class PaymentsSimulation extends Simulation {
     }
 
     private final HttpProtocolBuilder protocol = http.baseUrl(prop("baseUrl", "http://localhost:8082"))
-            .authorizationHeader("Bearer " + prop("merchantKey", "sk_dev_coffee_corner_change_me"))
             .contentTypeHeader("application/json")
             .acceptHeader("application/json")
             // One merchant backend with a connection pool, not a new connection per payment.
@@ -63,13 +66,54 @@ public class PaymentsSimulation extends Simulation {
 
     private final FeederBuilder<String> cards = csv(prop("cards", ".snapshot/cards.csv")).random();
 
+    private static final int HOT_SHARE = number("hotShare", 0);
+
+    /** The hot card: number, expMonth, expYear (seed.py makes it with a large balance and the highest limits). */
+    private static final String[] HOT_CARD = HOT_SHARE == 0 ? null : readRows(prop("hotCard", ".snapshot/hot.csv")).get(0);
+
+    /** The merchants' keys to spread payments over; just the default merchant's when there are none. */
+    private static final List<String> KEYS = number("merchants", 0) == 0
+            ? List.of(prop("merchantKey", "sk_dev_coffee_corner_change_me"))
+            : readRows(prop("merchantsFile", ".snapshot/merchants.csv")).stream()
+                    .limit(number("merchants", 0))
+                    .map(row -> row[1])
+                    .toList();
+
+    private static List<String[]> readRows(String file) {
+        try {
+            return Files.readAllLines(Path.of(file)).stream()
+                    .skip(1)
+                    .filter(line -> !line.isBlank())
+                    .map(line -> line.split(","))
+                    .toList();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Chooses the merchant, and with {@code hotShare} percent chance swaps the fed card for the hot one. */
+    private static Session choose(Session session) {
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        Session chosen = session.set("amount", amount())
+                .set("key", "Bearer " + KEYS.get(random.nextInt(KEYS.size())))
+                .set("hot", false);
+        if (HOT_CARD != null && random.nextInt(100) < HOT_SHARE) {
+            chosen = chosen.set("number", HOT_CARD[0])
+                    .set("expMonth", HOT_CARD[1])
+                    .set("expYear", HOT_CARD[2])
+                    .set("hot", true);
+        }
+        return chosen;
+    }
+
     /** Response times per request name, kept here because Gatling's report has no data file to read. */
     private static final Map<String, ConcurrentLinkedQueue<Long>> TIMES = new ConcurrentHashMap<>();
 
     private static final Map<String, AtomicLong> ERRORS = new ConcurrentHashMap<>();
 
-    private static ChainBuilder record(String name) {
+    private static ChainBuilder record(String request) {
         return exec(session -> {
+            String name = "authorize".equals(request) && session.getBoolean("hot") ? "authorize hot" : request;
             if (session.isFailed()) {
                 ERRORS.computeIfAbsent(name, n -> new AtomicLong()).incrementAndGet();
                 return session.markAsSucceeded();
@@ -81,21 +125,24 @@ public class PaymentsSimulation extends Simulation {
 
     private final ChainBuilder capture = exec(http("capture")
                     .post("/v1/payments/#{id}/capture")
+                    .header("Authorization", "#{key}")
                     .header("Idempotency-Key", "#{randomUuid()}")
                     .check(status().is(200), responseTimeInMillis().saveAs("rt")))
             .exec(record("capture"));
 
     private final ChainBuilder cancel = exec(http("cancel")
                     .post("/v1/payments/#{id}/cancel")
+                    .header("Authorization", "#{key}")
                     .header("Idempotency-Key", "#{randomUuid()}")
                     .check(status().is(200), responseTimeInMillis().saveAs("rt")))
             .exec(record("cancel"));
 
     private final ScenarioBuilder payments = scenario("payments")
             .feed(cards)
-            .exec(session -> session.set("amount", amount()))
+            .exec(PaymentsSimulation::choose)
             .exec(http("authorize")
                     .post("/v1/payments")
+                    .header("Authorization", "#{key}")
                     .header("Idempotency-Key", "#{randomUuid()}")
                     .body(StringBody("""
                             {"amount": {"amountMinor": #{amount}, "currency": "EUR"},
@@ -146,7 +193,7 @@ public class PaymentsSimulation extends Simulation {
     @Override
     public void after() {
         StringBuilder json = new StringBuilder("{");
-        for (String name : new String[] {"authorize", "capture", "cancel"}) {
+        for (String name : new String[] {"authorize", "authorize hot", "capture", "cancel"}) {
             long[] times = TIMES.getOrDefault(name, new ConcurrentLinkedQueue<>()).stream()
                     .mapToLong(Long::longValue).sorted().toArray();
             long errors = ERRORS.getOrDefault(name, new AtomicLong()).get();

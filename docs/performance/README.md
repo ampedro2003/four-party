@@ -150,7 +150,7 @@ each on freshly restored databases. Runs that stayed healthy:
 - Past the knee, requests wait up to 30 s for a connection, so a short stall turns into a collapse
   (PL6c, below).
 
-## PL6c: overload
+## PL6c: overload and stress (24 and 25 December 2026)
 
 What changed ([ADR 0044](../adr/0044-shed-load-at-the-edge-under-overload.md)): at most 64
 authorizations run at once in the processor, and one more is answered `503 OVERLOADED` at once; no
@@ -182,15 +182,85 @@ pool is 20.
 - Every run kept all 10 invariants. After an overload the harness voids the authorizations the load
   generator gave up on (1 to 828 of them), as a merchant would.
 
+### Hot card and hot merchant: 50 payments per second for 5 minutes, two rounds
+
+`python tools/load/run.py steady rate=50 seconds=300`, then with `hotShare=30` (30% of payments on one
+card, seeded with €50,000 and its limits raised) and `merchants=20` (payments spread over 20 merchants
+instead of one). Round 2:
+
+| | Authorize p99 | Hot card p99 | Capture p99 | Errors |
+|---|---|---|---|---|
+| Base | 316 ms | | 69 ms | 0 |
+| Hot card (30%) | 141 ms | 160 ms | 43 ms | 0 |
+| 20 merchants | 236 ms | | 63 ms | 0 |
+
+- **A hot card is not a bottleneck at this rate.** Its authorizations serialize on the card's row lock
+  at Cais, but each holds it for a few milliseconds: 15 per second on one card are as fast as the rest.
+- **The processor has no hot row per merchant** on the payment path, so one merchant or twenty makes no
+  difference.
+- Round 1 had a few seconds of stall in each run (up to 389 authorizations refused `503`), at no
+  particular point. Maven builds were running on the same machine during it; round 2, on a quiet
+  machine, had none. Read round 1 as noise, not as a finding.
+
+### Faults at the issuer: 50 payments per second, a fault from second 120 to 180
+
+The simulator's proxy sits between the network and Cais (`LOAD_COMPOSE_EXTRA=platform/compose/simulator.yaml`,
+`faults=…`):
+
+| | Authorize p99 | Declined | Errors | Invariants |
+|---|---|---|---|---|
+| Through the proxy, no fault | 342 ms | 0 | 10 (`503`) | 10 of 10 |
+| Slow: 20% of answers 2 s late | 2,068 ms | 0 | 0 | 10 of 10 |
+| Down: every call `503` | 1,347 ms | 3,006 | 32 (`503`) | 10 of 10 |
+| Lost: 5% of answers dropped after Cais acted | 256 ms | 144 | 0 | 10 of 10 |
+
+- **Slow:** only the slow fifth is slow; the p99 is the injected 2 s, and nothing queues behind it.
+- **Down:** every payment during the minute is declined at once (Cais unreachable is an answer, not a
+  wait), about 50 a second, and the system is back to normal as soon as the link heals. The reversals
+  of those 3,006 authorizations then catch up in the background, which lifts the p99 to about 2 s for
+  some 30 s. No hold is left behind.
+- **Lost:** Cais approved and held, the network never heard, so it timed out and reversed: the 144
+  declines. Each hold was released by its reversal; customers paid exactly what was captured.
+
+### Soak and clearing a busy day: 60 payments per second for 40 minutes
+
+`python tools/load/run.py steady rate=60 seconds=2400 clearEvery=600`: 141,812 authorizations, and
+clearing run by the operator every 10 minutes while the load goes on, as on a busy day. 99,176 payments
+were captured and cleared: three runs of 29,360 to 32,565 payments, 134 to 186 s each, then the rest
+after the load.
+
+| | Authorize p50 | Authorize p99 | Capture p99 | Refused (`503`) | Invariants |
+|---|---|---|---|---|---|
+| 40 minutes at 60 per second | 69 ms | 2,379 ms | 258 ms | 4,018 (2.8%) | 10 of 10 |
+
+- **Money holds over a long run with clearing in the middle of it.** Every invariant held, every
+  captured payment cleared once at the network and at Cais, and both members reconciled.
+- **Clearing during the load costs a little:** the median p99 of a 10-second window is 346 ms while a
+  clearing run is going on, 207 ms otherwise. No refusal is caused by it alone.
+- **The machine stalls for a few seconds every few minutes at this rate.** Throughput dropped below 30
+  per second in 6 of the 240 windows under full load, p99 above 2.5 s in 17. Each time, the database pools queued and the processor refused the
+  excess at once (ADR 0044) instead of queueing it; the 2.8% refused are those moments. Three of the
+  worst stalls came just before all three databases finished a checkpoint, which they do at the same
+  moment (they started together, every 5 minutes); others match nothing in the logs. Not explained; on
+  one laptop's Docker, the disk is the first suspect.
+- **A harness bug, found and fixed:** with clearing during the load, the drain step counted cleared
+  holds as holds still to release and never finished. It now compares holds open or cleared at Cais
+  with payments authorized, captured or settled at the processor. `run.py check` then drained, settled
+  and checked this run from its results file.
+
+### CI
+
+`.github/workflows/load.yml` runs a smoke test on every change to a product's API, Compose or the load
+harness: 200 customers, 20 payments per second for a minute, all 10 invariants, and authorization p99
+at most 2 s (`maxP99=2000`). Loose on purpose: it catches a broken payment path or a large regression,
+not a few percent.
+
 ### Still open
 
-- One request in some runs still takes about 19 s (one authorization above, a capture before),
-  whatever the version. Unexplained.
-
-## Next (PL6c)
-
-The scenarios PL6a left: a hot card, a hot merchant, faults at the issuer, a soak, clearing a busy day
-under load, and a short load smoke test in CI.
+- One request in some runs takes about 19 s: an authorization, a capture or a cancel, 18.9 to 19.5 s
+  each time, in any scenario and version, never more than one a run. A fixed delay like that points at
+  a timeout outside the products (a dropped connection retried by the client or Docker's port
+  forwarding) rather than at load; it is not explained.
 
 ## Running it
 
