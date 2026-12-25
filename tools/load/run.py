@@ -5,6 +5,16 @@
     python tools/load/run.py spike  [rate=50 spike=120 spikeSeconds=60 seconds=240]   # does it recover?
     python tools/load/run.py check tools/load/target/results/<run>.json   # settle and check a run again
 
+Options for any profile (PL6c):
+    hotShare=30          the percentage of payments made on one card (seed.py's hot card)
+    merchants=20         spread payments over that many of seed.py's merchants, instead of one
+    faults=none|slow|down|lost   break the issuer's link for faultSeconds (default 60) from faultAt
+                         (default 120) seconds into the run: slow answers (2 s, a fifth of them), no
+                         answers at all (503), or lost answers (5%, after Cais acted). Needs the
+                         simulator's proxy: LOAD_COMPOSE_EXTRA=platform/compose/simulator.yaml
+    clearEvery=600       run clearing every that many seconds while the load runs, as a busy day would
+    maxP99=2000          fail the run if authorization p99 is above that many milliseconds (CI's smoke test)
+
 1. Restores the databases seeded by seed.py, so every run starts from the same state.
 2. Runs Gatling's PaymentsSimulation with the given profile, sampling each container's CPU meanwhile.
 3. Clears and settles everything, then checks the global invariants over every payment of the run.
@@ -33,6 +43,17 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "demo"))
 from m1_check import call, eventually  # noqa: E402
 from m2_check import MERCHANT_KEY, NETWORK, OPERATOR_KEY, PROCESSOR, PROJECT  # noqa: E402
+
+FAULTS = os.environ.get("FAULTS_URL", "http://localhost:9090")
+CAIS = "http://neobank:8080/network"
+CAIS_THROUGH_FAULTS = "http://faults:9090/neobank/network"
+ISSUER_AUTHORIZATIONS = {"route": "neobank", "method": "POST", "path": "/network/v1/authorizations"}
+FAULT_RULES = {  # what each faults= option does to the network's authorizations at Cais
+    "none": [],  # through the proxy, nothing broken: the baseline the others compare with
+    "slow": [{**ISSUER_AUTHORIZATIONS, "action": "delay", "ms": 2_000, "p": 0.2}],
+    "down": [{"route": "neobank", "method": "POST", "path": "/network/", "action": "error", "status": 503}],
+    "lost": [{**ISSUER_AUTHORIZATIONS, "action": "drop_reply", "p": 0.05}],
+}
 
 SNAPSHOT = os.path.join(HERE, ".snapshot")
 COMPOSE = ["docker", "compose", "-p", PROJECT, "-f", "platform/compose/compose.yaml",
@@ -101,7 +122,7 @@ class CpuSampler(threading.Thread):
 
 def what_runs():
     """The image each product runs, when it was built, and its connection pool: a result is only about
-    the code that ran. Warns when an image is older than the last commit to its API, which is how
+    the code that ran. Warns when an image is older than the last commit to its code, which is how
     PL6b found that image builds had been failing for days without anyone noticing."""
     running = {}
     for product in APIS:
@@ -110,7 +131,9 @@ def what_runs():
                                capture_output=True, text=True).stdout.strip()
         built = subprocess.run(["docker", "image", "inspect", "-f", "{{.Created}}", image],
                                capture_output=True, text=True).stdout.strip()
-        committed = subprocess.run(["git", "log", "-1", "--format=%cI", "--", f"{product}/api"],
+        # Only what goes into the image: a commit that changes just the tests doesn't make it stale.
+        committed = subprocess.run(["git", "log", "-1", "--format=%cI", "--", f"{product}/api/src/main",
+                                    f"{product}/api/pom.xml"],
                                    capture_output=True, text=True, cwd=ROOT).stdout.strip()
         running[product] = {"image": image[:19], "built": built[:19], "lastCommit": committed[:19]}
         if built and committed and _utc(built) < _utc(committed):
@@ -132,6 +155,7 @@ def _utc(stamp):
 
 def gatling(profile, options):
     props = [f"-D{k}={v}" for k, v in options.items()]
+    props += [f"-DhotCard={os.path.join(SNAPSHOT, 'hot.csv')}", f"-DmerchantsFile={os.path.join(SNAPSHOT, 'merchants.csv')}"]
     cards = os.path.join(SNAPSHOT, "cards.csv")
     times = os.path.join(HERE, "target", "times.json")
     subprocess.run([os.path.join(HERE, MVNW), "-q", "-B", "gatling:test",
@@ -173,17 +197,83 @@ def void_leftovers(since):
     """Cancels the run's payments still AUTHORIZED, as a merchant voids sales it never finished. Under
     overload the load generator gives up on some authorizations that the products still complete; their
     holds are rightly open, and nobody else would release them."""
-    leftovers = sql("processor", f"""
-        SELECT id FROM payments WHERE created_at >= '{since}' AND status = 'AUTHORIZED'""").split()
-    for payment in leftovers:
-        status = call("POST", f"{PROCESSOR}/v1/payments/{public_id('pay', payment)}/cancel", None, MERCHANT_KEY,
-                      f"load-void-{payment}")[0]
+    keys = merchant_keys()
+    leftovers = [row.split("|") for row in sql("processor", f"""
+        SELECT p.id, m.code FROM payments p JOIN merchants m ON m.id = p.merchant_id
+        WHERE p.created_at >= '{since}' AND p.status = 'AUTHORIZED'""").splitlines() if row]
+    for payment, merchant in leftovers:
+        status = call("POST", f"{PROCESSOR}/v1/payments/{public_id('pay', payment)}/cancel", None,
+                      keys.get(merchant, MERCHANT_KEY), f"load-void-{payment}")[0]
         if status != 200:
             print(f"  FAIL  voiding {payment}: {status}")
             return False
     if leftovers:
         print(f"  ..    voided {len(leftovers)} payments the load generator gave up on", flush=True)
     return True
+
+
+def merchant_keys():
+    """Each seeded merchant's key by code (seed.py extras); the demo merchant's is MERCHANT_KEY."""
+    path = os.path.join(SNAPSHOT, "merchants.csv")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as rows:
+        return {code: key for code, key in (line.strip().split(",") for line in list(rows)[1:] if line.strip())}
+
+
+def set_faults(rules):
+    """Replaces the fault proxy's rules (none: heal)."""
+    request = urllib.request.Request(f"{FAULTS}/_faults/rules", data=json.dumps(rules).encode(), method="PUT",
+                                     headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(request, timeout=10).read()
+
+
+def route_cais(endpoint):
+    """Points the network at Cais, directly or through the fault proxy: the snapshot has it direct."""
+    status, member, _ = call("PUT", f"{NETWORK}/v1/members/cais",
+                             {"name": "Cais", "role": "ISSUER", "endpoint": endpoint}, OPERATOR_KEY)
+    if status not in (200, 201) or member["endpoint"] != endpoint:
+        raise RuntimeError(f"pointing the network at Cais through {endpoint}: {status} {member}")
+
+
+class Faults(threading.Thread):
+    """Breaks the issuer's link for a while in the middle of the run, then heals it."""
+
+    def __init__(self, name, at, seconds):
+        super().__init__(daemon=True)
+        self.name_, self.at, self.seconds, self.stop = name, at, seconds, threading.Event()
+        self.window = None
+
+    def run(self):
+        if self.stop.wait(self.at):
+            return
+        started = time.time()
+        set_faults(FAULT_RULES[self.name_])
+        print(f"  ..    faults on: {self.name_} for {self.seconds} s", flush=True)
+        self.stop.wait(self.seconds)
+        set_faults([])
+        self.window = (started, time.time())
+        print("  ..    faults off: healed", flush=True)
+
+
+class Clearing(threading.Thread):
+    """Runs clearing every few minutes while the load runs, as an operator would on a busy day, and
+    records how long each run took and how many payments it presented."""
+
+    def __init__(self, every):
+        super().__init__(daemon=True)
+        self.every, self.stop, self.runs = every, threading.Event(), []
+
+    def run(self):
+        while not self.stop.wait(self.every):
+            started, records = time.time(), 0
+            for _ in range(1000):
+                status, runs = operator("POST", f"{PROCESSOR}/admin/v1/clearing-runs")
+                if status != 200 or not runs["data"]:
+                    break
+                records += sum(r["recordCount"] for r in runs["data"])
+            self.runs.append({"at": round(started), "seconds": round(time.time() - started), "records": records})
+            print(f"  ..    clearing during the load: {records} payments in {time.time() - started:.0f} s", flush=True)
 
 
 def drain(since, holds=True, stuck=120):
@@ -197,10 +287,12 @@ def drain(since, holds=True, stuck=120):
         try:
             healthy = call("GET", f"{PROCESSOR}/actuator/health")[0] == 200
             busy = number("processor", f"SELECT count(*) FROM payments WHERE created_at >= '{since}' AND status = 'RECEIVED'")
-            held = number("neobank", f"SELECT count(*) FROM card_authorizations WHERE created_at >= '{since}' AND status = 'APPROVED'")
-            # Authorized and captured payments keep their hold until clearing; only the others must be released.
+            # Authorized and captured payments keep their hold until clearing turns it into a CLEARED one
+            # (clearEvery= clears during the load); only the others' holds must be released.
+            held = number("neobank", f"""
+                SELECT count(*) FROM card_authorizations WHERE created_at >= '{since}' AND status IN ('APPROVED', 'CLEARED')""")
             authorized = number("processor", f"""
-                SELECT count(*) FROM payments WHERE created_at >= '{since}' AND status IN ('AUTHORIZED', 'CAPTURED')""")
+                SELECT count(*) FROM payments WHERE created_at >= '{since}' AND status IN ('AUTHORIZED', 'CAPTURED', 'SETTLED')""")
             if healthy and busy == 0 and (held == authorized or not holds):
                 return True
             if (busy, held) != last:
@@ -231,10 +323,14 @@ def operator(method, url, body=None, key=None):
 
 def settle_all():
     """Clears every captured payment and closes one settlement cycle, as an operator's day-end would."""
-    for _ in range(200):
+    started, records = time.time(), 0
+    for _ in range(1000):  # batches of up to 500: a busy day's 100,000 captures are 200 of them
         status, runs = operator("POST", f"{PROCESSOR}/admin/v1/clearing-runs")
         if status != 200 or not runs["data"]:
             break
+        records += sum(r["recordCount"] for r in runs["data"])
+    DRAIN["clearing"] = {"records": records, "seconds": round(time.time() - started)}
+    print(f"  ..    cleared {records} payments in {time.time() - started:.0f} s", flush=True)
     status, cycle = operator("POST", f"{NETWORK}/v1/settlement-cycles", key=str(uuid.uuid4()))
     if status != 201:
         return False
@@ -339,16 +435,33 @@ def main():
     options = dict(arg.split("=", 1) for arg in sys.argv[2:])
     os.chdir(ROOT)
     restore()
+    faults = options.pop("faults", None)
+    if faults:
+        set_faults([])
+        route_cais(CAIS_THROUGH_FAULTS)
     running = what_runs()
     since = sql("processor", "SELECT now()")
     balances_before = number("neobank", "SELECT coalesce(sum(balance_minor), 0) FROM accounts WHERE kind = 'CUSTOMER'")
     sampler = CpuSampler()
     sampler.start()
+    max_p99 = int(options.pop("maxP99", 0))
+    breaker = Faults(faults, int(options.pop("faultAt", 120)), int(options.pop("faultSeconds", 60))) if faults else None
+    clearing = Clearing(int(options.pop("clearEvery"))) if "clearEvery" in options else None
+    for thread in (breaker, clearing):
+        if thread:
+            thread.start()
     started = time.time()
     try:
         report = gatling(profile, options)
     finally:
         sampler.stop.set()
+        for thread in (breaker, clearing):
+            if thread:
+                thread.stop.set()
+        if clearing:
+            clearing.join()  # a clearing run in progress finishes before the load's payments are settled
+        if faults:
+            set_faults([])
     seconds = round(time.time() - started)
     time.sleep(10)  # one more scrape after the last payment
     shape = timeline(started, time.time())
@@ -362,6 +475,12 @@ def main():
     for row in shape[::3]:
         print("  ..    " + "  ".join(f"{k}={v}" for k, v in row.items() if not k.startswith("pool busy")))
     results = finish(since, balances_before)
+    if max_p99:
+        p99 = numbers["authorize"]["p99"]
+        results[f"authorization p99 is at most {max_p99} ms"] = p99 <= max_p99
+        print(f"  {'ok  ' if p99 <= max_p99 else 'FAIL'}  authorization p99 {p99} ms, at most {max_p99} ms")
+    if faults:
+        route_cais(CAIS)
     os.makedirs(os.path.join(HERE, "target", "results"), exist_ok=True)
     name = f"{profile}-{time.strftime('%Y%m%d-%H%M%S')}.json"
     with open(os.path.join(HERE, "target", "results", name), "w", encoding="utf-8") as out:
@@ -369,6 +488,9 @@ def main():
                    "since": since, "balancesBefore": balances_before, "running": running,
                    "payments": outcomes, "requests": numbers, "timeline": shape, "cpu": sampler.averages(),
                    "cpuSamples": sampler.samples, "drainSeconds": DRAIN.get("seconds"),
+                   "faults": faults and {"name": faults, "window": breaker.window and
+                                         [round(t - started) for t in breaker.window]},
+                   "clearingDuringLoad": clearing and clearing.runs, "clearing": DRAIN.get("clearing"),
                    "invariants": results}, out, indent=2)
     print(f"  ..    results: tools/load/target/results/{name}")
     if not all(results.values()):

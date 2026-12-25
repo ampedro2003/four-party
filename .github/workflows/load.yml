@@ -1,0 +1,54 @@
+# A short load test on every change to the products (PL6c): the products built from this commit, a small
+# seeded population, then a minute at 20 payments a second through Gatling. It fails if any of the global
+# invariants breaks after the run (no payment lost or charged twice), or if authorization p99 goes past
+# 2 s. Runners are small and noisy, so it guards against breaking under load, not against slowing down:
+# the real numbers come from tools/load on one known machine (docs/performance).
+name: load
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    paths:
+      - 'neobank/api/**'
+      - 'network/api/**'
+      - 'processor/api/**'
+      - 'platform/compose/**'
+      - 'tools/load/**'
+      - 'tools/demo/**'
+      - '.github/workflows/load.yml'
+
+env:
+  COMPOSE: >-
+    docker compose -p four-party-demo -f platform/compose/compose.yaml -f platform/compose/observability.yaml
+    -f tools/load/compose.load.yaml --profile demo
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Build and start every product
+        run: $COMPOSE up -d --build --wait --wait-timeout 300
+
+      - name: Seed 200 customers
+        run: python3 tools/load/seed.py 200
+
+      - name: A minute at 20 payments a second, then the invariants
+        run: python3 tools/load/run.py steady rate=20 seconds=60 maxP99=2000
+
+      - name: Logs, if anything failed
+        if: failure()
+        run: $COMPOSE logs --no-color --tail 300 neobank network processor
+
+      - name: Stop
+        if: always()
+        run: $COMPOSE down -v
