@@ -49,11 +49,16 @@ public class AuthorizationRepository {
                 originalMessageId));
     }
 
-    /** A card's approved (still held) total since a moment: the daily limit's "spent today". */
+    /**
+     * What a card spent since a moment, for the daily limit's "spent today": what is still held, plus what
+     * cleared (at the cleared amount). Clearing a payment doesn't give its share of the limit back; only a
+     * release (reversal, expiry) does.
+     */
     long approvedSince(UUID cardId, Instant since) {
         Long total = jdbc.queryForObject("""
-                SELECT coalesce(sum(amount_minor), 0) FROM card_authorizations
-                WHERE card_id = ? AND status = 'APPROVED' AND created_at >= ?
+                SELECT coalesce(sum(CASE status WHEN 'CLEARED' THEN cleared_amount_minor ELSE amount_minor END), 0)
+                FROM card_authorizations
+                WHERE card_id = ? AND status IN ('APPROVED', 'CLEARED') AND created_at >= ?
                 """, Long.class, cardId, Timestamp.from(since));
         return total == null ? 0 : total;
     }
