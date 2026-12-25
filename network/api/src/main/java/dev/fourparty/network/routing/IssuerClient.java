@@ -18,6 +18,21 @@ public interface IssuerClient {
 
     boolean reverse(IssuerConnection issuer, String messageId, String originalMessageId, String reason);
 
+    /**
+     * An authorization the network approved on the issuer's behalf (ADR 0045): {@code originalMessageId}
+     * is the message the issuer didn't answer, and {@code request} the payment, with the real card number.
+     */
+    record Advice(
+            String messageId,
+            String originalMessageId,
+            String acquirerCode,
+            AuthorizationRequest request,
+            String authorizationCode,
+            Instant approvedAt) {}
+
+    /** True only when the issuer answered 200 naming this advice: it applied it (ADR 0045). */
+    boolean advise(IssuerConnection issuer, Advice advice);
+
     /** One record of an issuer clearing batch (contracts/network/v1/issuer.yaml, C3). */
     record ClearingRecord(
             String clearingId,

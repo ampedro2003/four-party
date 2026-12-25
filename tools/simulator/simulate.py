@@ -275,6 +275,38 @@ def dead_issuer(run):
     expect(steady(c.balance) == start - 800, "only the captured payment is charged")
 
 
+def stand_in(run):
+    """Cais can't be reached but asked for stand-in: the network approves within Cais's limits, and Cais
+    holds the money when the advice reaches it (ADR 0045)."""
+    index, c = run.customer()
+    start = c.balance()
+    capture(run, index, authorize(c, 500, "AUTHORIZED"))  # Cais approves this card itself first
+    status, limits, _ = call("PUT", f"{NETWORK}/v1/members/cais/stand-in",
+                             {"currency": "EUR", "maxAmountMinor": 2_000, "dailyAmountMinor": 3_000,
+                              "cardNotPresent": False}, OPERATOR_KEY)
+    expect(status == 200, "the operator sets Cais's stand-in limits", limits)
+    try:
+        faults({"route": "neobank", "method": "POST", "path": "/network/", "action": "error"})
+        stood_in = authorize(c, 1_500, "AUTHORIZED")
+        over = authorize(c, 2_500)
+        expect(over["status"] == "DECLINED" and over.get("declineReason") == "ISSUER_UNAVAILABLE",
+               "a payment over the per-payment limit is declined", over)
+        cancelled = authorize(c, 1_500, "AUTHORIZED")
+        past_daily = authorize(c, 100)
+        expect(past_daily["status"] == "DECLINED", "past the daily limit, the network stops standing in", past_daily)
+        capture(run, index, stood_in)
+        cancel(cancelled)
+        expect(steady(c.balance) == start - 500, "Cais holds nothing for them yet: it hasn't heard")
+    finally:
+        faults()
+        call("DELETE", f"{NETWORK}/v1/members/cais/stand-in", None, OPERATOR_KEY)
+    expect(back_to(c, start - 2_000, 60),
+           "the advices reach Cais: the captured payment is held, the cancelled one released")
+    expect(number("neobank", f"""
+        SELECT count(*) FROM card_authorizations WHERE message_id = '{issuer_message('pay-' + payment_uuid(stood_in['id']))}'
+          AND stand_in AND status = 'APPROVED'""") == 1, "Cais marks the payment as approved by the network")
+
+
 def storm(run):
     """Four customers pay at once while a fifth of the messages on every link are lost or doubled."""
     customers = [run.customer() for _ in range(4)]
@@ -319,7 +351,7 @@ def storm(run):
 
 
 SCENARIOS = [lost_authorization_reply, authorization_reply_lost_once, issuer_down, lost_issuer_reply, slow_issuer, duplicated_messages,
-             lost_clearing_answer, issuer_clearing_outage, dead_issuer, storm]
+             lost_clearing_answer, issuer_clearing_outage, dead_issuer, stand_in, storm]
 
 
 # --- Settle everything, then check the whole system.

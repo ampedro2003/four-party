@@ -109,6 +109,65 @@ public class NetworkController {
 
     public record ReversalResponse(String messageId, String responseCode) {}
 
+    /** A payment the network approved on Cais's behalf (issuer.yaml; ADR 0045). */
+    public record AdviceRequest(
+            @NotNull @Pattern(regexp = MESSAGE_ID) String messageId,
+            @NotNull @Pattern(regexp = MESSAGE_ID) String originalMessageId,
+            @NotNull @Pattern(regexp = "^[0-9]{6}$") String stan,
+            @NotNull @Pattern(regexp = "^[0-9A-Z]{12}$") String rrn,
+            @NotBlank @Size(max = 32) String acquirerId,
+            @NotNull @Pattern(regexp = "^[0-9]{12,19}$") String pan,
+            @NotNull @Min(1) @Max(12) Integer expMonth,
+            @NotNull @Min(2000) @Max(2099) Integer expYear,
+            @NotNull @Valid Amount amount,
+
+            @NotNull @Pattern(regexp = "^(CHIP|CONTACTLESS|ECOMMERCE)$")
+            String entryMode,
+
+            @NotNull @Valid Merchant merchant,
+            @NotNull @Pattern(regexp = "^[0-9A-Z]{6}$") String authorizationCode,
+            @NotNull Instant approvedAt,
+            @NotBlank @Size(max = 32) String reason,
+            @NotNull Instant transmittedAt,
+            Boolean tokenized) {
+
+        @Override
+        public String toString() {
+            return "AdviceRequest[" + messageId + ", " + originalMessageId + ", card <hidden>]";
+        }
+
+        /** The authorization the network approved, under the message id Cais didn't answer. */
+        AuthorizationMessage toMessage() {
+            return new AuthorizationMessage(
+                    originalMessageId,
+                    stan,
+                    rrn,
+                    acquirerId,
+                    pan,
+                    expMonth,
+                    expYear,
+                    null,
+                    amount.amountMinor(),
+                    amount.currency(),
+                    entryMode,
+                    merchant.name(),
+                    merchant.mcc(),
+                    merchant.city(),
+                    merchant.country(),
+                    approvedAt,
+                    Boolean.TRUE.equals(tokenized));
+        }
+    }
+
+    public record AdviceResponse(String messageId, String outcome) {}
+
+    @PostMapping("/network/v1/authorization-advices")
+    public AdviceResponse advise(@Valid @RequestBody AdviceRequest request) {
+        return new AdviceResponse(
+                request.messageId(),
+                authorizations.applyAdvice(request.messageId(), request.toMessage(), request.authorizationCode()));
+    }
+
     @PostMapping("/network/v1/authorizations")
     public AuthorizationResponse authorize(@Valid @RequestBody AuthorizationRequest request) {
         AuthorizationService.Answer answer = authorizations.authorize(request.toMessage());

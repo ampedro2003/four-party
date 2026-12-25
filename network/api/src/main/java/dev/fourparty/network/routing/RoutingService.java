@@ -39,6 +39,7 @@ public class RoutingService {
     private final IssuerClient issuers;
     private final TransactionTemplate transactions;
     private final TokenService tokens;
+    private final StandInService standIn;
     private final Clock clock;
 
     public RoutingService(
@@ -48,8 +49,10 @@ public class RoutingService {
             IssuerClient issuers,
             PlatformTransactionManager transactionManager,
             TokenService tokens,
+            StandInService standIn,
             Clock clock) {
         this.tokens = tokens;
+        this.standIn = standIn;
         this.registry = registry;
         this.secrets = secrets;
         this.routing = routing;
@@ -110,23 +113,24 @@ public class RoutingService {
             return new Forward(s.id(), s.issuerCode()); // still in flight: forward again, same message id
         }
         Instant now = clock.instant();
+        String card = cardKey(request);
         if (routing.reversalExists(acquirer.id(), request.messageId())) {
-            routing.insert(acquirer.id(), request, hash, null, DO_NOT_HONOUR, now);
+            routing.insert(acquirer.id(), request, hash, card, null, DO_NOT_HONOUR, now);
             return new Done(new Answer(request.messageId(), DO_NOT_HONOUR, null));
         }
         // A token that can't pay here (unknown, deleted, another acquirer's) routes nowhere: 14.
         Optional<BinRange> route = payable ? registry.routeCard(request.pan()) : Optional.empty();
         if (route.isEmpty()) {
-            routing.insert(acquirer.id(), request, hash, null, NO_ROUTE, now);
+            routing.insert(acquirer.id(), request, hash, card, null, NO_ROUTE, now);
             return new Done(new Answer(request.messageId(), NO_ROUTE, null));
         }
         RegistryService.IssuerConnection issuer =
                 registry.connection(route.get().issuerCode());
         if (!issuer.status().equals("ACTIVE")) {
-            routing.insert(acquirer.id(), request, hash, issuer.issuerId(), ISSUER_UNAVAILABLE, now);
+            routing.insert(acquirer.id(), request, hash, card, issuer.issuerId(), ISSUER_UNAVAILABLE, now);
             return new Done(new Answer(request.messageId(), ISSUER_UNAVAILABLE, null));
         }
-        UUID id = routing.insert(acquirer.id(), request, hash, issuer.issuerId(), null, now);
+        UUID id = routing.insert(acquirer.id(), request, hash, card, issuer.issuerId(), null, now);
         return new Forward(id, issuer.code());
     }
 
@@ -175,6 +179,8 @@ public class RoutingService {
         if (answer.isPresent()) {
             routing.answer(
                     authorizationId, answer.get().responseCode(), answer.get().authorizationCode(), now);
+        } else if (standInFor(acquirer, authorizationId, request)) {
+            // Approved on the issuer's behalf (ADR 0045): an advice tells it, instead of a reversal.
         } else if (routing.timeOut(authorizationId, now) == 1) {
             // We can't know what the issuer did: reverse, so nothing stays held (ADR 0023).
             routing.enqueueReversal(authorizationId, "TIMEOUT", now);
@@ -183,6 +189,25 @@ public class RoutingService {
         RoutingRepository.Stored stored =
                 routing.find(acquirer.id(), request.messageId()).orElseThrow();
         return new Answer(request.messageId(), stored.responseCode(), stored.authorizationCode());
+    }
+
+    /** Whether the network approved this unanswered authorization on its issuer's behalf (ADR 0045). */
+    private boolean standInFor(Member acquirer, UUID authorizationId, AuthorizationRequest request) {
+        RoutingRepository.Stored stored =
+                routing.find(acquirer.id(), request.messageId()).orElseThrow();
+        return stored.status().equals("PENDING")
+                // The acquirer gave up and reversed already: nothing to approve, the reversal stands.
+                && !routing.reversalExists(acquirer.id(), request.messageId())
+                && standIn.approve(stored.issuerId(), authorizationId, cardKey(request), request)
+                        .isPresent();
+    }
+
+    /**
+     * Which card an authorization is for, as a keyed fingerprint of its number and expiry: stand-in needs
+     * to recognise a card without the network keeping its number (ADR 0045).
+     */
+    private String cardKey(AuthorizationRequest r) {
+        return secrets.fingerprint("card|" + r.pan() + "|" + r.expMonth() + "|" + r.expYear());
     }
 
     /** Records an acquirer's reversal and queues its delivery to the issuer. Always {@code 00}. */

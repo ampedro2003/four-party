@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Card network — acquirer interface
-  version: 1.6.0
+  version: 1.6.1
   description: >-
     How an acquiring member asks for card payments to be authorized, with ISO 8583 meaning over JSON
     (ADR 0020). The network routes each request by the card number's BIN to the issuer that owns it,
@@ -19,6 +19,9 @@ info:
     on its own until the issuer acknowledges, ADR 0023);
     `05` for an authorization whose reversal arrived first;
     `94` for a reused `messageId` with different content.
+    When an issuer that asked for stand-in can't be reached, the network may instead answer `00` on its
+    behalf, with its own `authorizationCode` (ADR 0045): to the acquirer this is an approval like any
+    other, cleared, settled and reversible in the same way.
 
 
     **Network tokens** (since 1.5.0, ADR 0042): an acquirer can exchange a card number for a token

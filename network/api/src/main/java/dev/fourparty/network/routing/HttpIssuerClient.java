@@ -66,35 +66,7 @@ public class HttpIssuerClient implements IssuerClient {
     @Override
     public Optional<IssuerAnswer> authorize(
             IssuerConnection issuer, String messageId, String acquirerCode, AuthorizationRequest r) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("messageId", messageId);
-        body.put("stan", r.stan());
-        body.put("rrn", r.rrn());
-        body.put("acquirerId", acquirerCode);
-        body.put("pan", r.pan());
-        body.put("expMonth", r.expMonth());
-        body.put("expYear", r.expYear());
-        if (r.cvv() != null) {
-            body.put("cvv", r.cvv());
-        }
-        body.put("amount", Map.of("amountMinor", r.amountMinor(), "currency", r.currency()));
-        body.put("entryMode", r.entryMode());
-        if (r.tokenized()) {
-            // The network checked the token belongs to this acquirer: the issuer can skip the CVV (ADR 0042).
-            body.put("tokenized", true);
-        }
-        body.put(
-                "merchant",
-                Map.of(
-                        "name",
-                        r.merchantName(),
-                        "mcc",
-                        r.mcc(),
-                        "city",
-                        r.merchantCity(),
-                        "country",
-                        r.merchantCountry()));
-        body.put("transmittedAt", dev.fourparty.network.web.ApiTime.format(clock.instant()));
+        Map<String, Object> body = message(messageId, acquirerCode, r);
         return post(issuer, "/v1/authorizations", body, messageId).flatMap(answer -> {
             // Anything malformed is no answer (91 and a reversal), never a stored half-answer (C2 review).
             JsonNode code = answer.get("responseCode");
@@ -158,6 +130,53 @@ public class HttpIssuerClient implements IssuerClient {
         return post(issuer, "/v1/dispute-updates", update, updateId, BATCH_TIMEOUT)
                 .filter(answer -> answer.has("updateId")
                         && updateId.equals(answer.get("updateId").asString()))
+                .isPresent();
+    }
+
+    /** The authorization message as the issuer interface defines it, for an authorization or an advice. */
+    private Map<String, Object> message(String messageId, String acquirerCode, AuthorizationRequest r) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("messageId", messageId);
+        body.put("stan", r.stan());
+        body.put("rrn", r.rrn());
+        body.put("acquirerId", acquirerCode);
+        body.put("pan", r.pan());
+        body.put("expMonth", r.expMonth());
+        body.put("expYear", r.expYear());
+        if (r.cvv() != null) {
+            body.put("cvv", r.cvv());
+        }
+        body.put("amount", Map.of("amountMinor", r.amountMinor(), "currency", r.currency()));
+        body.put("entryMode", r.entryMode());
+        if (r.tokenized()) {
+            // The network checked the token belongs to this acquirer: the issuer can skip the CVV (ADR 0042).
+            body.put("tokenized", true);
+        }
+        body.put(
+                "merchant",
+                Map.of(
+                        "name",
+                        r.merchantName(),
+                        "mcc",
+                        r.mcc(),
+                        "city",
+                        r.merchantCity(),
+                        "country",
+                        r.merchantCountry()));
+        body.put("transmittedAt", dev.fourparty.network.web.ApiTime.format(clock.instant()));
+        return body;
+    }
+
+    @Override
+    public boolean advise(IssuerConnection issuer, Advice advice) {
+        Map<String, Object> body = message(advice.messageId(), advice.acquirerCode(), advice.request());
+        body.put("originalMessageId", advice.originalMessageId());
+        body.put("authorizationCode", advice.authorizationCode());
+        body.put("approvedAt", dev.fourparty.network.web.ApiTime.format(advice.approvedAt()));
+        body.put("reason", "ISSUER_UNAVAILABLE");
+        return post(issuer, "/v1/authorization-advices", body, advice.messageId())
+                .filter(answer -> answer.has("messageId")
+                        && advice.messageId().equals(answer.get("messageId").asString()))
                 .isPresent();
     }
 

@@ -40,10 +40,11 @@ Status values: `todo`, `in progress`, `done`.
 | Stage | What | Status |
 |---|---|---|
 | C1 | Code quality setup (ADR 0006), CI workflow; members and BIN registry | done |
-| C2 | Authorization routing: ISO 8583-style messages, routing by BIN, timeouts, reversals (stand-in deferred, ADR 0023) | done |
+| C2 | Authorization routing: ISO 8583-style messages, routing by BIN, timeouts, reversals (ADR 0023; stand-in in C6) | done |
 | C3 | Clearing: accept batches from acquirers, deliver per issuer | done |
 | C4 | Settlement and fees: net positions, interchange, scheme fees, reports | done |
 | C5 | Disputes: chargeback message lifecycle | done |
+| C6 | Stand-in processing: approve within the issuer's limits when it can't be reached, then advise it (ADR 0045) | done |
 
 ## Processor (acquirer)
 
