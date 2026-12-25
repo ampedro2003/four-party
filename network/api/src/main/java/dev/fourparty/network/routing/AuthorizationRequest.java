@@ -4,8 +4,9 @@ import java.time.Instant;
 
 /**
  * An acquirer's authorization request (acquirer.yaml), validated. Holds the card number and maybe the
- * security code only in memory while it is forwarded: {@link #toString()} hides both, and neither is
- * ever stored (the network keeps the BIN prefix and the last four digits).
+ * security code only in memory while it is forwarded: {@link #toString()} hides both. The code is never
+ * stored, and the number only encrypted for a stand-in advice until the issuer has it (ADR 0045); the
+ * network otherwise keeps the BIN prefix and the last four digits.
  */
 public record AuthorizationRequest(
         String messageId,

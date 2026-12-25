@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: Card network — issuer interface
-  version: 1.5.0
+  version: 1.6.0
   description: >-
     The messages the network sends to an issuing member, with ISO 8583 meaning over JSON (ADR 0020).
 
@@ -21,6 +21,20 @@ info:
     **Reversals** name the authorization's `messageId` in `originalMessageId`. They may arrive before
     that authorization, and may repeat. The issuer records them either way, and declines (`05`) an
     authorization that arrives after its reversal.
+
+
+    **Stand-in** (since 1.6.0, ADR 0045): an issuer may ask the network to approve on its behalf when
+    it doesn't answer an authorization (a timeout, an HTTP error), within limits it agrees with the
+    network's operator: a currency, an amount per payment, an amount per card per day (UTC), whether
+    card-not-present payments count, and only for cards the issuer itself approved in the last 30 days.
+    The network then answers the acquirer `00` with its own `authorizationCode` and, instead of a
+    reversal, sends an **advice** (`POST /v1/authorization-advices`) naming the authorization in
+    `originalMessageId`. The issuer must apply it, whatever it would have answered: hold the amount,
+    even past the balance, unless it already approved that authorization (its answer was lost) or a
+    reversal for it came first. Advices are resent until answered `200`, with backoff from 1 second
+    doubling up to a minute, and may repeat: the advice's own `messageId` is the idempotency key. The
+    network delivers an issuer no clearing for a stand-in payment before that payment's advice is
+    applied, so clearing always finds the hold. An issuer without stand-in never receives an advice.
 
 
     Response codes: `00` approved, `05` do not honour, `14` invalid card number, `51` insufficient
@@ -153,6 +167,35 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReversalResponse'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/authorization-advices:
+    post:
+      operationId: applyAuthorizationAdvice
+      tags: [Authorization]
+      summary: Apply an authorization the network approved on the issuer's behalf (stand-in).
+      description: >-
+        Since 1.6.0 (ADR 0045), only for issuers that asked for stand-in. Always answered `200` once
+        applied: `HELD` when the issuer now holds the amount, `ALREADY_APPROVED` when it had approved
+        that authorization itself, `ALREADY_REVERSED` when a reversal for it came first (nothing held),
+        `UNKNOWN_CARD` when the issuer has no such card (nothing held; a human follows up). Issuers must
+        tolerate new outcomes being added.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthorizationAdvice'
+      responses:
+        '200':
+          description: Applied.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthorizationAdviceResponse'
         '400':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '401':
@@ -391,6 +434,80 @@ components:
           $ref: '#/components/schemas/MessageId'
         responseCode:
           $ref: '#/components/schemas/ResponseCode'
+
+    AuthorizationAdvice:
+      type: object
+      description: >-
+        The authorization the network approved, as it would have reached the issuer (without a CVV),
+        plus the network's decision.
+      required: [messageId, originalMessageId, stan, rrn, acquirerId, pan, expMonth, expYear, amount, entryMode,
+                 merchant, authorizationCode, approvedAt, reason, transmittedAt]
+      additionalProperties: false
+      properties:
+        messageId:
+          $ref: '#/components/schemas/MessageId'
+        originalMessageId:
+          allOf:
+            - $ref: '#/components/schemas/MessageId'
+          description: The authorization the issuer didn't answer, which the network approved.
+        stan:
+          type: string
+          pattern: '^[0-9]{6}$'
+        rrn:
+          type: string
+          pattern: '^[0-9A-Z]{12}$'
+        acquirerId:
+          type: string
+          maxLength: 32
+        pan:
+          type: string
+          pattern: '^[0-9]{12,19}$'
+        expMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expYear:
+          type: integer
+          minimum: 2000
+          maximum: 2099
+        amount:
+          $ref: '../../common/v1/common.yaml#/components/schemas/Money'
+        entryMode:
+          type: string
+          enum: [CHIP, CONTACTLESS, ECOMMERCE]
+        tokenized:
+          type: boolean
+          description: As on the authorization.
+        merchant:
+          $ref: '#/components/schemas/Merchant'
+        authorizationCode:
+          type: string
+          description: The code the network gave the acquirer.
+          pattern: '^[0-9A-Z]{6}$'
+        approvedAt:
+          type: string
+          format: date-time
+        reason:
+          type: string
+          description: ISSUER_UNAVAILABLE today. Issuers must accept any value.
+          minLength: 1
+          maxLength: 32
+          examples: [ISSUER_UNAVAILABLE]
+        transmittedAt:
+          type: string
+          format: date-time
+
+    AuthorizationAdviceResponse:
+      type: object
+      required: [messageId, outcome]
+      additionalProperties: false
+      properties:
+        messageId:
+          $ref: '#/components/schemas/MessageId'
+        outcome:
+          type: string
+          description: What applying the advice did. Clients must tolerate new values.
+          examples: [HELD, ALREADY_APPROVED, ALREADY_REVERSED, UNKNOWN_CARD]
 
     IssuerClearingBatch:
       type: object

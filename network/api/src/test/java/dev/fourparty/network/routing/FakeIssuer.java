@@ -45,6 +45,7 @@ public final class FakeIssuer implements AutoCloseable {
         server.setExecutor(Executors.newCachedThreadPool());
         server.createContext("/network/v1/authorizations", this::authorize);
         server.createContext("/network/v1/reversals", this::reverse);
+        server.createContext("/network/v1/authorization-advices", this::advise);
         server.createContext("/network/v1/clearing-batches", this::clearing);
         server.createContext("/network/v1/settlement-reports", this::settlement);
         server.createContext("/network/v1/dispute-updates", this::disputeUpdate);
@@ -147,6 +148,26 @@ public final class FakeIssuer implements AutoCloseable {
         return received.stream()
                 .filter(r -> r.path().endsWith("dispute-updates"))
                 .toList();
+    }
+
+    /** Stand-in advices received (ADR 0045), including resends. */
+    public List<Received> advices() {
+        return received.stream()
+                .filter(r -> r.path().endsWith("authorization-advices"))
+                .toList();
+    }
+
+    private void advise(HttpExchange exchange) throws IOException {
+        JsonNode body = read(exchange);
+        if (mode == Mode.ERROR) {
+            send(exchange, 503, "{}");
+            return;
+        }
+        send(
+                exchange,
+                200,
+                "{\"messageId\": \"%s\", \"outcome\": \"HELD\"}"
+                        .formatted(body.get("messageId").asString()));
     }
 
     private void reverse(HttpExchange exchange) throws IOException {

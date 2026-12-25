@@ -160,16 +160,23 @@ public class ClearingRepository {
 
     record DueBatch(UUID id, String issuerCode, int attempts) {}
 
-    /** Claims due issuer batches with a lease, as the reversal outbox does (ADR 0023). */
+    /**
+     * Claims due issuer batches with a lease, as the reversal outbox does (ADR 0023). A batch waits while
+     * the issuer hasn't applied the advice of a stand-in payment in it (ADR 0045): clearing must find the
+     * hold the advice makes.
+     */
     List<DueBatch> claimDue(Instant now, Instant leaseUntil, int limit) {
         return jdbc.query(
                 """
                 UPDATE issuer_clearing_batches b SET next_attempt_at = ?, attempts = b.attempts + 1
                 FROM members m
                 WHERE m.id = b.issuer_id AND b.id IN (
-                    SELECT id FROM issuer_clearing_batches
-                    WHERE status = 'PENDING' AND next_attempt_at <= ?
-                    ORDER BY next_attempt_at LIMIT ? FOR UPDATE SKIP LOCKED)
+                    SELECT ib.id FROM issuer_clearing_batches ib
+                    WHERE ib.status = 'PENDING' AND ib.next_attempt_at <= ?
+                      AND NOT EXISTS (SELECT 1 FROM clearing_records r
+                          JOIN issuer_advice_outbox o ON o.authorization_id = r.authorization_id
+                          WHERE r.issuer_batch_id = ib.id AND o.status = 'PENDING')
+                    ORDER BY ib.next_attempt_at LIMIT ? FOR UPDATE OF ib SKIP LOCKED)
                 RETURNING b.id, m.code, b.attempts
                 """,
                 (rs, rowNum) ->

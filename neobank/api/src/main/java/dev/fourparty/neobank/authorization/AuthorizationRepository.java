@@ -112,6 +112,40 @@ public class AuthorizationRepository {
                 Timestamp.from(a.now()));
     }
 
+    /** What an advice did when it was first applied (ADR 0045), if it came before. */
+    Optional<String> adviceOutcome(String adviceMessageId) {
+        return jdbc
+                .queryForList("SELECT outcome FROM card_advices WHERE message_id = ?", String.class, adviceMessageId)
+                .stream()
+                .findFirst();
+    }
+
+    void insertAdvice(String adviceMessageId, String originalMessageId, String outcome, Instant now) {
+        jdbc.update(
+                "INSERT INTO card_advices (message_id, original_message_id, outcome, received_at) VALUES (?, ?, ?, ?)",
+                adviceMessageId,
+                originalMessageId,
+                outcome,
+                Timestamp.from(now));
+    }
+
+    /** Marks an authorization as approved by the network on Cais's behalf (ADR 0045). */
+    void markStandIn(String messageId) {
+        jdbc.update("UPDATE card_authorizations SET stand_in = true WHERE message_id = ?", messageId);
+    }
+
+    /**
+     * A declined authorization the network approved anyway, because Cais's answer never reached it:
+     * DECLINED → APPROVED with the hold the advice made, guarded (ADR 0045).
+     */
+    int approveDeclined(UUID id, UUID cardId, UUID accountId, String authorizationCode, UUID holdTransactionId) {
+        return jdbc.update("""
+                UPDATE card_authorizations SET status = 'APPROVED', response_code = '00', authorization_code = ?,
+                    hold_transaction_id = ?, card_id = ?, account_id = ?, stand_in = true
+                WHERE id = ? AND status = 'DECLINED'
+                """, authorizationCode, holdTransactionId, cardId, accountId, id);
+    }
+
     /** Returns false if this authorization was already reversed (a repeated reversal). */
     boolean insertReversal(String originalMessageId, String messageId, String reason, Instant now) {
         return jdbc.update("""

@@ -223,6 +223,98 @@ public class AuthorizationService {
     }
 
     /**
+     * Applies a stand-in advice (ADR 0045): the network approved {@code message} on Cais's behalf when Cais
+     * didn't answer, within limits Cais set with it, so Cais holds the money now whatever it would have
+     * answered, even past the balance. Nothing is held if the payment was already approved (Cais's own
+     * answer was lost) or reversed (the reversal came first). The same advice always gets the same outcome.
+     */
+    public String applyAdvice(String adviceMessageId, AuthorizationMessage message, String authorizationCode) {
+        return transactions.execute(status -> {
+            authorizations.lockMessage(message.messageId());
+            Optional<String> before = authorizations.adviceOutcome(adviceMessageId);
+            if (before.isPresent()) {
+                return before.get();
+            }
+            String outcome = advise(message, authorizationCode);
+            authorizations.insertAdvice(adviceMessageId, message.messageId(), outcome, clock.instant());
+            return outcome;
+        });
+    }
+
+    private String advise(AuthorizationMessage message, String authorizationCode) {
+        if (authorizations.reversalExists(message.messageId())) {
+            return "ALREADY_REVERSED";
+        }
+        Optional<Authorization> found = authorizations.find(message.messageId());
+        if (found.isPresent() && !found.get().status().equals("DECLINED")) {
+            return "ALREADY_APPROVED";
+        }
+        Optional<CardAuthorizationView> card = cards.lockByPan(message.pan());
+        if (card.isEmpty()) {
+            // The network stands in only for cards Cais approved before, so this means a broken link.
+            log.error("Advice for {} names a card Cais doesn't have; nothing held", message.messageId());
+            return "UNKNOWN_CARD";
+        }
+        CardAuthorizationView view = card.get();
+        // The customer pays, even past the balance (forced): the network already told the merchant yes.
+        // An account that can't take it (closed, another currency) leaves the loss with the bank.
+        UUID from = view.accountStatus().equals("ACTIVE")
+                        && view.accountCurrency().equals(message.currency())
+                ? view.card().accountId()
+                : ledgerAccounts
+                        .findInternalAccount("CARD_LOSSES_" + message.currency())
+                        .orElseThrow(() -> new IllegalStateException("No losses account for " + message.currency()));
+        UUID holds = ledgerAccounts
+                .findInternalAccount("CARD_HOLDS_" + message.currency())
+                .orElseThrow(() -> new IllegalStateException("No holds account for " + message.currency()));
+        UUID hold = ledger.post(
+                TransactionType.CARD_PAYMENT,
+                message.merchantName(),
+                java.util.List.of(
+                        Posting.forcedDebit(from, message.amountMinor(), message.currency()),
+                        Posting.credit(holds, message.amountMinor(), message.currency())));
+        if (found.isPresent()) {
+            if (authorizations.approveDeclined(found.get().id(), view.id(), from, authorizationCode, hold) != 1) {
+                throw new IllegalStateException("Authorization " + message.messageId() + " changed while advised");
+            }
+        } else {
+            AuthorizationRepository.NewAuthorization row =
+                    row(message, requestHash(message), view, APPROVED, authorizationCode, hold);
+            authorizations.insert(withAccount(row, from));
+            authorizations.markStandIn(message.messageId());
+        }
+        log.warn(
+                "Authorization {} approved by the network on our behalf: {} {} held",
+                message.messageId(),
+                message.amountMinor(),
+                message.currency());
+        return "HELD";
+    }
+
+    private static AuthorizationRepository.NewAuthorization withAccount(
+            AuthorizationRepository.NewAuthorization a, UUID accountId) {
+        return new AuthorizationRepository.NewAuthorization(
+                a.messageId(),
+                a.requestHash(),
+                a.stan(),
+                a.rrn(),
+                a.acquirerId(),
+                a.cardId(),
+                accountId,
+                a.amountMinor(),
+                a.currency(),
+                a.mcc(),
+                a.merchantName(),
+                a.merchantCity(),
+                a.merchantCountry(),
+                a.entryMode(),
+                a.responseCode(),
+                a.authorizationCode(),
+                a.holdTransactionId(),
+                a.now());
+    }
+
+    /**
      * Cancels an authorization: releases its hold if it was approved, and in every case records the
      * reversal, so an authorization that arrives later is declined (ADR 0020). Repeats are harmless.
      */

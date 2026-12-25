@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: Card network — operator API
-  version: 1.3.0
+  version: 1.4.0
   description: >-
     How the network's operator registers members (issuers and acquirers) and the card number prefixes
     (BINs) each issuer owns. Not for members: they use the issuer and acquirer interfaces.
@@ -27,6 +27,12 @@ info:
     `DELETE` turns them off for new disputes. The operator sees every dispute and rules on those in `ARBITRATION`
     (issuer-api.yaml describes the lifecycle). Ruling the same way again returns the dispute; another
     ruling, or a ruling on a dispute not in arbitration, is `409 INVALID_TRANSITION`.
+
+
+    **Stand-in** (since 1.4.0, ADR 0045): on an issuer's instruction, the operator sets the limits within
+    which the network approves on that issuer's behalf when it doesn't answer
+    (`PUT /v1/members/{code}/stand-in`); `DELETE` stops it. Without them the network never stands in,
+    and an unanswered authorization is declined `91` and reversed (issuer.yaml describes the advices).
 
 
     Writes are idempotent by nature: `PUT` sets a resource to the stated value and `DELETE` removes it,
@@ -197,6 +203,77 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Member'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+
+  /v1/members/{code}/stand-in:
+    parameters:
+      - $ref: '#/components/parameters/MemberCode'
+    put:
+      operationId: putStandIn
+      tags: [Members]
+      summary: Set the limits within which the network approves on this issuer's behalf.
+      description: >-
+        Takes effect for the next unanswered authorization. Idempotent. Errors: `400 VALIDATION_FAILED`
+        (also when `maxAmountMinor` is more than `dailyAmountMinor`), `404 NOT_FOUND`,
+        `409 NOT_AN_ISSUER`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StandInRequest'
+      responses:
+        '200':
+          description: The issuer's stand-in limits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandIn'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+    get:
+      operationId: getStandIn
+      tags: [Members]
+      summary: The issuer's stand-in limits.
+      description: 'Errors: `404 NOT_FOUND` (also when the network doesn''t stand in for it), `409 NOT_AN_ISSUER`.'
+      responses:
+        '200':
+          description: The issuer's stand-in limits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandIn'
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '401':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '404':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+        '409':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
+    delete:
+      operationId: deleteStandIn
+      tags: [Members]
+      summary: Stop approving on this issuer's behalf.
+      description: >-
+        Advices for payments already approved are still delivered. Idempotent. Errors: `404 NOT_FOUND`,
+        `409 NOT_AN_ISSUER`.
+      responses:
+        '204':
+          description: The network no longer stands in for this issuer.
+        '400':
+          $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '401':
           $ref: '../../common/v1/common.yaml#/components/responses/Problem'
         '404':
@@ -533,6 +610,54 @@ components:
           minLength: 16
           maxLength: 200
           description: Issuers only. Write-only; the key the network sends to the issuer.
+
+    StandInRequest:
+      type: object
+      required: [currency, maxAmountMinor, dailyAmountMinor, cardNotPresent]
+      additionalProperties: false
+      properties:
+        currency:
+          type: string
+          description: Only payments in this currency are stood in for.
+          pattern: '^[A-Z]{3}$'
+        maxAmountMinor:
+          type: integer
+          format: int64
+          description: The most one payment may be.
+          minimum: 1
+          maximum: 100000000
+        dailyAmountMinor:
+          type: integer
+          format: int64
+          description: The most the network approves on one card per day (UTC), stand-in payments only.
+          minimum: 1
+          maximum: 100000000
+        cardNotPresent:
+          type: boolean
+          description: Whether online (card-not-present) payments may be stood in for too.
+
+    StandIn:
+      type: object
+      required: [issuer, currency, maxAmountMinor, dailyAmountMinor, cardNotPresent, updatedAt]
+      additionalProperties: false
+      properties:
+        issuer:
+          type: string
+          description: The issuer's member code.
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        maxAmountMinor:
+          type: integer
+          format: int64
+        dailyAmountMinor:
+          type: integer
+          format: int64
+        cardNotPresent:
+          type: boolean
+        updatedAt:
+          type: string
+          format: date-time
 
     Member:
       type: object

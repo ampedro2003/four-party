@@ -70,14 +70,16 @@ public class RoutingRepository {
             UUID acquirerId,
             AuthorizationRequest r,
             String requestHash,
+            String cardKey,
             UUID issuerId,
             String responseCode,
             Instant now) {
         return jdbc.queryForObject(
                 """
                 INSERT INTO authorizations (acquirer_id, acquirer_message_id, request_hash, issuer_id, bin_prefix, last4,
-                    amount_minor, currency, merchant_name, mcc, status, response_code, created_at, answered_at, tokenized)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    amount_minor, currency, merchant_name, mcc, status, response_code, created_at, answered_at, tokenized,
+                    card_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """,
                 UUID.class,
@@ -97,7 +99,8 @@ public class RoutingRepository {
                 responseCode,
                 Timestamp.from(now),
                 responseCode == null ? null : Timestamp.from(now),
-                r.tokenized());
+                r.tokenized(),
+                cardKey);
     }
 
     /** PENDING → ANSWERED, guarded: the first final answer wins (ADR 0023). */

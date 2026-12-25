@@ -56,3 +56,4 @@ One file per decision that is non-obvious, hard to reverse, or likely to be ques
 | [0042](0042-online-checkout-with-mocked-3ds-and-network-tokens.md) | Online checkout on terminal sessions, mocked 3-D Secure, saved cards as network tokens | Accepted |
 | [0043](0043-processor-throughput-fewer-round-trips.md) | Processor throughput: fewer round trips, a pool sized to the database, outboxes that catch up | Accepted |
 | [0044](0044-shed-load-at-the-edge-under-overload.md) | Under overload, shed authorizations at the edge and answer at once | Accepted |
+| [0045](0045-stand-in-processing-with-issuer-limits-and-advices.md) | Stand-in processing within issuer limits, followed by advices the issuer must apply | Accepted |
